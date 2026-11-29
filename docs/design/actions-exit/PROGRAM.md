@@ -79,8 +79,8 @@ production.
 - **One table**: `scheduled_jobs` = `location_jobs` renamed (migration, with a temporary alias view). Added:
   `argv`, `offset_s`, `timeout_s`, `memory_mb`, `cpus`, `due_at`, `paused_until` (finite, with a
   note and author), `requested_at/args/by`, `registry_at`, `retired_at`, a `resource` column for jobs that
-  must never overlap (intake, the RÚIAN load, the retire tool share `location-heavy`; it replaces the GitHub
-  `location-batch` group). `last_outcome` gains `timeout`, `interrupted`, `lost`. The dead columns
+  must never overlap (the intake and the RÚIAN address and building loads share `location-heavy`, and the retire tool did until #2223
+  deleted it; it replaces the GitHub `location-batch` group). `last_outcome` gains `timeout`, `interrupted`, `lost`. The dead columns
   (`enabled`, `concurrency_group`, `alert_route`, `note`) drop under R6b behind a backup receipt.
 - **One history table**: `job_runs` (closed in place; pruned daily by the runner after 90 days): holder, version
   (`RAILWAY_GIT_COMMIT_SHA`),
@@ -131,13 +131,14 @@ production.
   threads and the intake pool read it instead of `os.cpu_count()`); a guard thread sends every signal, with no
   database call and no log write of its own (a forwarder thread writes its lines), so neither a stalled database
   nor a stalled log reader delays a stop: at `timeout_s` SIGTERM to the leader only (a walk reads it
-  as its deadline; a pool finishes the item in hand), SIGKILL to the whole group `GRACE_S` (90 s) later, under
+  as its deadline; a pool finishes the item in hand), SIGKILL to the job's whole process tree `GRACE_S` (90 s) later, under
   `jobs.STUCK_RUN_GRACE_S` (600 s; the stuck-run cutoff and DB-heavy hour censuses count it); at the lease's fence,
-  or a refused renewal, the group is SIGKILLed at once. A run the runner stopped at `timeout_s` is recorded
+  or a refused renewal, the job's process tree (its group and every group a descendant started, #2689) is SIGKILLed
+  at once. A run the runner stopped at `timeout_s` is recorded
   `timeout` whatever it exited (0, 75 and 143 included), never `interrupted` (an interrupted run is due again at
   once, so a walk cut by its own timeout would restart at once); the lease is released only after the child's
-  whole group has exited; the exit code is stored signed (−9, −15: killed by that signal), the peak RSS is the
-  larger of the leader's `VmHWM` and the group's summed `VmRSS` over 1 s samples (never `ru_maxrss`, which
+  whole process tree has exited; the exit code is stored signed (−9, −15: killed by that signal), the peak RSS is the
+  larger of the leader's `VmHWM` and its process tree's summed `VmRSS` over 1 s samples (never `ru_maxrss`, which
   inherits the runner's own peak at exec; shared pages count twice, the safe direction; a job shorter than one
   sample records none), and the tail is the last 64 lines. Children carry `oom_score_adj +500`, set by an exec
   shim in the same pid, so an OOM kills the job, not the runner. **Residual:** a fenced child's statement already
@@ -303,7 +304,15 @@ broker sweep's in #2108, with #2273 doing the same after gate #2111.
 (T 75 min, from its measured phases) on the runner, their two workflows deleted; migration 731 re-hosts the
 `property_sweep` artifact at 56 h with no slack (the same fail line). `job_lease` starts no DB-heavy job while another
 DB-heavy run is open, so a recovery, a deploy's re-run or a request waits instead of overlapping (the #2122 review's
-fix (b)). Their 7-day measurement is its gate ticket; location_intake is #2028.
+fix (b)). Their 7-day measurement is its gate ticket.
+**As built (#2028), one PR on the merge light, no migration:** `location_intake` hourly at :35 on the runner, `timeout_s`
+4200 for its 2400 s budget (the ⅔ line, now an argv census), 4 CPUs (GitHub's pool width), fetch width 32 set by its
+main; exit 75 on the chain's own progress rule (`claims_intake.more_remains`), 143 on the runner's SIGTERM after
+stamping its cursor; a requested full walk is carried on by the scheduled runs, one portal's included; every run but a
+dry one projects the image's contracts first. Deleted: `location_claims_intake.yml` with its chain and yield bash, the
+`location-batch` group, the worker's yield (`running_batch_id`; migration 730's index it read: dropped by 776, #2419). The retire tool left with the
+location programme's W3 (#2223), so only the RÚIAN load claims `location-heavy` off the runner, in its own main
+(`job_lease.held_job`); the reaper now closes any host's lapsed run on a resource.
 **Gate (7 days):** derived artifacts fresh; `location_town_coverage` not worse; sweep durations ± 20 %; a
 backlog drains at least as fast as the chain did; no two DB-heavy jobs overlap; intake reads `held by
 sibling` during a registry load instead of red.
@@ -314,14 +323,40 @@ realitymix, ceskereality, bazos, idnes last. Walk argv drops `--max-seconds`; th
 walk timeout is the one budget (this is #2029's "budget derived from the timeout"; the registry's argv census
 refuses a walk `--max-seconds`). A batch flips its walks' host without a portal name in `jobs.py`; a
 per-portal host attribute would be a third code-only per-portal value and needs a ruling.
-**Gate per walk (7 days):** pages, reached-end and nominations per cycle ± 10 %; 403/429 share from
+**As built (#2029), batch 1: web, maxima, bezrealitky.** One cutoff, `jobs.RUNNER_WALK_TIMEOUT_S` (30 min): a walk whose
+`walk_timeout_s` fits it is generated on `job-runner`, the rest stay `github-actions-until-moved`, so a batch raises one
+constant and names no portal; `test_a_walks_host_is_the_cutoffs` refuses a per-portal host value. `web_index_walk.yml`,
+`scrape_maxima.yml` and `scrape_bezrealitky.yml` and their groups (`web-index-walk`, `maxima-scrape`, `bezrealitky-scrape`)
+are deleted; their dispatch inputs (`--max-pages`, `--max-seconds`) are request args now. Timeouts stay the workflows'
+(15, 30, 30 min) against a GitHub p95 of 3, 40 and 137 s (7 days to 11-25). None of the three is proxied and the runner
+already carries `SUPABASE_DB_URL` and the R2 set (#2032): no `.railway/` change, no migration. **remax is held to a later
+batch:** its sold/let measurement gate #2647 reads remax until 2026-11-29, and a new host, cadence and egress would
+confound it. A cutoff moves walks in `walk_timeout_s` order (sreality 50; remax, mmreality 60; bazos 130; realitymix,
+ceskereality 180; idnes 240), so 60 min takes sreality with remax and mmreality; #2030's listed set and this section's
+order after it (realitymix before bazos) are not one cutoff, and ceskereality needs the `browser` extra the runner image
+lacks: later batches need a ruling on their order or the image. GitHub's throttled cron fired these walks
+about twice a day (14 runs each in those 7 days), the runner's grid four times, so the gate reads nominations per day
+beside per cycle (#2029's gate ticket).
+**As built (#2030), batch 2 starts with sreality alone.** The cutoff rises to 50 min, which takes sreality (hourly,
+R24) and nothing else. The next cutoff (60 min) takes remax and mmreality together, once gate #2647 has read remax
+(2026-11-29) and job-runner carries `SCRAPER_PROXY_URL` (a `.railway/` change, the operator's wizard); realitymix
+(180 min) is not on either, so its place needs the ruling above. `index_walk.yml` and its group `sreality-index-walk`
+are deleted; its dispatch inputs (`--max-seconds`, `--dry-run`) are request args now. GitHub's throttled `*/15` cron
+delivered 22 walks in the 7 days to 11-26 (p50 1,165 s, p95 1,518 s, max 1,578 s, 476 pages on average, none near the
+1,800 s budget it carried); the runner's grid delivers 24 a day under a 50 min timeout, whose ⅔ Watch line (2,000 s) sits 27 % above that
+slowest walk; 40 min would have put it 22 s above. Each walk touches every
+sighted active ad (110k), so hourly walks add about 2.3M `listings` updates a day to today's ~2.5M (one 5-min reading
+on 11-26, 97 % heap-only since migration 743 dropped the last index on `last_seen_at`). sreality is not proxied and
+the runner already carries `SUPABASE_DB_URL` and the R2 set: no `.railway/` change, no migration.
+**Gate per walk (7 days):** pages and reached-end per cycle, nominations per day (a moved walk keeps its declared
+cadence), ± 10 %; 403/429 share from
 Railway ≤ the GitHub baseline; 0 `ended_at NULL` after ≥ 5 mid-walk deploys; proxy GB/day within its band;
 delisting and coverage cells unchanged; aggregate peak ≤ 70 % of a replica.
 
 ### W5 — CLIP, the registry load, the GitHub tick, the leftovers
 `clip` every 15 min in the runner image (one unsharded run, exit 75 for backlogs; `clip_tag.yml`, the shard
 plumbing and the weights cache deleted); `ruian_load` moves to the runner (geo wheels in the build);
-price_stats ticks daily through `job_runner once` on GitHub so it has a row and a cell; `location_refetch`
+price_stats ticks daily through `job_runner once` on GitHub (not built: § As decided below); `location_refetch`
 reads its due time from its row (`first_delay_seconds` deleted). The test pinning the GitHub schedule set
 exists from W2 (#2023) and tightens by itself when the last waiting job moves; W5 adds its one workflow-reader
 rule, `scraper.job_runner once <job>` read as running `<job>`, without which the pairing census reads
@@ -346,6 +381,19 @@ stamped and vectored; Watch at most while `clip` is paused, then judged on the p
 re-embeds a frozen 100-image sample read-only; it runs while `clip` is paused "AC2 pending" from its
 registration, and the pause lifts on a pass. No hold for a GitHub run in flight (both writers are idempotent and
 stamp last), and no migration.
+**As built (#2033), the registry load:** `ruian_load` flips to `job-runner` (daily at 10:00 UTC, 6 h,
+`location-heavy`, DB-heavy: a 30-day grid would drift off the 1st and skip a month; the days with no new vintage only
+finish, ~20 s) and `location_registry_load.yml` is deleted. The runner claims its resource, so
+`job_lease.held_job`, its only off-runner caller gone, is deleted with its tests. Migration 775 re-hosts the
+`place_facts` artifact row, keeping its fail line. A dry run of the 2026-11 vintage peaked at 342 MB (declared 2,048)
+and wrote 918 MB to its temporary directory. A by-hand run is `request ruian_load -- --vintage YYYYMMDD`.
+**As decided (2026-11-26), price statistics gets no tick.** The operator's subtraction audit ("migrate nothing we do
+not need") found the tick adds nothing that exists. Health's `gh/scrape_price_stats` cell already judges each weekly
+run's lateness and red streak, `price_stat_choropleth`'s artifact cell judges its output, and the pairing census reads
+`scraper.price_stats_main` in the workflow. A tick would have cost a second cell for the same job, a `once` path for a
+GitHub-hosted row (the lease helper #2033 had just deleted), the workflow-reader rule above and six "not due" runs a week.
+`scrape_price_stats.yml` stays as it is, its chain step included (gate #2106: one chained run in 14 days). The
+`location_refetch` half left W5 for the location programme's W2 (#2215).
 **Gate:** CLIP lag p90 ≤ 45 min; a 100-image re-embed identical within fp32 tolerance; both GitHub-hosted
 jobs show cells; `location_refetch` runs once a day across ≥ 3 deploys; **the flip gate: 7 days of billed
 GitHub run-rate under 50,000 min/month.**
@@ -389,7 +437,9 @@ budget) and the hand-kept stuck-run cutoff; the per-walk
 `--max-seconds` duplicate; idnes's own slice ordering; the `LOCATION_INTAKE_WORKERS` override; the 4-way
 CLIP shard matrix and weights cache; `location_refetch`'s first-delay machinery; the 18 h GitHub slack on
 artifact rows, re-hosted row by row in each move PR; the anonymous GitHub clone in RunPod pods; 13.2 GB of public artifacts. By ruling:
-up to 9 more files (R6a) and the dead lease columns, alias view and index (R6b).
+up to 9 more files (R6a; the last of its eight, the idnes broker backfill and its script, went 2026-11-26 after the
+re-measure: its 637 pages hold no broker block) and the dead lease columns, alias view and index (R6b). Never built
+either: the price-statistics tick (2026-11-26, W5 above).
 Never built (dropped from the first design): the shared `lanes.py` move, 17 interval knobs, the due-gated
 GitHub matrix, the overdue-only fallback rule, the disarm wave, runtime memory admission.
 

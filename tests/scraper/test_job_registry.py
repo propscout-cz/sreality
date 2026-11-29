@@ -117,6 +117,7 @@ def test_the_argv_census_fires() -> None:
     assert argv_problems(replace(stale, argv=(*stale.argv, "--dry-run")))
     sweep = _entry("property_sweep")
     assert argv_problems(replace(sweep, timeout_s=6000))
+    assert argv_problems(replace(_entry("location_intake"), timeout_s=3300)), "2400 s of budget against 55 min"
     assert argv_problems(replace(sweep, timeout_s=8999, host=jobs.RUNNER)), "a budget past the Watch line"
     assert argv_problems(replace(sweep, timeout_s=8999, host=jobs.UNTIL_MOVED)) == [], "its move PR's to settle"
     walk = _entry("walk_bazos")
@@ -154,6 +155,46 @@ def walk_problems(entries: Sequence[Job], portals: dict[str, type]) -> list[str]
 
 def test_the_walk_set_is_the_portal_list() -> None:
     assert walk_problems(jobs.declared(), _portal_classes()) == []
+
+
+def walk_host_problems(entries: Sequence[Job], portals: dict[str, type]) -> list[str]:
+    """A walk's host is the one cutoff's (PROGRAM § W4): on the runner iff its timeout fits it, so a batch is one edit
+    of `jobs.RUNNER_WALK_TIMEOUT_S` and no Portal class carries a third per-portal walk value (a host needs a ruling)."""
+    problems: list[str] = []
+    walks = {j.name: j for j in entries if j.name.startswith(jobs.WALK_PREFIX)}
+    for source, cls in portals.items():
+        extra = sorted(a for a in dir(cls) if a.startswith("walk_") and a not in WALK_ATTRS
+                       and not callable(getattr(cls, a)))
+        if extra:
+            problems.append(f"{cls.__name__}: {extra} beside {WALK_ATTRS}: a per-portal walk value needs a ruling")
+        walk = walks.get(f"{jobs.WALK_PREFIX}{source}")
+        if walk is None:
+            continue
+        want = jobs.RUNNER if walk.timeout_s <= jobs.RUNNER_WALK_TIMEOUT_S else jobs.UNTIL_MOVED
+        if walk.host != want:
+            problems.append(f"{walk.name}: timeout_s {walk.timeout_s} against the cutoff "
+                            f"{jobs.RUNNER_WALK_TIMEOUT_S} puts it on {want}, not {walk.host}")
+    return problems
+
+
+def test_a_walks_host_is_the_cutoffs() -> None:
+    assert walk_host_problems(jobs.declared(), _portal_classes()) == []
+    hosts = {j.name: j.host for j in jobs.declared() if j.name.startswith(jobs.WALK_PREFIX)}
+    assert {n for n, h in hosts.items() if h == jobs.RUNNER} == {
+        "walk_web", "walk_maxima", "walk_bezrealitky", "walk_sreality"}, "batch 1 (#2029), batch 2's first (#2030)"
+
+
+def test_the_walk_host_census_fires() -> None:
+    entries, portals = jobs.declared(), _portal_classes()
+    assert walk_host_problems([replace(j, host=jobs.UNTIL_MOVED) if j.name == "walk_web" else j for j in entries],
+                              portals)
+    assert walk_host_problems([replace(j, host=jobs.RUNNER) if j.name == "walk_idnes" else j for j in entries],
+                              portals)
+
+    class Hosted:
+        walk_every_s, walk_timeout_s, walk_host = 3600, 600, jobs.RUNNER
+
+    assert walk_host_problems(entries, {**portals, "web": Hosted})
 
 
 def test_the_walk_census_fires() -> None:
@@ -310,6 +351,20 @@ def test_no_two_db_heavy_jobs_share_an_hour() -> None:
     assert db_heavy_problems(jobs.declared()) == []
 
 
+def test_the_registry_load_runs_every_day_so_a_new_vintage_never_ages_past_the_health_line() -> None:
+    """ČÚZK publishes a month-end vintage on the 1st (~08:00 UTC). A 30-day epoch grid drifts off the 1st and, once a
+    slot falls before publication, skips a whole month (the 2027-07-31 slot would have: #2666 review). A daily slot
+    loads it within a day of publication (a late one the next day); every other day the vintage is already current
+    and the run only finishes (~20 s, 2026-11-13). Worst case: a 31-day month, a day's wait, the 6 h load."""
+    from scripts import verify_pipeline
+
+    load = _entry("ruian_load")
+    assert load.host == jobs.RUNNER and load.every_s == jobs.DAY
+    assert load.offset_s >= 9 * jobs.HOUR, "the slot lands after ČÚZK's ~08:00 UTC publication"
+    worst_age_days = 31 + (load.every_s + load.timeout_s) / jobs.DAY
+    assert worst_age_days < verify_pipeline.THRESHOLDS["location_registry_max_age_days"]
+
+
 def test_the_db_heavy_census_fires() -> None:
     entries = [j for j in jobs.declared() if j.name not in ("property_sweep", "broker_sweep")]
     today = [replace(_entry("property_sweep"), offset_s=4 * 3600 + 15 * 60),
@@ -392,8 +447,7 @@ def _invocations(run: str, root: Path) -> list[Invocation]:
 
 
 def read_workflows(root: Path) -> dict[str, Workflow]:
-    """Every workflow file: whether it runs unattended, its timeout, and each `python -m <repo module>` it runs.
-    #2033 adds one rule here: `scraper.job_runner once <job>` runs <job> (the CLI is #2024's)."""
+    """Every workflow file: whether it runs unattended, its timeout, and each `python -m <repo module>` it runs."""
     workflows: dict[str, Workflow] = {}
     for path in sorted(p for p in (root / ".github" / "workflows").iterdir() if p.suffix in (".yml", ".yaml")):
         data = yaml.safe_load(path.read_text()) or {}
@@ -463,8 +517,10 @@ LEAVERS = {
 GITHUB_ENTRIES = frozenset({"verify_pipeline", "price_stats"})
 GITHUB_SCHEDULES = frozenset({"verify_pipeline.yml", "scrape_price_stats.yml"})
 # The waiting set only shrinks: a new job or portal is born on the runner, never as one more GitHub schedule.
-# Until the walks move (#2029) that blocks onboarding a portal: a name added here needs an operator ruling.
-# The PR moving the last waiting job deletes this set, jobs.UNTIL_MOVED and the LEAVERS lines whose file is gone.
+# A new portal is born on the runner only if its walk fits jobs.RUNNER_WALK_TIMEOUT_S; a longer one blocks
+# onboarding until the cutoff reaches it: a name added here needs an operator ruling.
+# The PR moving the last waiting job deletes this set, jobs.UNTIL_MOVED, jobs.RUNNER_WALK_TIMEOUT_S and the LEAVERS
+# lines whose file is gone.
 ORIGINAL_UNTIL_MOVED = frozenset({
     "stale_images", "rent_map", "map_overlays", "property_sweep", "broker_sweep",
     "location_intake", "clip", "ruian_load",
@@ -516,10 +572,14 @@ def test_every_job_has_exactly_one_host() -> None:
     assert pairing_problems(jobs.declared(), _repo_workflows()) == []
 
 
-# Each move PR's job and the workflow it deleted: W2 (#2025), W5 (#2032), W3 (#2027).
+# Each move PR's job and the workflow it deleted: W2 (#2025), W5 (#2032, #2033), W3 (#2027, #2028), W4 batch 1 (#2029),
+# W4 batch 2's sreality (#2030).
 MOVED = (("stale_images", "refresh_stale_images.yml"), ("rent_map", "fetch_rent_map.yml"),
          ("map_overlays", "ingest_map_overlays.yml"), ("clip", "clip_tag.yml"),
-         ("property_sweep", "recompute_property_stats.yml"), ("broker_sweep", "resolve_brokers_full.yml"))
+         ("property_sweep", "recompute_property_stats.yml"), ("broker_sweep", "resolve_brokers_full.yml"),
+         ("location_intake", "location_claims_intake.yml"), ("ruian_load", "location_registry_load.yml"),
+         ("walk_web", "web_index_walk.yml"), ("walk_maxima", "scrape_maxima.yml"),
+         ("walk_bezrealitky", "scrape_bezrealitky.yml"), ("walk_sreality", "index_walk.yml"))
 
 
 @pytest.mark.parametrize(("name", "file"), MOVED)
@@ -537,9 +597,9 @@ def test_a_move_is_a_host_flip_plus_its_workflows_deletion(name: str, file: str)
 
 def test_the_pairing_census_fires() -> None:
     workflows = _repo_workflows()
-    intake = workflows["location_claims_intake.yml"]
-    silent = replace(intake, invocations=tuple(c for c in intake.invocations if c.module != "location_data.claims_intake"))
-    assert pairing_problems(jobs.declared(), {**workflows, "location_claims_intake.yml": silent})
+    walk = workflows["bazos_index_walk.yml"]
+    silent = replace(walk, invocations=tuple(c for c in walk.invocations if c.module != "scraper.bazos_main"))
+    assert pairing_problems(jobs.declared(), {**workflows, "bazos_index_walk.yml": silent})
     stray = Workflow("stray.yml", True, 600, (Invocation("scripts.stray_job", frozenset()),))
     assert pairing_problems(jobs.declared(), {**workflows, "stray.yml": stray})
     # #2033's tick hosts price_stats only once read_workflows reads the `once` form; until then B3 is red.

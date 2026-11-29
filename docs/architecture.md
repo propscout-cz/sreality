@@ -218,7 +218,7 @@ in Czechia (W4: a `not_property` advert keeps its TOWN alone, and the prompt cou
 and the register decides whether a name is a place.
 
 **Data source (bezrealitky.cz).** A scheduled scraper (`scraper/bezrealitky_client.py`,
-`bezrealitky_parser.py`, `bezrealitky_main.py`, workflow `scrape_bezrealitky.yml` — pilot,
+`bezrealitky_parser.py`, `bezrealitky_main.py`, the job runner's `walk_bezrealitky` since #2029 — pilot,
 every 6h) tagged `source='bezrealitky'`. Bezrealitky is a JSON-API portal like sreality
 (not an HTML crawler): it reads the public GraphQL API at `api.bezrealitky.cz/graphql/`
 (`listAdverts` for the index — offset/limit paging, `totalCount` for completeness,
@@ -535,8 +535,8 @@ email, else the phone. The text lane is the
 portal's only reader of prose: its one call returns the location block from `web.yaml`. Every
 deterministic reading sits at the TOP LEVEL of `raw_json` (the field census reads
 `coalesce(raw->'params', raw)`). **Delisting:** `web` has no index, so it declares `indexless`
-(rule 3): `web_index_walk.yml` (every 6 h — the 24 h throttle, not the cron, sets the cadence;
-a daily cron would skip each ad one day in two) nominates every active web ad not checked in the
+(rule 3): the job runner's `walk_web` (every 6 h, #2029 — the 24 h throttle, not the slot, sets the cadence;
+a daily slot would skip each ad one day in two) nominates every active web ad not checked in the
 last 24 h, the drain fetches it, and a dead ad closes after two gone verdicts ≥ 24 h apart
 (checked every 24–30 h, so 24–60 h after it dies).
 `delist_flip_cap` never throttles it (under the 2,000-row floor) and the gone-rate breaker never
@@ -1020,7 +1020,7 @@ rules. Identify which one a task belongs to before you start.
   share. Once the map has loaded, a "Vrstvy" button (top right, on a paper backing, the count of
   layer groups on beside it) opens a bottom sheet with every map's one list (`MapOverlayControls`
   `tone="phone"`, 2026-11-20): Podklad "Mapa" / "Letecká", the reference overlays, "Reliéf a
-  vrstevnice"; the keys of the overlays that are on go under the plate (`legendSlot`), never on it.
+  vrstevnice", "Katastrální mapa"; the keys of the overlays that are on go under the plate (`legendSlot`), never on it.
   Letecká is ČÚZK's aerial photo (#2447): `lib/basemap` `addBasemapLayers` adds Ortofoto ČR's
   `ORTOFOTO_WM` raster hidden, over the whole basemap and under every layer of ours (256 px
   tiles, y before x, source `maxzoom` 20 so deeper zooms overscale; "© ČÚZK, CC BY 4.0" linked to
@@ -1035,8 +1035,16 @@ rules. Identify which one a task belongs to before you start.
   draws nothing coarser than 1:10 000), both hidden and under the basemap's first `transportation`
   layer, so roads, buildings and names stay on top — lifted over the photo while it shows. Neither
   service is cached as tiles: each tile is an export of its bbox, drawn on request (~0.3 s relief,
-  ~0.5–1 s contours), transparent abroad. The three are keys of every map's one `layers` selection
-  (`aerial`, `relief`, `contours`; docs/design/map-overlays.md § State), remembered per browser like
+  ~0.5–1 s contours), transparent abroad.
+  "Katastrální mapa" (2026-11-26) is ČÚZK's cadastral map (KN) from its cached WMTS in web mercator
+  (`local-km-wmts-google`, 256 px, row before column, CORS `*`): two layers hidden like the rest, ČÚZK's
+  black lines under the basemap's first label and its `Yellow` ones over the photo while it shows, from zoom
+  17 (`CADASTRE_MINZOOM`; ČÚZK serves nothing coarser, a coarser tile is an HTML notice), parcel numbers
+  from 19. There a click off the listings asks ČÚZK's RÚIAN view service for the parcel under it (two point
+  queries from the browser, `lib/cadastre`) and the popup (`openReferencePopup`) names it, with a link to
+  its page in Nahlížení do KN (docs/design/map-overlays.md § The parcel click). The four are keys of every
+  map's one `layers` selection (`aerial`, `relief`, `contours`, `cadastre`; docs/design/map-overlays.md
+  § State), remembered per browser like
   the overlays, so Browse, the property maps and the comparables map offer and keep the same picks
   (Browse's 2026-11-11 `relief=1` / `contours=1` read as legacy spellings). PhoneMap's zoom is `lib/zoomByLevel`'s by precision
   (street 15, quarter 13, town 11, coarse 9); the links take one step more, since the map apps
@@ -1662,7 +1670,11 @@ on 2026-12-01, and until then a file of that name would override the applied set
   `stale_images`, `rent_map` and `map_overlays` since #2025's move PR, of `clip` since #2032 (CLIP tags, vectors
   and the re-tag campaign, one unsharded run every 15 min; `fleet/photo_tags` judges its 45-min line), and of the
   daily `property_sweep` (03:00 UTC) and `broker_sweep` (06:00 UTC) since #2027, which never run beside each other
-  or any other DB-heavy job (`job_lease`'s heavy turn):
+  or any other DB-heavy job (`job_lease`'s heavy turn), of the hourly claim intake `location_intake` since #2028
+  and the RÚIAN registry load `ruian_load` since #2033, daily (§ Location data), and of the walks whose
+  `walk_timeout_s` fits `jobs.RUNNER_WALK_TIMEOUT_S` (50 min: web, maxima and bezrealitky since #2029, each
+  `walk_<source>` every 6 h, and sreality hourly since #2030, with no `--max-seconds`, the runner's SIGTERM at the
+  timeout its one budget; the longer walks wait on their workflows):
   - two replicas in the worker's region, each 4 vCPU and 8 GB, restart policy ALWAYS, `checkSuites: false`. Railway
     counts decimal bytes, so 8e9 B is 7,629 MiB in the cgroup, `jobs.REPLICA_MEMORY_MB` (a test ties them); the BOOT
     line and every beat carry `memory_limit_mb` and `cpus` as the replica's cgroup reads them;
@@ -1689,9 +1701,11 @@ on 2026-12-01, and until then a file of that name would override the applied set
   `IMAGE_INPUTS`, the same list, which includes the scraper files the proof imports, held to its imports by a test).
 - **The runner's CLIP vector stack is pinned (#2032):** `data/requirements-clip-runner.txt` (transformers, Pillow,
   numpy at `==`) installs in its own layer after the weights, and the offline proof asserts every version in it and
-  torch's. Pillow decodes and resizes the pixels the model reads, so a resolver drift would move every new vector
-  under a green build. pyproject keeps its ranges (`Pillow>=10`, `transformers>=4.56,<5`), so RunPod's path is
-  untouched. **A bump** (a Pillow security fix included): edit the file (torch: the Dockerfile's model layer), let
+  torch's. It also asserts that `Tagger.model_input` gives the processor's own output to the bit: it resizes a photo
+  the processor's way before the processor sees it, so a chunk holds model inputs, never frames (#2478). Pillow
+  decodes and resizes the pixels the model reads, so a resolver drift would move every new vector under a green build.
+  pyproject keeps its ranges (`Pillow>=10`, `transformers>=4.56,<5`), so RunPod's path is untouched. **A bump** (a
+  Pillow security fix included): edit the file (torch: the Dockerfile's model layer), let
   `CI: runner image` build it, pause `clip` (`runner-pause`) before the merge deploys, merge, then file
   `request clip -- --verify-reembed` on the new image (`scripts/clip_reembed.py`: 100 frozen images re-embedded
   within fp32 tolerance, read-only) and lift the pause on a pass, so no vector of the new stack lands unproven.
@@ -1868,7 +1882,8 @@ renumber.** Navigate by area:
    sighted since it); the partition only decides how much a resumed run re-walks. Health dates the
    end entry, and so the orphans and the portal's every-unit walk, at the cycle's anchor
    (`scripts/checks/scraping.py`). On GitHub the next scheduled walk lies past the timeout and starts
-   afresh, as before; the job runner re-runs an interrupted job at once, inside the cycle.
+   afresh, as before; the job runner re-runs an interrupted job at once, inside the cycle (the runner's
+   walks since #2029).
 
    **2026-09-08 — the nomination gate became STRUCTURAL; the count stopped voting.** Until this
    date the 5th element of `walk_category` was arithmetic: `walk_is_complete(collected,
@@ -2017,8 +2032,9 @@ renumber.** Navigate by area:
    close an ad 12 h after the first. The operator ruled on 2026-10-18 that 24 h becomes the one
    rule, in its own scraper PR (#1858). The `delisting` check's limits derive from this: its
    stuck arm counts the active ads whose first unrefuted verdict is older than the effective
-   dwell + 2 × the portal's p90 walk-start gap + 1 h. The ledger's 7-day retention bounds the
-   evidence; the gone-rate breaker is unchanged (ingest only). The same check's precision arm
+   dwell + 2 × the portal's p90 walk-start gap + 1 h. The evidence is the ledger's last 7 days
+   (`db.COMPLETION_EVIDENCE_DAYS`; it keeps 21 for late gate reads, #2665), the drain's and this
+   arm's alike; the gone-rate breaker is unchanged (ingest only). The same check's precision arm
    reads a day of `flipped` rows from 2 × the p90 walk gap + 1 h old (by then a walk has sighted any
    ad still listed; a later return is a re-list) whose ads are active again. Deleted with it: sreality's
    HTML "tato stránka neexistuje" body scan (the live listing page carries that string in its
@@ -2846,7 +2862,7 @@ renumber.** Navigate by area:
     claim cap a death halves (E948), on its first attempt, each group at most once in 6 h
     (stamped once the pass carrying it commits, is refused, hits its deadline or raises; a
     shutdown, a lost lease or a kill stamps nothing, E973), and none while the apply scope is
-    closed or the reject ledger is inert. It
+    closed. It
     reconciles only a generation a
     seed of this version built (`rt_seed_version:rt` = `incremental.SEED_VERSION`) — through its
     build phase too (E964): a group waits only while an advert its merge would move (a member, or
@@ -3276,8 +3292,9 @@ renumber.** Navigate by area:
     each event directly (from `active_since`; behind a CTE of matching properties the planner scanned a broad
     watchdog's cohort once per step). `inactive` waits out 24 h gone, and
     `reactivated` reads ONE fact for every producer, `properties.back_on_market_at`, which migration 754's trigger stamps only
-    on a return after 24 h or more away (`left_market_at`, stamped on leaving) that is not a merge bringing in a
-    published property; a collection and a watchdog with no slice read it through `_reactivated_sql`, a watchdog
+    on a return after 24 h or more away (`left_market_at`, stamped on leaving), a merge that brings a live property
+    into one long gone included (migration 778); a collection and a watchdog with no slice read it through `_reactivated_sql` (a collection only if it held
+    a property off the market: a membership a merge moved onto it is told only if a row of it came from a property off the market, `property_merge_carries.from_on_market` (migration 777), `_HELD_AT_THE_RETURN`), a watchdog
     telling `new` as the property re-enters its slice, under the slice's merge and split exemptions (a
     portal blink sends neither Left the market nor Back on the market). Every row writes `event_ref` (the discriminator within
     source, kind and property: snapshot id, inactive epoch, for `reactivated` the epoch of the
@@ -3929,8 +3946,9 @@ renumber.** Navigate by area:
     ink not copper), its state riding on `POST /listings/lookup` as `dismissed` (RLS-only, like
     the pipeline and collection state beside it) and its writes on the same `/dismissals` routes.
 19. **The sreality scrape is split by cadence (Phase 2): a fast index-walk feeds an async
-    batched detail-drain through `listing_detail_queue` (migration 105).** `index_walk.yml`
-    (`scraper.main --index-only`, `run_type='index'`) walks the full index,
+    batched detail-drain through `listing_detail_queue` (migration 105).** The job runner's hourly
+    `walk_sreality` (`scraper.sreality_main --index-only`, `run_type='index'`; `index_walk.yml` until
+    #2030) walks the full index,
     `portal_runner.reconcile_sightings` (touch every sighted known row) + nominates unseen rows for a page check (rule #3, 2026-09-07), and **enqueues** new/price-changed
     ids — classified by the ONE shared verdict rule, `portal.classify_index_sighting`, which
     every portal including sreality routes through (a rail in `tests/scraper/test_portal.py`
@@ -4976,17 +4994,9 @@ renumber.** Navigate by area:
     mmreality's `builtUpArea`) with no column to put it in — a schema decision for the operator,
     not a parser fix. bazos has no labelled parcel in its free text, so it gains no side columns.
 
-    **`area_m2` is what every consumer reads — the dedup rule included.** NEW DEDUP path C used
-    to spell its own choice (`estate_area` for pozemek, else `usable_area`), a second answer to
-    "which area is this listing's area" that disagreed with the headline on every one of those
-    52,183 rows and on every dwelling measured only by a floor/total label. W17 deleted it:
-    `toolkit/dedup_candidates_sql.py` reads `area_m2 > 0` for every category, and the per-category
-    IDENTITY ATTRIBUTES are one vocabulary (`dedup_candidates.IDENTITY_ATTRS` — `pozemek`: area
-    only, everything else disposition + area) rendered into both the pairing SQL and the Python
-    oracle, so C1 never joins two parcels on a room count. That changed what the generator PAIRS,
-    so `GENERATOR_VERSION` moved `c3 -> c4` (a new `inputs_id`; the pilot's pair rows are
-    orphaned deliberately) and the SHA-256 ledger of the pairing statements in
-    `tests/toolkit/test_dedup_candidates_sql.py` was re-pinned in the same commit.
+    **`area_m2` is what every consumer reads.** NEW DEDUP path C once spelled its own choice
+    (`estate_area` for pozemek, else `usable_area`); W17 moved it onto `area_m2`, and the lane
+    itself was deleted 2026-11-26 (#2681).
 
     **The basis is resolved from `(category_main, category_type)`, rent-first, and NEVER from
     `listings.price_unit`** — that column is two values (`za nemovitost` / `za mesic`; W5
@@ -5396,8 +5406,8 @@ the claims on their ads, a detach clears them on the ads it moved (R1, `detach_l
 (`held: false`; the UI asks for an address); the portal pin stays evidence; část, okres and kraj picks
 wait for W5.
 
-**ONE LANE, THREE HALVES.** `location_data/claims_intake.py` (hourly, `35 * * * *`, and the worker's
-minute lane) is the only portal writer of `location_claims`, and it reads the three substrates we
+**ONE LANE, THREE HALVES.** `location_data/claims_intake.py` (the job runner's hourly `location_intake`
+at :35, and the worker's minute lane) is the only portal writer of `location_claims`, and it reads the three substrates we
 hold: `listings.raw_json`; the LATEST stored detail body in `portal_raw_payloads`, joined on
 `(source, source_id_native)` (`.listing_id` is nullable and nothing ever populated it), fetched from
 R2 and scoped by the contract's exclusion zones; and the text lane's stored reading (W3). ONE
@@ -5508,8 +5518,8 @@ that returns only new bodies. The extraction is the same forkserver path, two wo
 `page_readers.ExtractionPool` reused across ticks (rebuilt when the contract data moves or a worker
 dies; `EXTRACTION_TIMEOUT_S` is what keeps a pathological page from ever holding a tick). The fast lane also never inherits a stopped full walk (`_full_walk_handoff` looks
 that cursor up by lane and the fast lane never runs `--mode full`), and it projects the portal
-contracts from the image once at startup — a failure there is a warning, because
-`location_claims_intake.yml` is the authoritative projector. **Expected latency, detail write to
+contracts from the image once at startup — a failure there is a warning, because the hourly job
+projects them before every run and fails on a changed contract. **Expected latency, detail write to
 Browse:** ≤2 min lag → ≤1 min tick → the resolver drain's own worker lane (~15 s) → `browse_list`'s
 pg_cron rebuild, hourly at :45 (the maintenance pass's published enqueue first, for a property first
 seen within the 6 h cap plus two hours). So a claim and a verdict land within ~3–4 minutes, and the read model — not
@@ -5519,11 +5529,9 @@ idempotent, so both loops retry THE SAME batch (2 s doubling to 30 s, counters r
 transaction, `lock_retries` in the summary) and only five consecutive losses — or any other error,
 a lost connection above all — stamp the run `failed`; the ceiling is `INTAKE_LOCK_TIMEOUT_S`, 20 s
 rather than 5, because waiting behind one of the drain's four concurrent slices is now the normal
-case. **And the minute lane yields while a GitHub run holds the lane:** one bounded read for an
-`outcome='running'` row of the hourly lane younger than 65 minutes (older is a stale stamp from a
-killed run) skips the tick with a `yielded_to=<batch_id>` heartbeat note — nothing is lost, because
-the hourly run re-reads its own 15-minute-lag slice, and only new-listing latency degrades to that
-run while a full walk is in progress.
+case. **The minute lane never stands aside for the hourly job** (its W12 yield went with #2028): on
+the job runner that job drains a backlog run after run for hours, a cut run is due again within a
+minute, and both schedules' batches retry a lost lock.
 
 **A PAGE THAT CARRIED NO LOCATION GETS A SECOND LOOK (W8).** ceskereality and realitymix geocode an
 ad AFTER publishing it. Measured 2026-09-14, of the audit page's active "no data" rows
@@ -5569,18 +5577,24 @@ its last pass.
 predecessor — `ok` there means the table was walked, and the next full pass is the contract-bump
 re-walk from 0; incremental resumes from ANY terminal outcome, because its cursor is a position in an
 append-only log rather than a coverage claim, and it only ever advances past a batch whose
-transaction closed. `--max-seconds` defaults to 2400 **in the CLI**, not only in the workflow; a
+transaction closed. `--max-seconds` defaults to 2400 **in the CLI**, not only in the registry; a
 batch does not START unless the previous batch's measured duration fits what is left, and the run's
-backlog readout runs AFTER the terminal stamp, so it cannot push the job past the 55-minute ceiling
+backlog readout runs AFTER the terminal stamp, so it cannot push the job past its timeout (70 min)
 and lose the cursor of a run that had otherwise finished cleanly — and it is counted **from that
 run's cursor** under a 60 s ceiling of its own (W6-b2), so "backlog remaining" means what the next
-pass would mine from there and a count that overruns reports `?` instead of a 600 s tail. **The lane self-chains while it has
-a backlog**: GitHub fires an hourly cron ~7 times a day, so a contract bump's 250 000-body backlog
-would drain at ~6 000 bodies a fired tick. A run dispatches ONE successor with its own budget when it
-reports an unfinished half THAT IT MOVED (`bodies_pass_complete=false` with `bodies_mined>0`, or
-`reached_end=false` with `listings>0`) — the progress term is the loop breaker — and it **yields**
-first: if any member of the `location-batch` group is already waiting the chain ends, because the
-group holds one pending slot and GitHub supersedes the OLDER entry.
+pass would mine from there and a count that overruns reports `?` instead of a 600 s tail. **A backlog
+drains run after run** (#2028; on GitHub it was a self-chain, since its hourly cron fired ~7 times a
+day): a run that leaves an unfinished half THAT IT MOVED (`bodies_pass_complete=false` with
+`bodies_mined>0`, or `reached_end=false` with `listings>0`; `claims_intake.more_remains`) exits 75 and
+the runner re-dues it a minute later — the progress term is the loop breaker, and a dry run never asks.
+A requested run's 75 re-dues the registry's unscoped incremental argv, so a run that empties the change
+log carries on any stopped full walk, a one-portal re-mine's included, in that portal's own batch row
+(`_full_walk_handoff`). The runner's SIGTERM (a deploy, 90 s before its SIGKILL) only marks a stop
+(`scraper.stop`): the batch in hand commits, the run stamps `stopped` at its cursor and exits 143,
+due again at once. Every run but a dry one first projects the image's portal contracts, so a contract
+changed without a version bump refuses the run (exit 2). Its `main` sets the fetch width to 32 (the
+module default stays 16, which every scrape's archive client reads) and the extraction pool is
+`JOB_CPUS` (4) wide.
 
 **TWELVE CLAIM TYPES, AND THE CONTRACT RAILS.** `contracts/portals/<portal>.yaml` × 9 declares every
 extractor (permanent id, surface, licence class, caps, priors, exclusion zones) and
@@ -5971,8 +5985,7 @@ surface, `browse_projection` (keyed on the property's location advert since 636,
 `browse_stats_properties` and `browse_map_cells` all inherit it), plus,
 in code, the watchdog matcher (`api/notifications._build_match_clauses`,
 which reads `properties_public` and so cannot inherit; keyed on the `location_listing_ref_id`
-that view appends since 636) and path C candidate generation
-(`toolkit/dedup_candidates_sql`); `toolkit/comparables._shared_filter_where` needs no clause because
+that view appends since 636); `toolkit/comparables._shared_filter_where` needs no clause because
 its `ll.geom IS NOT NULL` is the same rule minus the foreign arm. **DETAIL STAYS REACHABLE**:
 `listings_public`, `properties_public` and `pipeline_board_public` are read by id, so a direct link,
 the extension and an operator's pipeline card (rule 22 operator state)
@@ -6058,11 +6071,14 @@ test); the `location_town_coverage` gauge's `registry` cell reads Problem when t
 (no current version, a current one older than 40 d, or a load staged for more than 24 h:
 `location_registry_max_age_days`, `location_registry_max_staged_hours`).
 
-**OPS RULES THE INCIDENTS WROTE.** The heavy lanes — registry load and claim intake — share the OUTER
-`location-batch` concurrency group so **at most one runs at a time** (each keeps its own inner group
-at job level); a new heavy lane joins it. On 2026-08-10 four concurrent lanes dropped backends across
+**OPS RULES THE INCIDENTS WROTE.** The heavy lanes — registry load, claim intake, building load — share the job
+runner's `location-heavy` resource (`scraper/jobs.py`; GitHub's `location-batch` group until #2028) so
+**at most one runs at a time**: the runner claims each of the three through it (the registry load since #2033), so
+the intake's Health cell reads `waiting for ruian_load` during a load, never red. A new heavy lane joins the
+resource. On 2026-08-10
+four concurrent lanes dropped backends across
 the fleet, degraded the live Browse rebuild to multi-minute DataFileReads and wedged two lanes with
-no error at all. **The resolve DRAIN is outside the group** (operator decision, 2026-09-10): it is
+no error at all. **The resolve DRAIN is outside the resource** (operator decision, 2026-09-10): it is
 the one member that is latency-bound rather than instance-bound — a handful of small indexed reads
 and one answer-row write per listing, no COPY, no corpus scan, no detoast — and it READS the claim
 spine the intake WRITES, so it never carried a must-never-overlap constraint, while at 0.7 listings/s
@@ -6106,8 +6122,9 @@ per-listing statement gets, and cancelling it threw the whole batch away.
   the ONE event that makes the rows below it eligible again — here, a contract bump.
 * **A 5 s lock ceiling is not resilience** (W12, 2026-09-14) — two `mode=full` walks died ~80 s
   in (runs 34817669095, 34824922631) because a queue-row bump waited behind a drain slice; a batch
-  that lost a lock must RETRY ITSELF (idempotent, cursor unmoved) rather than skip its rows, and of
-  two schedules writing the same rows one has to yield.
+  that lost a lock must RETRY ITSELF (idempotent, cursor unmoved) rather than skip its rows. The
+  minute lane also yielded to a running hourly run; #2028 dropped that yield, since retried batches
+  let both schedules write the same rows side by side.
 * **A contract bump must never outrun its re-mine** (W11, 2026-09-14; W18-b, 2026-09-17) — a read
   filtered by contract version blacked out 595,816 listings, then blanked 29,545 bazos ones a partial
   re-mine had reached for one entry of five. W3 ended the class: one claim per fact, written only on a
@@ -6167,17 +6184,11 @@ counted `unresolved`: 99 % of its 12,272 were delisted ads with no claims.)
 (migrations 523/524/526) was the chain behind this page: every listing → judged → located → hidden.
 W1 (ruling Q7) folded its numbers into the `{portal}/town` facts and deleted the panel; migration 719
 (ruling W1-c) dropped the table, its producer, `location_pin_audit_summary()` and
-`refresh_location_pin_audit_mv()`. **W16's ONE vocabulary outlives it.** The NEW DEDUP candidates funnel
-once called *judged* "Known to the location engine", and cut its town step with no consumer rule, so
-its single "lost 99,889" silently added three unlike things together (≈53,374
-judged-but-not-located, 45,619 **abroad, an ANSWER**, ≈895 a Czech point with no town). The four
-booleans are rendered from `location_data/location_steps.py`, which also declares a run's step keys,
-their order and each key's shape; `has_town` carries dedup's obec RANK floor and `located_no_town` is
-the plain complement. Wording lives in `frontend/src/lib/locationSteps.ts`, one file holding Czech and
-English for every key, so a better sentence costs no migration and a step cannot be renamed on one
-page only.
-A candidate run stamps those keys into `candidate_generations.stats.waterfall` with the losses and
-shares already computed by the lane. The rail is `tests/test_location_steps_vocabulary.py`.
+`refresh_location_pin_audit_mv()`. **W16's ONE spelling outlives it** (and the NEW DEDUP candidates
+funnel, deleted with its lane in #2681): the four booleans are rendered from
+`location_data/location_steps.py`, where `has_town` carries the obec RANK floor and `town_missing_sql()`
+is the set the scorecard view and the refetch lane share. The rail is
+`tests/test_location_steps_vocabulary.py`.
 `quality` bucketed the set on active/delisted × `has_claims` — and since W15 `listings.is_active` was
 the page's ONLY live/delisted notion; the SPA page `/new-dedup/pin-audit` filtered on those four axes
 plus the sibling flag; W1 deleted its overview matrix, state totals and split (read from
