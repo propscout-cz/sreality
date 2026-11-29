@@ -310,14 +310,16 @@ def test_a_window_with_nothing_in_scope_still_advances_its_cursor() -> None:
 def test_a_window_with_more_in_scope_than_the_share_stops_at_what_it_took() -> None:
     db = FakePg()
     old = db.now - timedelta(hours=2)
-    for listing_id in range(300, 310):
+    for listing_id in range(300, 315):
         db.listings[listing_id] = {"first_seen_at": old, "inactive_at": None,
                                    "is_active": True}
         _place(db, listing_id, obec=563510)
     work = SqlWork(db, SCOPE, GEN, window=25, revive_slice=0, drift_slice=0, enter_slice=0)
-    items = work.claim(10)  # five feeds, so a share of two
-    assert [item.listing_id for item in items] == [300, 301]
-    assert work.commit(items)[CURSOR_NEW] == 301, "the window end would skip 302-309"
+    # Five feeds, so a share of two; the other feeds are quiet, so the arrivals take the rest
+    # of the claim, and no more than the claim.
+    items = work.claim(10)
+    assert [item.listing_id for item in items] == list(range(300, 310))
+    assert work.commit(items)[CURSOR_NEW] == 309, "the window end would skip 310-314"
 
 
 def test_a_refused_pass_advances_no_cursor_even_across_an_empty_window() -> None:
@@ -407,7 +409,7 @@ def test_the_store_keeps_exactly_what_the_batch_lane_keeps() -> None:
     from autodedup.incremental import PairRow
 
     conn = FakePg()
-    store = SqlStore(conn, GEN, store_floor=0.02, calibration_digest="c0ffee", engine_digest="e")
+    store = SqlStore(conn, GEN, store_floor=0.02, calibration_digest="c0ffee")
 
     def _row(lo: int, hi: int, zone: str, score: float) -> PairRow:
         return PairRow(lo=lo, hi=hi, probes=["img"], from_lo=True, from_hi=False,
@@ -432,7 +434,7 @@ def test_a_pair_that_falls_below_the_floor_on_a_re_score_is_deleted() -> None:
     from autodedup.incremental import PairRow
 
     conn = FakePg()
-    store = SqlStore(conn, GEN, store_floor=0.02, calibration_digest="c0ffee", engine_digest="e")
+    store = SqlStore(conn, GEN, store_floor=0.02, calibration_digest="c0ffee")
     kept = PairRow(lo=1, hi=2, probes=["img"], from_lo=True, from_hi=True, zone="band",
                    score=0.4, families=["IMG"], certificate=None, veto="", reason="r",
                    evidence={}, context={"block": "o1"}, fp_lo="a", fp_hi="b")

@@ -1020,7 +1020,7 @@ rules. Identify which one a task belongs to before you start.
   share. Once the map has loaded, a "Vrstvy" button (top right, on a paper backing, the count of
   layer groups on beside it) opens a bottom sheet with every map's one list (`MapOverlayControls`
   `tone="phone"`, 2026-11-20): Podklad "Mapa" / "Letecká", the reference overlays, "Reliéf a
-  vrstevnice"; the keys of the overlays that are on go under the plate (`legendSlot`), never on it.
+  vrstevnice", "Katastrální mapa"; the keys of the overlays that are on go under the plate (`legendSlot`), never on it.
   Letecká is ČÚZK's aerial photo (#2447): `lib/basemap` `addBasemapLayers` adds Ortofoto ČR's
   `ORTOFOTO_WM` raster hidden, over the whole basemap and under every layer of ours (256 px
   tiles, y before x, source `maxzoom` 20 so deeper zooms overscale; "© ČÚZK, CC BY 4.0" linked to
@@ -1035,8 +1035,16 @@ rules. Identify which one a task belongs to before you start.
   draws nothing coarser than 1:10 000), both hidden and under the basemap's first `transportation`
   layer, so roads, buildings and names stay on top — lifted over the photo while it shows. Neither
   service is cached as tiles: each tile is an export of its bbox, drawn on request (~0.3 s relief,
-  ~0.5–1 s contours), transparent abroad. The three are keys of every map's one `layers` selection
-  (`aerial`, `relief`, `contours`; docs/design/map-overlays.md § State), remembered per browser like
+  ~0.5–1 s contours), transparent abroad.
+  "Katastrální mapa" (2026-11-26) is ČÚZK's cadastral map (KN) from its cached WMTS in web mercator
+  (`local-km-wmts-google`, 256 px, row before column, CORS `*`): two layers hidden like the rest, ČÚZK's
+  black lines under the basemap's first label and its `Yellow` ones over the photo while it shows, from zoom
+  17 (`CADASTRE_MINZOOM`; ČÚZK serves nothing coarser, a coarser tile is an HTML notice), parcel numbers
+  from 19. There a click off the listings asks ČÚZK's RÚIAN view service for the parcel under it (two point
+  queries from the browser, `lib/cadastre`) and the popup (`openReferencePopup`) names it, with a link to
+  its page in Nahlížení do KN (docs/design/map-overlays.md § The parcel click). The four are keys of every
+  map's one `layers` selection (`aerial`, `relief`, `contours`, `cadastre`; docs/design/map-overlays.md
+  § State), remembered per browser like
   the overlays, so Browse, the property maps and the comparables map offer and keep the same picks
   (Browse's 2026-11-11 `relief=1` / `contours=1` read as legacy spellings). PhoneMap's zoom is `lib/zoomByLevel`'s by precision
   (street 15, quarter 13, town 11, coarse 9); the links take one step more, since the map apps
@@ -1603,8 +1611,9 @@ on 2026-12-01, and until then a file of that name would override the applied set
   and the re-tag campaign, one unsharded run every 15 min; `fleet/photo_tags` judges its 45-min line), and of the
   daily `property_sweep` (03:00 UTC) and `broker_sweep` (06:00 UTC) since #2027, which never run beside each other
   or any other DB-heavy job (`job_lease`'s heavy turn), of the hourly claim intake `location_intake` since #2028
-  (§ Location data), and of the walks whose `walk_timeout_s` fits `jobs.RUNNER_WALK_TIMEOUT_S` (30 min: web, maxima
-  and bezrealitky since #2029, each `walk_<source>` every 6 h with no `--max-seconds`, the runner's SIGTERM at the
+  and the RÚIAN registry load `ruian_load` since #2033, daily (§ Location data), and of the walks whose
+  `walk_timeout_s` fits `jobs.RUNNER_WALK_TIMEOUT_S` (50 min: web, maxima and bezrealitky since #2029, each
+  `walk_<source>` every 6 h, and sreality hourly since #2030, with no `--max-seconds`, the runner's SIGTERM at the
   timeout its one budget; the longer walks wait on their workflows):
   - two replicas in the worker's region, each 4 vCPU and 8 GB, restart policy ALWAYS, `checkSuites: false`. Railway
     counts decimal bytes, so 8e9 B is 7,629 MiB in the cgroup, `jobs.REPLICA_MEMORY_MB` (a test ties them); the BOOT
@@ -1963,8 +1972,9 @@ renumber.** Navigate by area:
    close an ad 12 h after the first. The operator ruled on 2026-10-18 that 24 h becomes the one
    rule, in its own scraper PR (#1858). The `delisting` check's limits derive from this: its
    stuck arm counts the active ads whose first unrefuted verdict is older than the effective
-   dwell + 2 × the portal's p90 walk-start gap + 1 h. The ledger's 7-day retention bounds the
-   evidence; the gone-rate breaker is unchanged (ingest only). The same check's precision arm
+   dwell + 2 × the portal's p90 walk-start gap + 1 h. The evidence is the ledger's last 7 days
+   (`db.COMPLETION_EVIDENCE_DAYS`; it keeps 21 for late gate reads, #2665), the drain's and this
+   arm's alike; the gone-rate breaker is unchanged (ingest only). The same check's precision arm
    reads a day of `flipped` rows from 2 × the p90 walk gap + 1 h old (by then a walk has sighted any
    ad still listed; a later return is a re-list) whose ads are active again. Deleted with it: sreality's
    HTML "tato stránka neexistuje" body scan (the live listing page carries that string in its
@@ -2792,7 +2802,7 @@ renumber.** Navigate by area:
     claim cap a death halves (E948), on its first attempt, each group at most once in 6 h
     (stamped once the pass carrying it commits, is refused, hits its deadline or raises; a
     shutdown, a lost lease or a kill stamps nothing, E973), and none while the apply scope is
-    closed or the reject ledger is inert. It
+    closed. It
     reconciles only a generation a
     seed of this version built (`rt_seed_version:rt` = `incremental.SEED_VERSION`) — through its
     build phase too (E964): a group waits only while an advert its merge would move (a member, or
@@ -3222,8 +3232,9 @@ renumber.** Navigate by area:
     each event directly (from `active_since`; behind a CTE of matching properties the planner scanned a broad
     watchdog's cohort once per step). `inactive` waits out 24 h gone, and
     `reactivated` reads ONE fact for every producer, `properties.back_on_market_at`, which migration 754's trigger stamps only
-    on a return after 24 h or more away (`left_market_at`, stamped on leaving) that is not a merge bringing in a
-    published property; a collection and a watchdog with no slice read it through `_reactivated_sql`, a watchdog
+    on a return after 24 h or more away (`left_market_at`, stamped on leaving), a merge that brings a live property
+    into one long gone included (migration 778); a collection and a watchdog with no slice read it through `_reactivated_sql` (a collection only if it held
+    a property off the market: a membership a merge moved onto it is told only if a row of it came from a property off the market, `property_merge_carries.from_on_market` (migration 777), `_HELD_AT_THE_RETURN`), a watchdog
     telling `new` as the property re-enters its slice, under the slice's merge and split exemptions (a
     portal blink sends neither Left the market nor Back on the market). Every row writes `event_ref` (the discriminator within
     source, kind and property: snapshot id, inactive epoch, for `reactivated` the epoch of the
@@ -3875,8 +3886,9 @@ renumber.** Navigate by area:
     ink not copper), its state riding on `POST /listings/lookup` as `dismissed` (RLS-only, like
     the pipeline and collection state beside it) and its writes on the same `/dismissals` routes.
 19. **The sreality scrape is split by cadence (Phase 2): a fast index-walk feeds an async
-    batched detail-drain through `listing_detail_queue` (migration 105).** `index_walk.yml`
-    (`scraper.main --index-only`, `run_type='index'`) walks the full index,
+    batched detail-drain through `listing_detail_queue` (migration 105).** The job runner's hourly
+    `walk_sreality` (`scraper.sreality_main --index-only`, `run_type='index'`; `index_walk.yml` until
+    #2030) walks the full index,
     `portal_runner.reconcile_sightings` (touch every sighted known row) + nominates unseen rows for a page check (rule #3, 2026-09-07), and **enqueues** new/price-changed
     ids — classified by the ONE shared verdict rule, `portal.classify_index_sighting`, which
     every portal including sreality routes through (a rail in `tests/scraper/test_portal.py`
@@ -4922,17 +4934,9 @@ renumber.** Navigate by area:
     mmreality's `builtUpArea`) with no column to put it in — a schema decision for the operator,
     not a parser fix. bazos has no labelled parcel in its free text, so it gains no side columns.
 
-    **`area_m2` is what every consumer reads — the dedup rule included.** NEW DEDUP path C used
-    to spell its own choice (`estate_area` for pozemek, else `usable_area`), a second answer to
-    "which area is this listing's area" that disagreed with the headline on every one of those
-    52,183 rows and on every dwelling measured only by a floor/total label. W17 deleted it:
-    `toolkit/dedup_candidates_sql.py` reads `area_m2 > 0` for every category, and the per-category
-    IDENTITY ATTRIBUTES are one vocabulary (`dedup_candidates.IDENTITY_ATTRS` — `pozemek`: area
-    only, everything else disposition + area) rendered into both the pairing SQL and the Python
-    oracle, so C1 never joins two parcels on a room count. That changed what the generator PAIRS,
-    so `GENERATOR_VERSION` moved `c3 -> c4` (a new `inputs_id`; the pilot's pair rows are
-    orphaned deliberately) and the SHA-256 ledger of the pairing statements in
-    `tests/toolkit/test_dedup_candidates_sql.py` was re-pinned in the same commit.
+    **`area_m2` is what every consumer reads.** NEW DEDUP path C once spelled its own choice
+    (`estate_area` for pozemek, else `usable_area`); W17 moved it onto `area_m2`, and the lane
+    itself was deleted 2026-11-26 (#2681).
 
     **The basis is resolved from `(category_main, category_type)`, rent-first, and NEVER from
     `listings.price_unit`** — that column is two values (`za nemovitost` / `za mesic`; W5
@@ -5915,8 +5919,7 @@ surface, `browse_projection` (keyed on the property's location advert since 636,
 `browse_stats_properties` and `browse_map_cells` all inherit it), plus,
 in code, the watchdog matcher (`api/notifications._build_match_clauses`,
 which reads `properties_public` and so cannot inherit; keyed on the `location_listing_ref_id`
-that view appends since 636) and path C candidate generation
-(`toolkit/dedup_candidates_sql`); `toolkit/comparables._shared_filter_where` needs no clause because
+that view appends since 636); `toolkit/comparables._shared_filter_where` needs no clause because
 its `ll.geom IS NOT NULL` is the same rule minus the foreign arm. **DETAIL STAYS REACHABLE**:
 `listings_public`, `properties_public` and `pipeline_board_public` are read by id, so a direct link,
 the extension and an operator's pipeline card (rule 22 operator state)
@@ -6004,12 +6007,9 @@ test); the `location_town_coverage` gauge's `registry` cell reads Problem when t
 
 **OPS RULES THE INCIDENTS WROTE.** The heavy lanes — registry load, claim intake, building load — share the job
 runner's `location-heavy` resource (`scraper/jobs.py`; GitHub's `location-batch` group until #2028) so
-**at most one runs at a time**: the runner claims the intake through it, and the load, on GitHub until
-#2033, claims it in its own main (`job_lease.held_job`: its row and an open `job_runs` row, waiting
-as long as a sibling can hold it), so the intake's Health cell reads `waiting for ruian_load`
-during a load, never red; a load that never got it exits 1 with nothing loaded, one that returns
-non-zero closes its run `failed` (`HeldRun.exit_code`), and a run its host dropped is closed `lost`
-by the runner's reaper. A new heavy lane joins the resource. On 2026-08-10
+**at most one runs at a time**: the runner claims each of the three through it (the registry load since #2033), so
+the intake's Health cell reads `waiting for ruian_load` during a load, never red. A new heavy lane joins the
+resource. On 2026-08-10
 four concurrent lanes dropped backends across
 the fleet, degraded the live Browse rebuild to multi-minute DataFileReads and wedged two lanes with
 no error at all. **The resolve DRAIN is outside the resource** (operator decision, 2026-09-10): it is
@@ -6118,17 +6118,11 @@ counted `unresolved`: 99 % of its 12,272 were delisted ads with no claims.)
 (migrations 523/524/526) was the chain behind this page: every listing → judged → located → hidden.
 W1 (ruling Q7) folded its numbers into the `{portal}/town` facts and deleted the panel; migration 719
 (ruling W1-c) dropped the table, its producer, `location_pin_audit_summary()` and
-`refresh_location_pin_audit_mv()`. **W16's ONE vocabulary outlives it.** The NEW DEDUP candidates funnel
-once called *judged* "Known to the location engine", and cut its town step with no consumer rule, so
-its single "lost 99,889" silently added three unlike things together (≈53,374
-judged-but-not-located, 45,619 **abroad, an ANSWER**, ≈895 a Czech point with no town). The four
-booleans are rendered from `location_data/location_steps.py`, which also declares a run's step keys,
-their order and each key's shape; `has_town` carries dedup's obec RANK floor and `located_no_town` is
-the plain complement. Wording lives in `frontend/src/lib/locationSteps.ts`, one file holding Czech and
-English for every key, so a better sentence costs no migration and a step cannot be renamed on one
-page only.
-A candidate run stamps those keys into `candidate_generations.stats.waterfall` with the losses and
-shares already computed by the lane. The rail is `tests/test_location_steps_vocabulary.py`.
+`refresh_location_pin_audit_mv()`. **W16's ONE spelling outlives it** (and the NEW DEDUP candidates
+funnel, deleted with its lane in #2681): the four booleans are rendered from
+`location_data/location_steps.py`, where `has_town` carries the obec RANK floor and `town_missing_sql()`
+is the set the scorecard view and the refetch lane share. The rail is
+`tests/test_location_steps_vocabulary.py`.
 `quality` bucketed the set on active/delisted × `has_claims` — and since W15 `listings.is_active` was
 the page's ONLY live/delisted notion; the SPA page `/new-dedup/pin-audit` filtered on those four axes
 plus the sibling flag; W1 deleted its overview matrix, state totals and split (read from
