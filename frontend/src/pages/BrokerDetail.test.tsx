@@ -85,7 +85,7 @@ const dossier = (broker: Partial<brokers.BrokerPublic>): brokers.BrokerDossier =
   categories: [],
   price_change: {
     all: { priced: 50, repriced: 10, repriced_pct: 20, mean_pct: -1.46, mean_repriced_pct: -7.3 },
-    active: { priced: 35, repriced: 4, repriced_pct: 11.43, mean_pct: -0.9, mean_repriced_pct: null },
+    active: { priced: 35, repriced: 4, repriced_pct: 11.43, mean_pct: -0.9, mean_repriced_pct: -6.2 },
     inactive: { priced: 0, repriced: 0, repriced_pct: null, mean_pct: null, mean_repriced_pct: null },
   },
   pii_masked: true,
@@ -384,17 +384,21 @@ describe('<BrokerDetail> price changes', () => {
     renderPage();
     const group = await screen.findByRole('group', { name: 'Změna ceny' });
     const tile = group.parentElement!.parentElement!;
-    const figure = (label: string) => within(tile).getByText(label).parentElement!;
+    const figure = (label: string | RegExp) => within(tile).getByText(label).parentElement!;
     expect(within(group).getByRole('button', { name: 'Vše' })).toHaveAttribute('aria-pressed', 'true');
     expect(figure('přeceněno 10 z 50')).toHaveTextContent(/20\s%/);
-    expect(figure('Ø změna všech')).toHaveTextContent(/-1,5\s%/);
-    expect(figure('Ø změna přeceněných')).toHaveTextContent(/-7,3\s%/);
+    expect(figure(/^Ø změna všech · n = 50$/)).toHaveTextContent(/-1,5\s%/);
+    expect(figure(/^Ø změna přeceněných · n = 10$/)).toHaveTextContent(/-7,3\s%/);
     expect(tile).not.toHaveTextContent('medián');
+    expect(within(tile).queryByTitle(/Méně než 5 nemovitostí/)).toBeNull();
 
+    /* A sample under the minimum is shown with its count, muted (operator ruling 2026-11-30). */
     fireEvent.click(within(group).getByRole('button', { name: 'Aktivní' }));
     expect(figure('přeceněno 4 z 35')).toHaveTextContent(/11\s%/);
-    expect(figure('Ø změna všech')).toHaveTextContent(/-0,9\s%/);
-    expect(figure('Ø změna přeceněných')).toHaveTextContent('—');
+    expect(figure(/^Ø změna všech · n = 35$/)).toHaveTextContent(/-0,9\s%/);
+    const small = figure(/^Ø změna přeceněných · n = 4$/);
+    expect(small).toHaveTextContent(/-6,2\s%/);
+    expect(within(small).getByTitle(/Méně než 5 nemovitostí/)).toHaveClass('text-[var(--color-ink-3)]');
 
     fireEvent.click(within(group).getByRole('button', { name: 'Neaktivní' }));
     expect(tile).toHaveTextContent('žádná cena k porovnání');

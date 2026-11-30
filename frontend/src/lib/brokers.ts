@@ -3,6 +3,7 @@ import { ApiError, apiGet, apiPost } from './api';
 import { districtChipsToCsvParams, type DistrictChip, type ListingStatus } from './filters';
 import { categoryMainLabelPlural, categoryTypeLabel } from './enums';
 import { fmtCount, fmtPct } from './format';
+import { STATS_REGISTRY } from './statsRegistry.generated';
 
 // 420731404040 -> +420 731 404 040 (display only; storage stays digit-normalized).
 export function prettyPhone(p: string): string {
@@ -131,8 +132,9 @@ export interface BrokerProperty {
  * the broker's own, `repriced` saw the broker change it at least once (a price
  * cut and restored included, operator ruling 2026-11-24). The share repriced and
  * the plain average change over the priced (an unchanged one counts 0) and over
- * the repriced (operator ruling 2026-11-30) are the server's, each NULL under its
- * minimum count. */
+ * the repriced (operator ruling 2026-11-30) are the server's, each from one
+ * property up and NULL only with none (operator ruling 2026-11-30: a small
+ * sample is shown with its count, never hidden). */
 export interface BrokerPriceFigures {
   priced: number;
   repriced: number;
@@ -141,15 +143,38 @@ export interface BrokerPriceFigures {
   mean_repriced_pct: number | null;
 }
 
-/* The three figures in words, for the dossier's tile and card and the board's cells. */
-export function brokerPriceStats(f: BrokerPriceFigures): { share: string; counts: string; mean: string; meanRepriced: string } {
+/* One figure in words: its value, the count it stands on, and whether that count
+ * is under the statistics minimum (shown muted; the board ranks it last). */
+export interface BrokerPriceStat {
+  value: string;
+  n: string;
+  small: boolean;
+}
+
+/* The three figures, for the dossier's tile and card and the board's cells. */
+export function brokerPriceStats(f: BrokerPriceFigures): {
+  share: BrokerPriceStat;
+  mean: BrokerPriceStat;
+  meanRepriced: BrokerPriceStat;
+} {
+  const small = (n: number) => n > 0 && n < STATS_REGISTRY.min_n;
   return {
-    share: f.repriced_pct == null ? '—' : fmtPct(f.repriced_pct, { digits: 0 }),
-    counts: f.priced === 0 ? 'žádná cena k porovnání' : `přeceněno ${fmtCount(f.repriced)} z ${fmtCount(f.priced)}`,
-    mean: fmtPct(f.mean_pct, { signed: true }),
-    meanRepriced: fmtPct(f.mean_repriced_pct, { signed: true }),
+    share: {
+      value: f.repriced_pct == null ? '—' : fmtPct(f.repriced_pct, { digits: 0 }),
+      n: f.priced === 0 ? 'žádná cena k porovnání' : `přeceněno ${fmtCount(f.repriced)} z ${fmtCount(f.priced)}`,
+      small: small(f.priced),
+    },
+    mean: { value: fmtPct(f.mean_pct, { signed: true }), n: `n = ${fmtCount(f.priced)}`, small: small(f.priced) },
+    meanRepriced: {
+      value: fmtPct(f.mean_repriced_pct, { signed: true }),
+      n: `n = ${fmtCount(f.repriced)}`,
+      small: small(f.repriced),
+    },
   };
 }
+
+/* The title a small figure carries, naming why it is muted. */
+export const SMALL_SAMPLE_TITLE = `Méně než ${STATS_REGISTRY.min_n} nemovitostí: malý vzorek, v řazení za ostatními.`;
 
 /* The slices the dossier carries, by the status the Nemovitosti figure counts:
  * a property is active while an ad of the broker runs on it. */

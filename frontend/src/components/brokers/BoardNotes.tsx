@@ -137,7 +137,8 @@ export function SpeedLegend({ meta, className }: { meta: BoardMeta; className?: 
       Podíl od n ≥ <Num n={meta.min_n} />; řazení podle rychlosti bere dolní mez Wilsonova intervalu (95 %).
       Přeceněno: podíl nemovitostí s cenou, jejichž cenu makléř aspoň jednou změnil (i tam a zpět), řazený stejně;
       Ø změna: průměrná změna od první ceny makléře k poslední přes všechny nemovitosti s cenou (nezměněná = 0 %),
-      Ø přeceněných jen přes přeceněné, řazené od největšího zlevnění; každé od <Num n={meta.min_n} /> nemovitostí.
+      Ø přeceněných jen přes přeceněné, řazené od největšího zlevnění. Každé číslo stojí u svého počtu; pod{' '}
+      <Num n={meta.min_n} /> nemovitostí je šedé a v řazení za ostatními.
       Nezjištěno: vedeno jako aktivní, ale dlouho neviděno; do n se nepočítá.
     </p>
   );

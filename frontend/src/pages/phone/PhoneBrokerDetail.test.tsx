@@ -87,7 +87,7 @@ const dossier = (broker: Partial<brokers.BrokerPublic> = {}): brokers.BrokerDoss
   ],
   price_change: {
     all: { priced: 50, repriced: 10, repriced_pct: 20, mean_pct: -1.46, mean_repriced_pct: -7.3 },
-    active: { priced: 35, repriced: 4, repriced_pct: 11.43, mean_pct: -0.9, mean_repriced_pct: null },
+    active: { priced: 35, repriced: 4, repriced_pct: 11.43, mean_pct: -0.9, mean_repriced_pct: -6.2 },
     inactive: { priced: 15, repriced: 6, repriced_pct: 40, mean_pct: -3.6, mean_repriced_pct: -9 },
   },
   pii_masked: true,
@@ -203,14 +203,16 @@ describe('<BrokerDetail> on the phone', () => {
   it('shows how much the broker changes prices, one status at a time', async () => {
     renderPage();
     const card = await screen.findByRole('region', { name: 'Změna ceny' });
-    const figure = (label: string) => within(card).getByText(label).parentElement!;
+    const figure = (label: string | RegExp) => within(card).getByText(label).parentElement!;
     expect(figure('přeceněno 10 z 50')).toHaveTextContent(/20\s%/);
-    expect(figure('Ø změna všech')).toHaveTextContent(/-1,5\s%/);
-    expect(figure('Ø změna přeceněných')).toHaveTextContent(/-7,3\s%/);
+    expect(figure(/^Ø změna všech · n = 50$/)).toHaveTextContent(/-1,5\s%/);
+    expect(figure(/^Ø změna přeceněných · n = 10$/)).toHaveTextContent(/-7,3\s%/);
     fireEvent.click(within(card).getByRole('button', { name: 'Neaktivní' }));
     expect(figure('přeceněno 6 z 15')).toHaveTextContent(/40\s%/);
-    expect(figure('Ø změna všech')).toHaveTextContent(/-3,6\s%/);
-    expect(figure('Ø změna přeceněných')).toHaveTextContent(/-9,0\s%/);
+    expect(figure(/^Ø změna všech · n = 15$/)).toHaveTextContent(/-3,6\s%/);
+    expect(figure(/^Ø změna přeceněných · n = 6$/)).toHaveTextContent(/-9,0\s%/);
+    fireEvent.click(within(card).getByRole('button', { name: 'Aktivní' }));
+    expect(figure(/^Ø změna přeceněných · n = 4$/)).toHaveTextContent(/-6,2\s%/);
   });
 
   it('tells an unknown broker from a failed read', async () => {

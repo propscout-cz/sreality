@@ -29,6 +29,7 @@ import {
   categoryShareLabel,
   contactState,
   fetchBrokerDossier,
+  SMALL_SAMPLE_TITLE,
   useBrokerPriceSlice,
   prettyPhone,
   telHref,
@@ -309,18 +310,24 @@ function NumberRows({ rows }: { rows: Array<{ key: string | number; label: strin
 
 /* The desktop tile's figures (lib/brokers useBrokerPriceSlice), one slice at a time. */
 function PriceChange({ figures }: { figures: Record<BrokerPriceScope, BrokerPriceFigures> }) {
-  const { scope, setScope, share, counts, mean, meanRepriced } = useBrokerPriceSlice(figures);
+  const { scope, setScope, share, mean, meanRepriced } = useBrokerPriceSlice(figures);
   return (
     <div>
       <SegmentedBar fill tone="phone" label="Změna ceny podle stavu" options={BROKER_PRICE_SCOPES} value={scope}
         onChange={setScope} />
       <dl className="mt-3 grid grid-cols-3 gap-3">
-        {([[counts, share], ['Ø změna všech', mean], ['Ø změna přeceněných', meanRepriced]] as const).map(
-          ([label, value]) => (
-            <div key={label} className="flex min-w-0 flex-col-reverse justify-end">
+        {([['share', share.n, share], ['mean', `Ø změna všech · ${mean.n}`, mean],
+          ['meanRepriced', `Ø změna přeceněných · ${meanRepriced.n}`, meanRepriced]] as const).map(
+          ([key, label, stat]) => (
+            <div key={key} className="flex min-w-0 flex-col-reverse justify-end">
               <dt className="mt-1.5 text-[12px] text-[var(--color-ink-3)]">{label}</dt>
-              <dd title={value} className="truncate font-mono text-[20px] leading-none tabular-nums text-[var(--color-ink)]">
-                {value}
+              <dd
+                title={stat.small ? SMALL_SAMPLE_TITLE : stat.value}
+                className={`truncate font-mono text-[20px] leading-none tabular-nums ${
+                  stat.small ? 'text-[var(--color-ink-3)]' : 'text-[var(--color-ink)]'
+                }`}
+              >
+                {stat.value}
               </dd>
             </div>
           ),

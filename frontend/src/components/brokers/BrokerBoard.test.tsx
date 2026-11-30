@@ -227,7 +227,8 @@ describe('<BrokerBoard>', () => {
       answer([
         boardRow(7, { display_name: 'Jan Fleischner', properties: 120, priced: 50, repriced: 10, repriced_pct: 20,
           mean_pct: -1.46, mean_repriced_pct: -7.3 }),
-        boardRow(9, { display_name: 'Petr Novák', properties: 5, priced: 3, repriced: 1 }),
+        boardRow(9, { display_name: 'Petr Novák', properties: 5, priced: 3, repriced: 1, repriced_pct: 100 / 3,
+          mean_pct: -12, mean_repriced_pct: -36 }),
       ]),
     );
     const { onBoard } = renderBoard();
@@ -235,7 +236,12 @@ describe('<BrokerBoard>', () => {
     expect(rowOf('Jan Fleischner')).toHaveTextContent(/10 z 50\s*20\s%/);
     expect(rowOf('Jan Fleischner')).toHaveTextContent(/-1,5\s%/);
     expect(rowOf('Jan Fleischner')).toHaveTextContent(/-7,3\s%/);
-    expect(rowOf('Petr Novák')).toHaveTextContent('1 z 3');
+    /* Under the minimum each figure is shown beside its count, muted (operator ruling 2026-11-30). */
+    expect(rowOf('Petr Novák')).toHaveTextContent(/1 z 3\s*33\s%/);
+    expect(rowOf('Petr Novák')).toHaveTextContent(/n = 3\s*-12,0\s%/);
+    expect(rowOf('Petr Novák')).toHaveTextContent(/n = 1\s*-36,0\s%/);
+    expect(within(rowOf('Petr Novák')).getAllByTitle(/Méně než 5 nemovitostí/)).toHaveLength(3);
+    expect(within(rowOf('Jan Fleischner')).queryAllByTitle(/Méně než 5 nemovitostí/)).toHaveLength(0);
 
     for (const [name, sort, direction] of [
       [/Přeceněno/, 'repriced', 'descending'],

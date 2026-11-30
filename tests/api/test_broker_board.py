@@ -115,18 +115,22 @@ def test_the_order_and_its_limit(sort: str, order: list[int]) -> None:
 
 @pytest.mark.parametrize("sort, order", [("repriced", [2, 1, 3, 4]), ("mean_change", [3, 1, 2, 4]),
                                          ("mean_repriced_change", [1, 2, 4, 3])])
-def test_the_price_figures_answer_from_min_n_and_rank(sort: str, order: list[int]) -> None:
-    """Operator ruling 2026-11-30: the share repriced (by its Wilson lower bound) and the plain averages over the priced
-    and over the repriced, the lowest first; a figure under MIN_N ranks after the rest, by properties."""
+def test_the_price_figures_show_every_sample_and_rank_the_small_ones_last(sort: str, order: list[int]) -> None:
+    """Operator rulings 2026-11-30: the share repriced (by its Wilson lower bound) and the plain averages over the priced
+    and over the repriced, the lowest first; every figure is served with its count however small, and one over fewer
+    than MIN_N properties ranks after the rest, by properties."""
     rows = [_row(1, 20, 0, 0, prices=(10, 6, -4.0, -9.0)), _row(2, 12, 0, 0, prices=(10, 8, -2.0, -2.5)),
-            _row(3, 9, 0, 0, prices=(6, 4, -5.0, None)), _row(4, 30, 0, 0, prices=(4, 4, -20.0, -20.0))]
+            _row(3, 9, 0, 0, prices=(6, 4, -5.0, -7.0)), _row(4, 30, 0, 0, prices=(4, 4, -20.0, -20.0))]
     out, _ = _run({"sort": sort}, rows)
     assert [r["broker_id"] for r in out["data"]] == order
     one = next(r for r in out["data"] if r["broker_id"] == 1)
     assert (one["repriced_pct"], one["mean_pct"], one["mean_repriced_pct"], one["repriced_rank"]) == (
         60.0, -4.0, -9.0, wilson_lower(6, 10))
     three = next(r for r in out["data"] if r["broker_id"] == 3)
-    assert (three["repriced_pct"], three["mean_repriced_pct"]) == (pytest.approx(400 / 6), None)
+    assert (three["repriced"], three["repriced_pct"], three["mean_repriced_pct"]) == (4, pytest.approx(400 / 6), -7.0)
+    four = next(r for r in out["data"] if r["broker_id"] == 4)
+    assert (four["priced"], four["repriced_pct"], four["mean_pct"], four["repriced_rank"]) == (
+        4, 100.0, -20.0, wilson_lower(4, 4))
     assert out["metadata"]["price_refused_by"] == []
 
 

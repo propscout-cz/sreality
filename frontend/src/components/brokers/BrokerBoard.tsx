@@ -25,6 +25,7 @@ import {
   type BrokerBoardResult,
 } from '@/lib/brokerBoard';
 import {
+  SMALL_SAMPLE_TITLE,
   brokerPriceStats,
   contactState,
   prettyPhone,
@@ -512,31 +513,35 @@ function SortHead({
 }
 
 /* The three price figures over the broker's cohort properties (lib/brokers
- * brokerPriceStats, the dossier tile's words): the share with its "k z n", then
- * the two averages. Refused (the server sends none), or under the minimum count, a
- * figure is a dash, and a refused share drops its counts too. */
+ * brokerPriceStats, the dossier tile's words), each beside the count it stands
+ * on ("k z n", "n = …"); under the statistics minimum a figure is muted and the
+ * server ranks it last (operator ruling 2026-11-30). Refused, the server sends no
+ * figure: a dash, and no count. */
 function PriceCells({ row, sort, refused }: { row: BoardRow; sort: BoardSort; refused: boolean }) {
-  const stats = brokerPriceStats(row);
-  const figure = (by: BoardSort) =>
-    `font-mono tabular-nums ${sort === by ? 'text-base text-[var(--color-ink)]' : 'text-sm text-[var(--color-ink-2)]'}`;
+  const { share, mean, meanRepriced } = brokerPriceStats(row);
+  const cells = [
+    ['repriced', share, `${fmtCount(row.repriced)} z ${fmtCount(row.priced)}`, row.priced],
+    ['mean_change', mean, mean.n, row.priced],
+    ['mean_repriced_change', meanRepriced, meanRepriced.n, row.repriced],
+  ] as const;
   return (
     <>
-      <td className={`${CELL} px-2 text-right`}>
-        <span className="inline-flex items-baseline gap-2 whitespace-nowrap">
-          {!refused && row.priced > 0 && (
-            <span className="font-mono text-xs tabular-nums text-[var(--color-ink-3)]">
-              {fmtCount(row.repriced)} z {fmtCount(row.priced)}
+      {cells.map(([by, stat, count, n]) => (
+        <td key={by} className={`${CELL} px-2 text-right`}>
+          <span className="inline-flex items-baseline gap-2 whitespace-nowrap" title={stat.small ? SMALL_SAMPLE_TITLE : undefined}>
+            {!refused && n > 0 && (
+              <span className="font-mono text-xs tabular-nums text-[var(--color-ink-3)]">{count}</span>
+            )}
+            <span
+              className={`font-mono tabular-nums ${sort === by ? 'text-base' : 'text-sm'} ${
+                stat.small ? 'text-[var(--color-ink-3)]' : sort === by ? 'text-[var(--color-ink)]' : 'text-[var(--color-ink-2)]'
+              }`}
+            >
+              {stat.value}
             </span>
-          )}
-          <span className={`w-10 ${figure('repriced')}`}>{stats.share}</span>
-        </span>
-      </td>
-      <td className={`${CELL} px-2 text-right whitespace-nowrap`}>
-        <span className={figure('mean_change')}>{stats.mean}</span>
-      </td>
-      <td className={`${CELL} px-2 text-right whitespace-nowrap`}>
-        <span className={figure('mean_repriced_change')}>{stats.meanRepriced}</span>
-      </td>
+          </span>
+        </td>
+      ))}
     </>
   );
 }
