@@ -407,10 +407,10 @@ describe('<NewDedupLabeling>', () => {
     renderPage();
     await screen.findByRole('button', { name: 'genuinely covered' });
     // "which tags are still short" has to mean short of the GATE — a tag whose
-    // 200 positives are 180 border cases still needs work.
-    fireEvent.change(screen.getByLabelText('Max training images per tag'), {
-      target: { value: '50' },
-    });
+    // 200 positives are 180 border cases still needs work. Typed key by key.
+    for (const value of ['5', '50']) {
+      fireEvent.change(screen.getByRole('textbox', { name: 'Max training images per tag' }), { target: { value } });
+    }
     await waitFor(() =>
       expect(screen.queryByRole('button', { name: 'genuinely covered' })).not.toBeInTheDocument(),
     );
@@ -841,9 +841,12 @@ describe('<NewDedupLabeling>', () => {
     );
   });
 
-  it('scopes a draw to one property type, and honours an overtyped count', async () => {
+  it('scopes a draw to one property type, and honours a count typed key by key', async () => {
     await selectTag();
-    fireEvent.change(screen.getByLabelText('Candidates to draw'), { target: { value: '40' } });
+    const count = screen.getByRole('textbox', { name: 'Candidates to draw' });
+    for (const value of ['4', '40', '40,5']) fireEvent.change(count, { target: { value } });
+    fireEvent.blur(count);
+    expect(count).toHaveValue('40');
     fireEvent.change(screen.getByLabelText('Property type for this draw'), {
       target: { value: 'pozemek' },
     });
@@ -973,13 +976,16 @@ describe('<NewDedupLabeling>', () => {
 
   // --- growing the proposal pool -------------------------------------------
 
-  it('grows the sample with the entered count', async () => {
+  it('grows the sample with the count typed key by key, and offers no grow for an empty box', async () => {
     vi.mocked(api.growNewDedupSample).mockResolvedValue({ data: { added: 50 } });
     renderPage();
     await screen.findByRole('button', { name: 'interier - kuchyne' });
-    fireEvent.change(screen.getByDisplayValue('200'), { target: { value: '50' } });
+    const box = screen.getByRole('textbox', { name: 'Images to add to the proposal pool' });
+    fireEvent.change(box, { target: { value: '' } });
+    expect(screen.getByRole('button', { name: 'Grow sample' })).toBeDisabled();
+    for (const value of ['1', '12', '125']) fireEvent.change(box, { target: { value } });
     fireEvent.click(screen.getByText('Grow sample'));
-    await waitFor(() => expect(api.growNewDedupSample).toHaveBeenCalledWith(50, null));
+    await waitFor(() => expect(api.growNewDedupSample).toHaveBeenCalledWith(125, null));
   });
 
   it('shows an inline pending state while growing, so a slow request never reads as "nothing happened"', async () => {
