@@ -38,7 +38,7 @@ function Trigger() {
     <button
       type="button"
       onClick={() =>
-        open({ brokerId: 527, brokerName: 'Jan Novák', categoryMain: 'dum', categoryType: 'prodej' })
+        open({ brokerId: 527, brokerName: 'Jan Novák', categoryMain: 'dum', categoryType: 'prodej', districts: [] })
       }
     >
       go

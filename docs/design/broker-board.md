@@ -129,7 +129,10 @@ broker's own spell there: `is_active`, `all_sources` / `active_sources`, `price_
 without a price step: the tile's "repriced"), `last_seen_at` = `ended_at`, the property's last sighting while the
 spell runs. Live spells first, then by `coalesce(ended_at, started_at)` and the property id, both stable under the
 scraper's sightings, in keyset pages of 100 (`next_cursor`, `api/cursor.py`); `category_main` / `category_type`
-narrow the read. Largest book (26,622 rows), one type and deal: 170 ms warm.
+and Browse's place chips (#2713: `districts_lvl` / `districts_id` / `districts_excl`, the SPA's one chip wire format,
+compiled by `api.location_filter.district_where` over the `browse_list` row) narrow the read, and the first page's
+`metadata.total` (`count(*) OVER ()`) counts the whole selection. Largest book (26,622 rows), one type and deal:
+170 ms warm.
 
 **Operator rulings, 2026-11-24.** (1) The row's price is the broker's own last price: it differs from the property's
 Browse price on 5,172 of 245,459 live rows priced on both sides (2.1 %). (2) The Portály column names the broker's
@@ -137,10 +140,11 @@ portals on the property, an ended one muted, with no link to each portal ad (the
 desktop page shows the dossier's `categories` as a `Typy` card, as the phone does. (4) `broker_listings_public` is
 dropped once this read is live.
 
-**The SPA.** The desktop table pages on a click (`LoadMore`); Typ / Nabídka narrow the read and the title count is
-the dossier's `categories` under the same selection (`lib/brokers.inventoryCount`), exact over the book's properties
-Browse serves (the rows this read returns; the Nemovitosti and Změna ceny tiles count the unserved 0.8 % too), so the
-500-row cap and its `500+` are gone. While a new selection loads, the previous rows recede (`isPlaceholderData`). The phone's offer stays Browse's cards under the `brokerId` scope.
+**The SPA.** The desktop table pages on a click (`LoadMore`); Typ / Nabídka and Lokalita (Browse's
+`LocationTypeahead`, #2713) narrow the read, and "Explore this broker's listings" seeds Browse with the same three. The
+title count is the dossier's `categories` summed, exact over the book's properties Browse serves (the rows this read
+returns; the Nemovitosti and Změna ceny tiles count the unserved 0.8 % too), and under a selection "N z" that, N the
+first page's `total`, so the 500-row cap and its `500+` are gone. While a new selection loads, the previous rows recede (`isPlaceholderData`). The phone's offer stays Browse's cards under the `brokerId` scope.
 
 **Known edge.** The book's pair is the history of the broker's most-repriced ad on the property, so with two ads
 of theirs at different prices the row shows that ad's last price.

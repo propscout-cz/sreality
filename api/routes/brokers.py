@@ -27,6 +27,7 @@ from api import dependencies as deps
 from api import tenant_pool
 from api.broker_board import BoardArgs, board
 from api.cursor import decode_cursor, encode_cursor
+from api.location_filter import chips_from_params
 from toolkit import brokers
 from toolkit.filter_registry import PORTAL_OPTIONS
 
@@ -104,11 +105,19 @@ def get_broker_properties(
     broker_id: int,
     category_main: str | None = Query(default=None),
     category_type: str | None = Query(default=None),
+    districts_lvl: str | None = Query(default=None, description="Browse's place chips: their levels, CSV"),
+    districts_id: str | None = Query(default=None, description="Their RÚIAN codes, CSV, aligned with the levels"),
+    districts_excl: str | None = Query(default=None, description="1 = exclude, 0 = include, CSV, aligned"),
     cursor: str | None = Query(default=None, description="Keyset cursor (next_cursor)"),
     conn: Any = Depends(tenant_pool.read_conn),
     claims: dict = Depends(deps.verify_jwt),
 ) -> dict[str, Any]:
-    """The broker's inventory, one row per property (their book), a page at a time."""
+    """The broker's inventory, one row per property (their book), a page at a time, optionally narrowed to a type, a
+    deal and Browse's place chips; the first page counts the whole selection (`metadata.total`)."""
+    try:
+        districts = chips_from_params(districts_lvl, districts_id, districts_excl)
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=f"malformed place chips: {exc}") from exc
     after = None
     if cursor is not None:
         try:
@@ -119,7 +128,7 @@ def get_broker_properties(
         except (ValueError, TypeError, OverflowError) as exc:
             raise HTTPException(status_code=422, detail="malformed cursor") from exc
     result = brokers.broker_properties(conn, broker_id, category_main=category_main,
-                                       category_type=category_type, after=after)
+                                       category_type=category_type, districts=districts, after=after)
     nxt = result["metadata"].pop("next_after", None)
     result["next_cursor"] = encode_cursor([nxt[:2], nxt[2]]) if nxt else None
     return _policy(result, claims)
