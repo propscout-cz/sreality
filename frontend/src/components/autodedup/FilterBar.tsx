@@ -16,10 +16,10 @@ import { type ReactNode } from 'react';
 
 import type { RulingTown } from '@/lib/api';
 import { fmtCount } from '@/lib/format';
-import { Segmented } from '@/components/controls';
+import { DecimalField, Segmented } from '@/components/controls';
 import BlockSelect from '@/components/autodedup/BlockSelect';
 import GenerationSelect from '@/components/autodedup/GenerationSelect';
-import { type GroupFilterState } from '@/components/autodedup/filterState';
+import { num, type GroupFilterState } from '@/components/autodedup/filterState';
 
 export const FILTER_LABEL = 'text-[0.6rem] tracking-[0.12em] uppercase text-[var(--color-ink-3)]';
 export const FILTER_CONTROL =
@@ -139,8 +139,8 @@ export const SOURCES = [
   'maxima',
 ];
 
-/* A number typed into the bar (a size, a score). An unparsable one is no
- * filter (`filterState.num`), never a NaN on the wire. */
+/* A number typed into the bar (a size, a score), kept in the URL as its text.
+ * An unparsable link value is no filter (`filterState.num`), never a NaN on the wire. */
 export function FilterNumber({
   label,
   value,
@@ -155,12 +155,8 @@ export function FilterNumber({
   return (
     <label className="block">
       <span className={FILTER_LABEL}>{label}</span>
-      <input
-        className={FILTER_CONTROL}
-        inputMode={decimal ? 'decimal' : 'numeric'}
-        value={value}
-        onChange={(e) => onChange(e.target.value)}
-      />
+      <DecimalField cell label={label} integer={!decimal} value={num(value)}
+        onChange={(n) => onChange(n == null ? '' : String(n))} className={FILTER_CONTROL} />
     </label>
   );
 }
