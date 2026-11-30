@@ -43,6 +43,7 @@ import {
   SingleSelectDropdown,
   type EnumOptionLite,
 } from '@/components/filter-controls';
+import { fmtCount } from '@/lib/format';
 
 export type FilterState = Record<string, unknown>;
 
@@ -354,9 +355,11 @@ function FilterRow({
   // ranges below build a 2-element update array directly so both
   // sides apply atomically against the parent's filter state.
   const onChange = (v: unknown) => emit([{ id: def.id, value: v }]);
-  // A number box emits only a changed value (DecimalField emits every parse).
   const num = (value as number | null) ?? null;
-  const onNumber = (v: number | null) => v !== num && onChange(v);
+  // The registry's `min` is a domain floor (api/filter_args renders it as `ge`; its
+  // `max` is a slider axis, never a bound): each number box holds a value at it.
+  const min = def.constraints?.min;
+  const floor = typeof min === 'number' ? min : undefined;
 
   // When paired with a max-side, render the pair as either:
   //   - a dual-thumb RangeSlider when the registry declares a complete
@@ -405,7 +408,8 @@ function FilterRow({
         <RangeInputs
           minValue={(value as number | null) ?? null}
           maxValue={(maxValue as number | null) ?? null}
-          coerce={def.type === 'int' ? 'int' : 'float'}
+          integer={def.type === 'int'}
+          min={floor}
           onChange={(lo, hi) =>
             emit([
               { id: def.id, value: lo },
@@ -478,8 +482,9 @@ function FilterRow({
             label={label}
             value={num}
             integer={def.type === 'int'}
+            min={floor}
             placeholder={unit ? `value ${unit}` : 'value'}
-            onChange={onNumber}
+            onChange={onChange}
           />
         </Caption>
       );
@@ -492,8 +497,9 @@ function FilterRow({
             label={label}
             value={num}
             integer={def.type === 'int'}
-            placeholder="—"
-            onChange={onNumber}
+            min={floor}
+            placeholder={floor ? `≥ ${fmtCount(floor)}` : '—'}
+            onChange={onChange}
           />
           {unit ? <UnitHint unit={unit} /> : null}
         </Caption>

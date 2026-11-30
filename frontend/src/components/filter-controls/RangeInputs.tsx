@@ -1,19 +1,16 @@
-/* RangeInputs — paired min/max number inputs.
- *
- * Used for price / area / estate / usable / garden filters where the
- * operator wants an open-ended range. Either side can be null. The
- * onChange callback fires with both bounds on every keystroke; callers
- * coerce to integers / floats as needed via the `coerce` prop.
- */
+/* RangeInputs — paired min/max number boxes for an open-ended range (price,
+ * area, estate, usable, population). Either side can be null; each edit emits
+ * both bounds, the other side as it stands. */
 
-import { NumberCell } from '@/components/controls';
+import { DecimalField } from '@/components/controls';
 
 export function RangeInputs({
   minValue,
   maxValue,
   minPlaceholder = 'min',
   maxPlaceholder = 'max',
-  coerce,
+  integer,
+  min,
   onChange,
   ariaLabelMin,
   ariaLabelMax,
@@ -22,32 +19,31 @@ export function RangeInputs({
   maxValue: number | null;
   minPlaceholder?: string;
   maxPlaceholder?: string;
-  coerce?: 'int' | 'float';
+  integer?: boolean;
+  min?: number;
   onChange: (lo: number | null, hi: number | null) => void;
-  ariaLabelMin?: string;
-  ariaLabelMax?: string;
+  ariaLabelMin: string;
+  ariaLabelMax: string;
 }) {
-  const parse = (raw: string): number | null => {
-    const trimmed = raw.trim();
-    if (trimmed === '') return null;
-    const n = Number(trimmed);
-    if (!Number.isFinite(n)) return null;
-    return coerce === 'int' ? Math.trunc(n) : n;
-  };
-
   return (
     <div className="grid grid-cols-2 gap-2">
-      <NumberCell
+      <DecimalField
+        cell
+        label={ariaLabelMin}
         value={minValue}
         placeholder={minPlaceholder}
-        onChange={(e) => onChange(parse(e.target.value), maxValue)}
-        ariaLabel={ariaLabelMin}
+        integer={integer}
+        min={min}
+        onChange={(v) => onChange(v, maxValue)}
       />
-      <NumberCell
+      <DecimalField
+        cell
+        label={ariaLabelMax}
         value={maxValue}
         placeholder={maxPlaceholder}
-        onChange={(e) => onChange(minValue, parse(e.target.value))}
-        ariaLabel={ariaLabelMax}
+        integer={integer}
+        min={min}
+        onChange={(v) => onChange(minValue, v)}
       />
     </div>
   );

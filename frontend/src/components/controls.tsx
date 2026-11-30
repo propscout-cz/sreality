@@ -391,68 +391,46 @@ export type FormBox = 'present' | 'absent';
 export const formBox = (box?: FormBox) =>
   box ? `h-[2.125rem] aria-[invalid=true]:border-[var(--color-brick)]${box === 'absent' ? ' border-dashed' : ''}` : '';
 
-/* -------------------------------------------------------------------------- */
-/* NumberCell — paired-input cell used inside RangeFilter and any standalone  */
-/* numeric input slot. Inset background + tabular monospace so values align   */
-/* vertically across rows.                                                    */
-/* -------------------------------------------------------------------------- */
-
+/* The filter forms' inset box: tabular monospace so values align down a column. */
 const INSET = 'w-full min-w-0 px-2 py-1.5 text-sm font-mono tabular-nums rounded-[var(--radius-sm)] bg-[var(--color-inset)] border border-[var(--color-rule)] text-[var(--color-ink)] placeholder:text-[var(--color-ink-4)]';
 
-/* A form box's text or date input: NumberCell's box; `label` is its accessible name. */
+/* A form box's text or date input: the inset box; `label` is its accessible name. */
 export const TextBox = ({ label, box, ...input }: InputHTMLAttributes<HTMLInputElement> & { label: string; box: FormBox }) => (
   <input aria-label={label} {...input} className={`${INSET} ${formBox(box)}`} />
 );
 
-export function NumberCell({
-  value,
-  placeholder,
-  onChange,
-  onBlur,
-  ariaLabel,
-}: {
-  /* A string value lets a caller that buffers raw text (DecimalField's
-   * `cell`) keep mid-typing intermediates like '-' alive. */
-  value: number | string | null;
-  placeholder: string;
-  onChange: (e: ChangeEvent<HTMLInputElement>) => void;
-  onBlur?: () => void;
-  ariaLabel?: string;
-}) {
-  return (
-    <input
-      type="text"
-      inputMode="numeric"
-      value={value ?? ''}
-      placeholder={placeholder}
-      onChange={onChange}
-      onBlur={onBlur}
-      aria-label={ariaLabel}
-      className={INSET}
-    />
-  );
-}
+/* Typed text as a number: a comma or a point is the decimal mark, any space
+ * (a no-break one too) groups thousands, empty is null, anything else undefined. */
+const readNumber = (text: string, integer?: boolean): number | null | undefined => {
+  const raw = text.replace(/\s/g, '').replace(',', '.');
+  if (raw === '') return null;
+  const n = Number(raw);
+  if (!Number.isFinite(n)) return undefined;
+  return integer ? Math.trunc(n) : n;
+};
 
-/* DecimalField — the one typed-number input, with an optional unit after it.
- * The typed text is buffered: rebuilding it from the parsed number dropped a
- * trailing "52," on every key, so 52,5 could not be typed, and wiped a lone
- * "-", so "-10" stored +10. Only text that parses emits (a comma is the decimal
- * point, an empty box is null, `integer` truncates); a blur or an outside
- * change of `value` shows the value again, with a decimal comma. `cell` draws
- * it as the filter forms' NumberCell box and keeps their display as it was
- * (the value as String(v), no reset on blur). `label` is the input's
- * accessible name; the visible caption is the caller's. A `box` draws the form
- * box, its unit inside it. */
-const decimalText = (v: number | null) => (v == null ? '' : String(v).replace('.', ','));
-
+/* DecimalField — the one typed-number input. The text belongs to the user until
+ * they leave the box: a key emits only text that reads as a number inside
+ * [min, max] and differs from `value`, and nothing outside rewrites the box
+ * meanwhile (rebuilding it from the value made 52,5, -10 and 20 000 untypeable,
+ * and a floor applied per key turned the 2 of 20 000 into 10 000). On blur the
+ * finished value settles, a number outside the range at its bound, and goes to
+ * `onCommit` when given, else to `onChange` if `value` does not hold it; the
+ * box then shows `value`. `cell` draws the bare input, the filter forms' box
+ * unless a `className` replaces its classes, a fraction shown as 7.5; otherwise
+ * a wrapper takes `className` and an optional unit, a fraction shown as 7,5, and
+ * `box` draws the form box with the unit inside. `label` is the accessible name. */
 export function DecimalField({
   label,
   value,
   onChange,
+  onCommit,
   placeholder,
   suffix,
   readOnly,
   integer,
+  min,
+  max,
   cell,
   className = '',
   aria,
@@ -460,56 +438,60 @@ export function DecimalField({
 }: {
   label: string;
   value: number | null;
-  onChange: (v: number | null) => void;
+  onChange?: (v: number | null) => void;
+  onCommit?: (v: number | null) => void;
   placeholder?: string;
   suffix?: string;
   readOnly?: boolean;
   integer?: boolean;
+  min?: number;
+  max?: number;
   cell?: boolean;
   className?: string;
-  /* The boxed input only; `cell` has no use for it yet. */
   aria?: AriaAttributes;
   box?: FormBox;
 }) {
-  const shown = (v: number | null) => (cell ? (v == null ? '' : String(v)) : decimalText(v));
-  const [buf, setBuf] = useState({ text: shown(value), value });
-  // Adjust-state-during-render (the documented derived-state pattern): adopt an outside value.
-  if (buf.value !== value) setBuf({ text: shown(value), value });
+  const [draft, setDraft] = useState<string | null>(null);
+  const clamp = (n: number) => Math.max(min ?? -Infinity, Math.min(max ?? Infinity, n));
   const onType = (e: ChangeEvent<HTMLInputElement>) => {
     if (readOnly) return;
-    const text = e.target.value;
-    const raw = text.trim().replace(',', '.');
-    const n = raw === '' ? null : Number(raw);
-    if (n !== null && !Number.isFinite(n)) return setBuf({ text, value });
-    const v = integer && n !== null ? Math.trunc(n) : n;
-    setBuf({ text, value: v });
-    onChange(v);
+    setDraft(e.target.value);
+    const n = readNumber(e.target.value, integer);
+    if (n !== undefined && (n === null || n === clamp(n)) && n !== value) onChange?.(n);
   };
-  if (cell) {
-    return (
-      <NumberCell value={buf.text} placeholder={placeholder ?? ''} onChange={onType} ariaLabel={label} />
-    );
-  }
+  const onBlur = () => {
+    if (draft === null) return;
+    const n = readNumber(draft, integer);
+    const settled = n === undefined ? value : n === null ? null : clamp(n);
+    setDraft(null);
+    if (onCommit) onCommit(settled);
+    else if (settled !== value) onChange?.(settled);
+  };
+  const shown = value == null ? '' : cell ? String(value) : String(value).replace('.', ',');
+  const input = (
+    <input
+      type="text"
+      aria-label={label}
+      {...aria}
+      inputMode={integer ? 'numeric' : 'decimal'}
+      readOnly={readOnly}
+      value={draft ?? shown}
+      placeholder={placeholder}
+      onChange={onType}
+      onBlur={onBlur}
+      className={cell ? className || INSET : [
+        `flex-1 min-w-0 ${box ? 'pl-2 pr-8 py-1.5' : 'px-3 py-2'} text-sm font-mono tabular-nums rounded-[var(--radius-sm)] border border-[var(--color-rule)] text-[var(--color-ink)] placeholder:text-[var(--color-ink-4)]`,
+        readOnly
+          ? 'bg-[var(--color-paper-2)] text-[var(--color-ink-2)] cursor-default'
+          : 'bg-[var(--color-inset)]',
+        formBox(box),
+      ].join(' ').trim()}
+    />
+  );
+  if (cell) return input;
   return (
     <div className={['flex items-stretch gap-2 min-w-0', className].join(' ') + (box ? ' relative' : '')}>
-      <input
-        type="text"
-        aria-label={label}
-        {...aria}
-        inputMode={integer ? 'numeric' : 'decimal'}
-        readOnly={readOnly}
-        value={buf.text}
-        placeholder={placeholder}
-        onChange={onType}
-        onBlur={() => setBuf({ text: decimalText(value), value })}
-        className={[
-          `flex-1 min-w-0 ${box ? 'pl-2 pr-8 py-1.5' : 'px-3 py-2'} text-sm font-mono tabular-nums rounded-[var(--radius-sm)] border border-[var(--color-rule)] text-[var(--color-ink)] placeholder:text-[var(--color-ink-4)]`,
-          readOnly
-            ? 'bg-[var(--color-paper-2)] text-[var(--color-ink-2)] cursor-default'
-            : 'bg-[var(--color-inset)]',
-          formBox(box),
-        ].join(' ').trim()}
-      />
+      {input}
       {suffix && (
         <span className={`${box ? 'absolute right-2 top-1/2 -translate-y-1/2 pointer-events-none ' : ''}self-center text-[0.78rem] tracking-wide text-[var(--color-ink-3)]`}>
           {suffix}

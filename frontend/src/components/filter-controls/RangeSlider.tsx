@@ -12,22 +12,22 @@
  *     bounds; the paired inputs show the actual numeric value (null
  *     renders as empty).
  *   - Dragging the lo thumb above the hi value clamps; the same for
- *     hi below lo. Typing min > max in the inputs is swapped on blur.
- *   - When a thumb is dragged to the very edge of bounds, the
- *     corresponding side of `value` is reported as `null` (an
- *     explicit "no lower / upper bound").
+ *     hi below lo. A typed number is held inside the bounds, and
+ *     min > max swapped, when the box is left (never per key).
+ *   - A side at the very edge of bounds, dragged or typed, is
+ *     reported as `null` (an explicit "no lower / upper bound").
  *   - `unit` is rendered next to the inputs in a quieter style.
  */
 
-import type { ChangeEvent } from 'react';
-
-import { NumberCell } from '@/components/controls';
+import { DecimalField } from '@/components/controls';
 
 export interface RangeBounds {
   min: number;
   max: number;
   step: number;
 }
+
+type Range = [number | null, number | null];
 
 export function RangeSlider({
   bounds,
@@ -37,8 +37,8 @@ export function RangeSlider({
   ariaLabel,
 }: {
   bounds: RangeBounds;
-  value: [number | null, number | null];
-  onChange: (next: [number | null, number | null]) => void;
+  value: Range;
+  onChange: (next: Range) => void;
   unit?: string;
   ariaLabel?: string;
 }) {
@@ -55,29 +55,29 @@ export function RangeSlider({
     onChange([value[0], clamped === bounds.max ? null : clamped]);
   };
 
-  const onNumber = (which: 0 | 1) => (e: ChangeEvent<HTMLInputElement>) => {
-    const raw = e.target.value.replace(/\s/g, '');
-    if (raw === '') {
-      onChange(which === 0 ? [null, value[1]] : [value[0], null]);
-      return;
-    }
-    const n = Number(raw);
-    if (!Number.isFinite(n) || n < 0) return;
-    const clamped = Math.max(bounds.min, Math.min(n, bounds.max));
-    if (which === 0) {
-      onChange([clamped === bounds.min ? null : clamped, value[1]]);
-    } else {
-      onChange([value[0], clamped === bounds.max ? null : clamped]);
-    }
-  };
-
-  const onCommit = () => {
-    const a = value[0];
-    const b = value[1];
-    if (a != null && b != null && a > b) onChange([b, a]);
-  };
-
+  const axis =([a, b]: Range): Range => [a === bounds.min ? null : a, b === bounds.max ? null : b];
   const baseAria = ariaLabel ?? 'range';
+  const cell = (side: 0 | 1) => {
+    const pair = (v: number | null): Range => (side === 0 ? [v, value[1]] : [value[0], v]);
+    const commit = (v: number | null) => {
+      const [a, b] = pair(v);
+      const next = axis(a != null && b != null && a > b ? [b, a] : [a, b]);
+      if (next[0] !== value[0] || next[1] !== value[1]) onChange(next);
+    };
+    return (
+      <DecimalField
+        cell
+        label={`${baseAria} ${side === 0 ? 'minimum' : 'maximum'} value`}
+        value={value[side]}
+        placeholder={String(side === 0 ? bounds.min : bounds.max)}
+        min={bounds.min}
+        max={bounds.max}
+        onChange={(v) => onChange(axis(pair(v)))}
+        onCommit={commit}
+      />
+    );
+  };
+
   return (
     <div>
       <div className="relative h-6">
@@ -112,21 +112,9 @@ export function RangeSlider({
         />
       </div>
       <div className="mt-3 flex items-center gap-2">
-        <NumberCell
-          value={value[0]}
-          placeholder={String(bounds.min)}
-          onChange={onNumber(0)}
-          onBlur={onCommit}
-          ariaLabel={`${baseAria} minimum value`}
-        />
+        {cell(0)}
         <span className="text-[var(--color-ink-3)] text-sm">—</span>
-        <NumberCell
-          value={value[1]}
-          placeholder={String(bounds.max)}
-          onChange={onNumber(1)}
-          onBlur={onCommit}
-          ariaLabel={`${baseAria} maximum value`}
-        />
+        {cell(1)}
         {unit ? (
           <span className="text-[var(--color-ink-3)] text-xs ml-1 tracking-wide">{unit}</span>
         ) : null}

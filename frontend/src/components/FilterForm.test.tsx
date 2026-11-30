@@ -17,7 +17,16 @@
 import { useState } from 'react';
 import { describe, expect, it, vi } from 'vitest';
 import { fireEvent, render, screen, within } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
 
+import {
+  applySidebarUpdates,
+  DEFAULT_FILTERS,
+  fromSearchParams,
+  listingFiltersToRegistryView,
+  toSearchParams,
+  type ListingFilters,
+} from '@/lib/filters';
 import { FilterForm } from './FilterForm';
 
 const CHOSEN = ['bg-[var(--color-copper)]', 'text-[var(--color-on-copper)]'];
@@ -106,7 +115,7 @@ describe('<FilterForm>', () => {
       />,
     );
     // price opts into range_inputs, so it renders plain number inputs
-    // (NumberCell = type=text inputMode=numeric → role "textbox") even
+    // (DecimalField = type=text → role "textbox") even
     // though it still carries min/max/step bounds metadata.
     expect(screen.queryAllByRole('slider')).toHaveLength(0);
     expect(screen.getAllByRole('textbox').length).toBeGreaterThanOrEqual(2);
@@ -400,7 +409,52 @@ describe('<FilterForm>', () => {
     expect(seen).toEqual([7, 7.5, null]);
   });
 
-  it('truncates an integer filter, a comma like a point, and keeps the typed text on blur', () => {
+  /* A filter whose registry minimum is a real data floor (near_pop_*: the column
+   * only knows towns of 10 000 and more). Browse's path: the sidebar's apply, the
+   * URL, its parse (which holds a linked low value at the floor); the phone's
+   * Filtry sheet applies the same way into a draft that never meets the URL. */
+  function BrowseHarness({ url, seen }: { url: boolean; seen: ListingFilters[] }) {
+    const [sp, setSp] = useState(() => toSearchParams(DEFAULT_FILTERS));
+    const [draft, setDraft] = useState(DEFAULT_FILTERS);
+    const filters = url ? fromSearchParams(sp) : draft;
+    return (
+      <FilterForm
+        scope="browse"
+        state={listingFiltersToRegistryView(filters)}
+        onChange={(updates) => {
+          const next = applySidebarUpdates(filters, updates);
+          seen.push(next);
+          if (url) setSp(toSearchParams(next));
+          else setDraft(next);
+        }}
+        includeOnly={['near_pop_5km_min']}
+        labels={{ near_pop_5km_min: 'Pop 5 km' }}
+        flat
+      />
+    );
+  }
+
+  it.each([['the URL', true], ['a draft', false]])(
+    'types a value above a floor key by key, through %s, and settles a low one at the floor on blur',
+    async (_, url) => {
+      const seen: ListingFilters[] = [];
+      render(<BrowseHarness url={url} seen={seen} />);
+      const box = screen.getByRole('textbox', { name: 'Pop 5 km' });
+      const user = userEvent.setup();
+      await user.type(box, '20000');
+      expect(box).toHaveValue('20000');
+      expect(seen.map((f) => f.nearPop5kmMin)).toEqual([20_000]);
+      await user.clear(box);
+      await user.type(box, '5000');
+      expect(box).toHaveValue('5000');
+      expect(seen.at(-1)!.nearPop5kmMin).toBeNull();
+      await user.tab();
+      expect(box).toHaveValue('10000');
+      expect(seen.at(-1)!.nearPop5kmMin).toBe(10_000);
+    },
+  );
+
+  it('truncates an integer filter, a comma like a point, and shows the finished value once left', () => {
     const seen: unknown[] = [];
     render(<StatefulNumberHarness id="price_change_count_min" seen={seen} />);
     const input = screen.getByRole('textbox', { name: 'signed' });
@@ -408,6 +462,40 @@ describe('<FilterForm>', () => {
     expect(seen).toEqual([2]);
     expect(input).toHaveValue('2,7');
     fireEvent.blur(input);
-    expect(input).toHaveValue('2,7');
+    expect(input).toHaveValue('2');
+  });
+
+  /* Only a real floor says so; a box whose minimum is 0 keeps its dash. */
+  it('names a floor above zero in the placeholder, with Czech thousands', () => {
+    render(
+      <FilterForm
+        scope="browse"
+        state={{}}
+        onChange={vi.fn()}
+        includeOnly={['near_pop_5km_min', 'price_change_count_min', 'near_jobs_5km_min']}
+        labels={{ near_pop_5km_min: 'pop', price_change_count_min: 'changes', near_jobs_5km_min: 'jobs' }}
+        flat
+      />,
+    );
+    expect(screen.getByRole('textbox', { name: 'pop' })).toHaveAttribute('placeholder', '≥ 10 000');
+    expect(screen.getByRole('textbox', { name: 'changes' })).toHaveAttribute('placeholder', '≥ 1');
+    expect(screen.getByRole('textbox', { name: 'jobs' })).toHaveAttribute('placeholder', '—');
+  });
+
+  /* Every number box: a decimal comma, spaced thousands, garbage left alone, a clear = null. */
+  it.each([
+    ['near_jobs_5km_min', ['7', '7,', '7,5'], [7, 7.5]],
+    ['near_pop_15km_min', ['2', '20', '20 ', '20 0', '20 00', '20 000', '20 001'], [20_000, 20_001]],
+    ['min_parking_lots', ['-', '-2', 'x', '3'], [3]],
+    ['total_price_change_pct', ['-', '-5', '-5,', '-5,5', ''], [-5, -5.5, null]],
+  ])('types %s key by key', (id, keys, emitted) => {
+    const seen: unknown[] = [];
+    render(<StatefulNumberHarness id={id} seen={seen} />);
+    const input = screen.getByRole('textbox', { name: 'signed' });
+    for (const text of keys) {
+      fireEvent.change(input, { target: { value: text } });
+      expect(input).toHaveValue(text);
+    }
+    expect(seen).toEqual(emitted);
   });
 });
