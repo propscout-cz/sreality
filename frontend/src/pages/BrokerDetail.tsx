@@ -9,7 +9,6 @@ import {
   categoryShareLabel,
   fetchBrokerDossier,
   fetchBrokerProperties,
-  SMALL_SAMPLE_TITLE,
   useBrokerPriceSlice,
   type BrokerCategoryShare,
   type BrokerInventoryFilter,
@@ -281,7 +280,7 @@ function PriceChangeStat({ figures }: { figures: Record<BrokerPriceScope, Broker
             <div key={key} className="flex min-w-0 flex-col-reverse justify-end">
               <dt className="mt-1 text-[0.62rem] text-[var(--color-ink-3)]">{label}</dt>
               <dd
-                title={stat.small ? SMALL_SAMPLE_TITLE : stat.value}
+                title={stat.small ?? stat.value}
                 className={`truncate font-[family-name:var(--font-mono)] tabular-nums text-[1.35rem] leading-none ${
                   stat.small ? 'text-[var(--color-ink-3)]' : 'text-[var(--color-ink)]'
                 }`}

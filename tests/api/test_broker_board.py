@@ -156,7 +156,7 @@ def test_the_rows_carry_the_ledgers_broker_fields(contacts: bool) -> None:
     assert ("primary_email" in conn.executed[-1][0]) is contacts
     assert list(out["data"][0]) == ["broker_id", "display_name", "firm_id", "firm_name", "firm_domain", *contact,
                                     "properties", "n", "exited", "unknown", "share", "rank", "priced", "repriced",
-                                    "repriced_pct", "mean_pct", "mean_repriced_pct", "repriced_rank"]
+                                    "repriced_pct", "mean_pct", "mean_repriced_pct", "min_n", "repriced_rank"]
     assert out["data"][0]["display_name"] == "RK Alfa" and out["data"][1]["display_name"] is None
 
 

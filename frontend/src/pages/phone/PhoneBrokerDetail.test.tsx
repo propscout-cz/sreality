@@ -86,9 +86,9 @@ const dossier = (broker: Partial<brokers.BrokerPublic> = {}): brokers.BrokerDoss
     { category_main: 'byt', category_type: 'pronajem', properties: 5, active_properties: 2 },
   ],
   price_change: {
-    all: { priced: 50, repriced: 10, repriced_pct: 20, mean_pct: -1.46, mean_repriced_pct: -7.3 },
-    active: { priced: 35, repriced: 4, repriced_pct: 11.43, mean_pct: -0.9, mean_repriced_pct: -6.2 },
-    inactive: { priced: 15, repriced: 6, repriced_pct: 40, mean_pct: -3.6, mean_repriced_pct: -9 },
+    all: { priced: 50, repriced: 10, repriced_pct: 20, mean_pct: -1.46, mean_repriced_pct: -7.3, min_n: 5 },
+    active: { priced: 35, repriced: 4, repriced_pct: 11.43, mean_pct: -0.9, mean_repriced_pct: -6.2, min_n: 5 },
+    inactive: { priced: 15, repriced: 6, repriced_pct: 40, mean_pct: -3.6, mean_repriced_pct: -9, min_n: 5 },
   },
   pii_masked: true,
 });

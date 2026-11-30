@@ -3,7 +3,6 @@ import { ApiError, apiGet, apiPost } from './api';
 import { districtChipsToCsvParams, type DistrictChip, type ListingStatus } from './filters';
 import { categoryMainLabelPlural, categoryTypeLabel } from './enums';
 import { fmtCount, fmtPct } from './format';
-import { STATS_REGISTRY } from './statsRegistry.generated';
 
 // 420731404040 -> +420 731 404 040 (display only; storage stays digit-normalized).
 export function prettyPhone(p: string): string {
@@ -141,14 +140,17 @@ export interface BrokerPriceFigures {
   repriced_pct: number | null;
   mean_pct: number | null;
   mean_repriced_pct: number | null;
+  /* The statistics minimum (toolkit.stats_registry.MIN_N): a figure over fewer is small. */
+  min_n: number;
 }
 
-/* One figure in words: its value, the count it stands on, and whether that count
- * is under the statistics minimum (shown muted; the board ranks it last). */
+/* One figure in words: its value, the count it stands on, and, when that count
+ * is under the statistics minimum, the title saying so (shown muted; the board
+ * ranks it last). */
 export interface BrokerPriceStat {
   value: string;
   n: string;
-  small: boolean;
+  small?: string;
 }
 
 /* The three figures, for the dossier's tile and card and the board's cells. */
@@ -157,7 +159,8 @@ export function brokerPriceStats(f: BrokerPriceFigures): {
   mean: BrokerPriceStat;
   meanRepriced: BrokerPriceStat;
 } {
-  const small = (n: number) => n > 0 && n < STATS_REGISTRY.min_n;
+  const small = (n: number) =>
+    n > 0 && n < f.min_n ? `Méně než ${f.min_n} nemovitostí: malý vzorek, v řazení za ostatními.` : undefined;
   return {
     share: {
       value: f.repriced_pct == null ? '—' : fmtPct(f.repriced_pct, { digits: 0 }),
@@ -172,9 +175,6 @@ export function brokerPriceStats(f: BrokerPriceFigures): {
     },
   };
 }
-
-/* The title a small figure carries, naming why it is muted. */
-export const SMALL_SAMPLE_TITLE = `Méně než ${STATS_REGISTRY.min_n} nemovitostí: malý vzorek, v řazení za ostatními.`;
 
 /* The slices the dossier carries, by the status the Nemovitosti figure counts:
  * a property is active while an ad of the broker runs on it. */

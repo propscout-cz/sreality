@@ -29,7 +29,6 @@ import {
   categoryShareLabel,
   contactState,
   fetchBrokerDossier,
-  SMALL_SAMPLE_TITLE,
   useBrokerPriceSlice,
   prettyPhone,
   telHref,
@@ -322,7 +321,7 @@ function PriceChange({ figures }: { figures: Record<BrokerPriceScope, BrokerPric
             <div key={key} className="flex min-w-0 flex-col-reverse justify-end">
               <dt className="mt-1.5 text-[12px] text-[var(--color-ink-3)]">{label}</dt>
               <dd
-                title={stat.small ? SMALL_SAMPLE_TITLE : stat.value}
+                title={stat.small ?? stat.value}
                 className={`truncate font-mono text-[20px] leading-none tabular-nums ${
                   stat.small ? 'text-[var(--color-ink-3)]' : 'text-[var(--color-ink)]'
                 }`}

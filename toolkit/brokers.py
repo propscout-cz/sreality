@@ -20,6 +20,7 @@ from typing import Any
 from psycopg.rows import dict_row
 
 from toolkit import _now_iso
+from toolkit.stats_registry import MIN_N
 
 MAX_BATCH = 1000
 _REDACTED = "[redacted]"
@@ -331,11 +332,11 @@ def price_figures_sql(alias: str) -> str:
 
 def price_figures(r: Mapping[str, Any]) -> dict[str, Any]:
     """One set of figures as served, each from one property up beside its count (operator ruling 2026-11-30: a small
-    sample is shown with its n, never hidden); under MIN_N a reader marks it small and an order ranks it last."""
+    sample is shown with its n, never hidden); under `min_n` a reader marks it small and an order ranks it last."""
     priced, repriced = r["priced"], r["repriced"]
     return {"priced": priced, "repriced": repriced,
             "repriced_pct": 100 * repriced / priced if priced else None,
-            "mean_pct": r["mean_pct"], "mean_repriced_pct": r["mean_repriced_pct"]}
+            "mean_pct": r["mean_pct"], "mean_repriced_pct": r["mean_repriced_pct"], "min_n": MIN_N}
 
 
 _PRICE_CHANGE_SQL = f"""

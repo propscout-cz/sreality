@@ -25,7 +25,6 @@ import {
   type BrokerBoardResult,
 } from '@/lib/brokerBoard';
 import {
-  SMALL_SAMPLE_TITLE,
   brokerPriceStats,
   contactState,
   prettyPhone,
@@ -528,7 +527,7 @@ function PriceCells({ row, sort, refused }: { row: BoardRow; sort: BoardSort; re
     <>
       {cells.map(([by, stat, count, n]) => (
         <td key={by} className={`${CELL} px-2 text-right`}>
-          <span className="inline-flex items-baseline gap-2 whitespace-nowrap" title={stat.small ? SMALL_SAMPLE_TITLE : undefined}>
+          <span className="inline-flex items-baseline gap-2 whitespace-nowrap" title={stat.small}>
             {!refused && n > 0 && (
               <span className="font-mono text-xs tabular-nums text-[var(--color-ink-3)]">{count}</span>
             )}

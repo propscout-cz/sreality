@@ -21,6 +21,7 @@ export const boardRow = (broker_id: number, extra: Partial<BoardRow> = {}): Boar
   mean_pct: null,
   mean_repriced_pct: null,
   repriced_rank: null,
+  min_n: 5,
   ...extra,
 });
 

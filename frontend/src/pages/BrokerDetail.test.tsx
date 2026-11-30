@@ -84,9 +84,9 @@ const dossier = (broker: Partial<brokers.BrokerPublic>): brokers.BrokerDossier =
   region_shares: [],
   categories: [],
   price_change: {
-    all: { priced: 50, repriced: 10, repriced_pct: 20, mean_pct: -1.46, mean_repriced_pct: -7.3 },
-    active: { priced: 35, repriced: 4, repriced_pct: 11.43, mean_pct: -0.9, mean_repriced_pct: -6.2 },
-    inactive: { priced: 0, repriced: 0, repriced_pct: null, mean_pct: null, mean_repriced_pct: null },
+    all: { priced: 50, repriced: 10, repriced_pct: 20, mean_pct: -1.46, mean_repriced_pct: -7.3, min_n: 5 },
+    active: { priced: 35, repriced: 4, repriced_pct: 11.43, mean_pct: -0.9, mean_repriced_pct: -6.2, min_n: 5 },
+    inactive: { priced: 0, repriced: 0, repriced_pct: null, mean_pct: null, mean_repriced_pct: null, min_n: 5 },
   },
   pii_masked: true,
 });

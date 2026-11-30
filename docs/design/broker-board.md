@@ -62,7 +62,7 @@ seam) answers no speed: its end is never observed. A coverage line names the coh
 and by the board over the cohort's rows: the share of the priced rows (both prices) the broker repriced
 (`price_changes > 0`, a price cut and restored included), the plain average change from first to last price over the
 priced (an unchanged row counts 0) and over the repriced; each from one row up, beside its count (`k z n`, `n =`),
-and under `MIN_N` muted (`SMALL_SAMPLE_TITLE`) and ranked after the rest, by volume (ruling 2026-11-30: shown, never
+and under `MIN_N` (served as `min_n` with the figures) muted and ranked after the rest, by volume (ruling 2026-11-30: shown, never
 hidden). The median is gone (ruling 2026-11-30); the averages are plain by the operator's
 choice, told that placeholder prices reach +86,785,689 % on one broker's average (2026-11-30). The board orders by each
 (`rank_by=repriced` by the share's Wilson lower bound, `mean_change` / `mean_repriced_change` lowest first) and refuses
