@@ -267,10 +267,11 @@ function PriceChangeStat({ figures }: { figures: Record<BrokerPriceScope, Broker
         <SegmentedBar aria={{ 'aria-labelledby': labelId }} options={BROKER_PRICE_SCOPES} value={scope}
           onChange={setScope} />
       </div>
+      {/* Each figure above its caption, packed to the top, so a caption that wraps never lifts its figure. */}
       <dl className="mt-1 grid grid-cols-3 gap-3">
         {([[counts, share], ['Ø změna všech', mean], ['Ø změna přeceněných', meanRepriced]] as const).map(
           ([label, value]) => (
-            <div key={label} className="flex min-w-0 flex-col-reverse">
+            <div key={label} className="flex min-w-0 flex-col-reverse justify-end">
               <dt className="mt-1 text-[0.62rem] text-[var(--color-ink-3)]">{label}</dt>
               <dd title={value} className="truncate font-[family-name:var(--font-mono)] tabular-nums text-[1.35rem] leading-none text-[var(--color-ink)]">
                 {value}

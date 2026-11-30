@@ -317,7 +317,7 @@ function PriceChange({ figures }: { figures: Record<BrokerPriceScope, BrokerPric
       <dl className="mt-3 grid grid-cols-3 gap-3">
         {([[counts, share], ['Ø změna všech', mean], ['Ø změna přeceněných', meanRepriced]] as const).map(
           ([label, value]) => (
-            <div key={label} className="flex min-w-0 flex-col-reverse">
+            <div key={label} className="flex min-w-0 flex-col-reverse justify-end">
               <dt className="mt-1.5 text-[12px] text-[var(--color-ink-3)]">{label}</dt>
               <dd title={value} className="truncate font-mono text-[20px] leading-none tabular-nums text-[var(--color-ink)]">
                 {value}
