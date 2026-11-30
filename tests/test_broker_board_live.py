@@ -11,6 +11,7 @@ from typing import Any
 
 import psycopg
 import pytest
+from psycopg.rows import dict_row
 
 from api.broker_board import MIXED_CATEGORY, OUTCOME_SELECTED, BoardArgs, board
 from scripts.recompute_property_stats import properties_changed
@@ -18,6 +19,7 @@ from tests._live_property import REQUIRED_DB, _advert, _mirror_unit, _property, 
 from tests.test_location_ad_readers_live import _placed
 from toolkit import brokers
 from toolkit.measures import wilson_lower
+from toolkit.stats_registry import MIN_N
 
 pytestmark = REQUIRED_DB
 
@@ -180,6 +182,25 @@ def test_a_brokers_own_numbers_are_the_boards_over_every_category(cur: Any, seed
     cur.execute("SELECT canonical_domain FROM firms WHERE id = %s", (seeded["firm"],))
     firm = brokers.firm_options(cur.connection, q=cur.fetchone()[0])["data"]
     assert [(f["firm_id"], f["broker_count"]) for f in firm] == [(seeded["firm"], 1)]
+
+
+def test_the_board_and_the_dossier_read_one_set_of_price_figures(cur: Any, seeded: dict[str, int]) -> None:
+    """Operator ruling 2026-11-30: the share repriced and the two plain averages are one definition, so the board over
+    every property of a broker reads the dossier's figures; a filter on the price change refuses them."""
+    cur.execute("SELECT property_id FROM broker_book WHERE broker_id = %s ORDER BY property_id", (seeded["A"],))
+    pids = [r[0] for r in cur.fetchall()]
+    for i, pid in enumerate(pids):
+        cur.execute("UPDATE broker_book SET first_price_czk = 1000000, last_price_czk = %s, price_changes = %s "
+                    "WHERE broker_id = %s AND property_id = %s", (1_000_000 - 10_000 * i, min(i, 2), seeded["A"], pid))
+    row = _by(_board(cur, category_type=None, status="any", sort="mean_change"), seeded)["A"]
+    with cur.connection.cursor(row_factory=dict_row) as dcur:
+        dossier = brokers.price_change(dcur, seeded["A"])["all"]
+    assert dossier["priced"] == len(pids) >= MIN_N
+    assert dossier["mean_pct"] == pytest.approx(-sum(range(len(pids))) / len(pids))
+    assert {k: row[k] for k in dossier} == pytest.approx(dossier)
+    refused = _board(cur, category_type=None, status="any", price_change_count_min=1)
+    assert refused["metadata"]["price_refused_by"] == ["price_change_count_min"]
+    assert all(r["repriced_pct"] is None and r["mean_pct"] is None for r in refused["data"])
 
 
 def test_the_read_is_bounded_read_only_at_8s(cur: Any, monkeypatch: pytest.MonkeyPatch) -> None:

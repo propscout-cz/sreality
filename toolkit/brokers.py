@@ -14,7 +14,7 @@ Read-only — no toolkit write exception (rule #5) is added.
 from __future__ import annotations
 
 import re
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from typing import Any
 
 from psycopg.rows import dict_row
@@ -306,17 +306,32 @@ _FOOTPRINT_SQL = f"""
 """
 
 
-# How much the broker changes prices, over the book (migration 770): per property, the history of the broker's own
-# most-repriced ad there. `priced` = the properties with a price of theirs, `repriced` = those where they changed it
-# at least once (a price cut and restored included: operator ruling 2026-11-24); the median of the change from their
-# first price to their last is over the repriced only, since most properties never move and a median over all of
-# them is 0 for nine brokers in ten (production, 2026-11-23).
-_PRICE_CHANGE_SQL = """
-    SELECT grouping(b.is_active) = 1 AS every, b.is_active,
-           count(*) FILTER (WHERE b.first_price_czk IS NOT NULL) AS priced,
-           count(*) FILTER (WHERE b.price_changes > 0) AS repriced,
-           (percentile_cont(0.5) WITHIN GROUP (ORDER BY measure_price_change_pct(b.first_price_czk, b.last_price_czk))
-              FILTER (WHERE b.price_changes > 0))::float8 AS median_pct
+# How much a broker changes prices, over a set of their book rows (migration 770): per property, the change from the
+# broker's own first price to their last on their most-repriced ad there. THE one definition the dossier and the board
+# read (operator ruling 2026-11-30: the share repriced and two plain averages, no median). `priced` = the rows with
+# both prices, `repriced` = the priced ones with a price step (a price cut and restored included, ruling 2026-11-24),
+# `mean_pct` = the average change over the priced (an unchanged one counts 0), `mean_repriced_pct` = over the repriced.
+def price_figures_sql(alias: str) -> str:
+    """The figures' aggregates over a relation `alias` carrying a book row's first_price_czk / last_price_czk /
+    price_changes."""
+    pct = f"measure_price_change_pct({alias}.first_price_czk, {alias}.last_price_czk)"
+    repriced = f"{alias}.price_changes > 0"
+    return (f"count({pct}) AS priced, count({pct}) FILTER (WHERE {repriced}) AS repriced, "
+            f"avg({pct})::float8 AS mean_pct, (avg({pct}) FILTER (WHERE {repriced}))::float8 AS mean_repriced_pct")
+
+
+def price_figures(r: Mapping[str, Any]) -> dict[str, Any]:
+    """One set of figures as served: the share and the average over the priced from MIN_N priced up, the average over
+    the repriced from MIN_N repriced up."""
+    priced, repriced = r["priced"], r["repriced"]
+    return {"priced": priced, "repriced": repriced,
+            "repriced_pct": 100 * repriced / priced if priced >= MIN_N else None,
+            "mean_pct": r["mean_pct"] if priced >= MIN_N else None,
+            "mean_repriced_pct": r["mean_repriced_pct"] if repriced >= MIN_N else None}
+
+
+_PRICE_CHANGE_SQL = f"""
+    SELECT grouping(b.is_active) = 1 AS every, b.is_active, {price_figures_sql("b")}
     FROM broker_book b
     WHERE b.broker_id = %(broker_id)s
     GROUP BY GROUPING SETS ((), (b.is_active))
@@ -325,18 +340,12 @@ _PRICE_CHANGE_SQL = """
 
 def price_change(cur: Any, broker_id: int) -> dict[str, dict[str, Any]]:
     """The broker's price figures over every property of the book (`all`), those with an ad of theirs still running
-    (`active`) and the rest (`inactive`). The share answers from MIN_N priced properties up, the median from MIN_N
-    repriced ones (a dict_row cursor)."""
-    out = {k: {"priced": 0, "repriced": 0, "repriced_pct": None, "median_pct": None}
-           for k in ("all", "active", "inactive")}
+    (`active`) and the rest (`inactive`) (a dict_row cursor)."""
+    empty = {"priced": 0, "repriced": 0, "mean_pct": None, "mean_repriced_pct": None}
+    out = {k: price_figures(empty) for k in ("all", "active", "inactive")}
     cur.execute(_PRICE_CHANGE_SQL, {"broker_id": broker_id})
     for r in cur.fetchall():
-        priced, repriced = r["priced"], r["repriced"]
-        out["all" if r["every"] else "active" if r["is_active"] else "inactive"] = {
-            "priced": priced, "repriced": repriced,
-            "repriced_pct": 100 * repriced / priced if priced >= MIN_N else None,
-            "median_pct": r["median_pct"] if repriced >= MIN_N else None,
-        }
+        out["all" if r["every"] else "active" if r["is_active"] else "inactive"] = price_figures(r)
     return out
 
 

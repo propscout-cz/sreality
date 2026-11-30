@@ -309,16 +309,23 @@ function NumberRows({ rows }: { rows: Array<{ key: string | number; label: strin
 
 /* The desktop tile's figures (lib/brokers useBrokerPriceSlice), one slice at a time. */
 function PriceChange({ figures }: { figures: Record<BrokerPriceScope, BrokerPriceFigures> }) {
-  const { scope, setScope, share, median, hint } = useBrokerPriceSlice(figures);
+  const { scope, setScope, share, counts, mean, meanRepriced } = useBrokerPriceSlice(figures);
   return (
     <div>
       <SegmentedBar fill tone="phone" label="Změna ceny podle stavu" options={BROKER_PRICE_SCOPES} value={scope}
         onChange={setScope} />
-      <p className="mt-3 font-mono text-[20px] leading-none tabular-nums text-[var(--color-ink)]">
-        {share}
-        {median && <span className="text-[13px] text-[var(--color-ink-3)]"> · {median}</span>}
-      </p>
-      <p className="mt-1.5 text-[12px] text-[var(--color-ink-3)]">{hint}</p>
+      <dl className="mt-3 grid grid-cols-3 gap-3">
+        {([[counts, share], ['Ø změna všech', mean], ['Ø změna přeceněných', meanRepriced]] as const).map(
+          ([label, value]) => (
+            <div key={label} className="flex min-w-0 flex-col-reverse">
+              <dt className="mt-1.5 text-[12px] text-[var(--color-ink-3)]">{label}</dt>
+              <dd title={value} className="truncate font-mono text-[20px] leading-none tabular-nums text-[var(--color-ink)]">
+                {value}
+              </dd>
+            </div>
+          ),
+        )}
+      </dl>
     </div>
   );
 }

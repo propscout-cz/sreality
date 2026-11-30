@@ -15,6 +15,12 @@ export const boardRow = (broker_id: number, extra: Partial<BoardRow> = {}): Boar
   unknown: 0,
   share: null,
   rank: null,
+  priced: 0,
+  repriced: 0,
+  repriced_pct: null,
+  mean_pct: null,
+  mean_repriced_pct: null,
+  repriced_rank: null,
   ...extra,
 });
 
@@ -32,5 +38,6 @@ export const BOARD_META: BoardMeta = {
   min_n: 5,
   speed_refused: null,
   speed_refused_by: [],
+  price_refused_by: [],
   uncovered_portals: ['bazos', 'bezrealitky'],
 };

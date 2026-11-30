@@ -13,11 +13,14 @@ import * as api from './api';
 import { filterById, filtersForAgenda } from './filterRegistry.generated';
 import {
   DEFAULT_BOARD,
+  boardFromSearchParams,
   boardIgnores,
   boardRequest,
   fetchBrokerBoard,
   marketFilters,
+  shownSort,
   speedOf,
+  writeBoard,
   type BoardOptions,
 } from './brokerBoard';
 import { DEFAULT_FILTERS, applyRegistryUpdates, fromSearchParams, type ListingFilters } from './filters';
@@ -179,5 +182,22 @@ describe('the read', () => {
     expect(api.apiPost).toHaveBeenCalledWith('/brokers/board', args, signal);
     vi.mocked(api.apiPost).mockResolvedValue('<html></html>');
     await expect(fetchBrokerBoard({})).rejects.toThrow('malformed /brokers/board response');
+  });
+});
+
+describe('the price orders (operator ruling 2026-11-30)', () => {
+  it.each(['repriced', 'mean_change', 'mean_repriced_change'] as const)(
+    'round-trips %s through the URL and orders by volume while the price figures are refused',
+    (sort) => {
+      const o = { ...DEFAULT_BOARD, sort };
+      expect(boardFromSearchParams(writeBoard(new URLSearchParams(), o))).toEqual(o);
+      expect(shownSort(o, BOARD_META)).toBe(sort);
+      expect(shownSort(o, { ...BOARD_META, price_refused_by: ['price_change_count_min'] })).toBe('properties');
+      expect(shownSort({ ...DEFAULT_BOARD, sort: 'speed' }, { ...BOARD_META, price_refused_by: ['x'] })).toBe('speed');
+    },
+  );
+
+  it('reads an unknown order as volume', () => {
+    expect(boardFromSearchParams(new URLSearchParams('rank_by=median')).sort).toBe('properties');
   });
 });

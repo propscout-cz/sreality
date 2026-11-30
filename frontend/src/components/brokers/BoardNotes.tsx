@@ -92,18 +92,29 @@ export function MarketLine({ meta, className }: { meta: BoardMeta; className?: s
   );
 }
 
-/* Speed refused for this cohort, in one sentence naming the filters to change
- * (metadata.speed_refused_by) in the sidebar's words; volume stands. */
+const named = (ids: string[]) => csList([...new Set(ids.map(filterLabel))].map((l) => `„${l}“`));
+
+/* A refused figure for this cohort, one sentence each, naming the filters to
+ * change (metadata.speed_refused_by / price_refused_by) in the sidebar's words;
+ * volume stands. */
 export function RefusalLine({ meta, className }: { meta: BoardMeta; className?: string }) {
-  if (!meta.speed_refused) return null;
-  const named = csList([...new Set(meta.speed_refused_by.map(filterLabel))].map((l) => `„${l}“`));
   return (
-    <p role="note" className={className}>
-      Rychlost se pro tento výběr nepočítá:{' '}
-      {meta.speed_refused === 'outcome_selected'
-        ? `výběr třídí podle výsledku. Vraťte na výchozí: ${named}.`
-        : `míchá typy nemovitostí nebo nabídky. Zvolte jen jednu hodnotu: ${named}.`}
-    </p>
+    <>
+      {meta.speed_refused && (
+        <p role="note" className={className}>
+          Rychlost se pro tento výběr nepočítá:{' '}
+          {meta.speed_refused === 'outcome_selected'
+            ? `výběr třídí podle výsledku. Vraťte na výchozí: ${named(meta.speed_refused_by)}.`
+            : `míchá typy nemovitostí nebo nabídky. Zvolte jen jednu hodnotu: ${named(meta.speed_refused_by)}.`}
+        </p>
+      )}
+      {meta.price_refused_by.length > 0 && (
+        <p role="note" className={className}>
+          Změna ceny se pro tento výběr nepočítá: výběr třídí podle změny ceny. Vraťte na výchozí:{' '}
+          {named(meta.price_refused_by)}.
+        </p>
+      )}
+    </>
   );
 }
 
@@ -124,6 +135,9 @@ export function SpeedLegend({ meta, className }: { meta: BoardMeta; className?: 
         </>
       )}{' '}
       Podíl od n ≥ <Num n={meta.min_n} />; řazení podle rychlosti bere dolní mez Wilsonova intervalu (95 %).
+      Přeceněno: podíl nemovitostí s cenou, jejichž cenu makléř aspoň jednou změnil (i tam a zpět), řazený stejně;
+      Ø změna: průměrná změna od první ceny makléře k poslední přes všechny nemovitosti s cenou (nezměněná = 0 %),
+      Ø přeceněných jen přes přeceněné, řazené od největšího zlevnění; každé od <Num n={meta.min_n} /> nemovitostí.
       Nezjištěno: vedeno jako aktivní, ale dlouho neviděno; do n se nepočítá.
     </p>
   );

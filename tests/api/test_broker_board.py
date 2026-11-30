@@ -23,9 +23,12 @@ from toolkit.stats_registry import MIN_N
 OPTIONS = {"bounds", "circle", "horizon_days", "sort", "min_properties", "limit", "firm_ids", "broker_id"}
 
 
-def _row(broker: int, properties: int, exited: int, not_exited: int, unknown: int = 0, **totals: Any) -> dict:
+def _row(broker: int, properties: int, exited: int, not_exited: int, unknown: int = 0,
+         prices: tuple[int, int, float | None, float | None] = (0, 0, None, None), **totals: Any) -> dict:
+    priced, repriced, mean, mean_repriced = prices
     return {**head(**totals), "broker_id": broker, "properties": properties, "exited": exited,
-            "not_exited": not_exited, "unknown": unknown}
+            "not_exited": not_exited, "unknown": unknown, "priced": priced, "repriced": repriced, "mean_pct": mean,
+            "mean_repriced_pct": mean_repriced}
 
 
 def _names(broker: int, name: str = "RK Alfa", **contact: Any) -> list[dict[str, Any]]:
@@ -110,13 +113,46 @@ def test_the_order_and_its_limit(sort: str, order: list[int]) -> None:
     assert [r["broker_id"] for r in limited["data"]] == order[:2] and conn.executed[-1][1] == {"ids": order[:2]}
 
 
+@pytest.mark.parametrize("sort, order", [("repriced", [2, 1, 3, 4]), ("mean_change", [3, 1, 2, 4]),
+                                         ("mean_repriced_change", [1, 2, 4, 3])])
+def test_the_price_figures_answer_from_min_n_and_rank(sort: str, order: list[int]) -> None:
+    """Operator ruling 2026-11-30: the share repriced (by its Wilson lower bound) and the plain averages over the priced
+    and over the repriced, the lowest first; a figure under MIN_N ranks after the rest, by properties."""
+    rows = [_row(1, 20, 0, 0, prices=(10, 6, -4.0, -9.0)), _row(2, 12, 0, 0, prices=(10, 8, -2.0, -2.5)),
+            _row(3, 9, 0, 0, prices=(6, 4, -5.0, None)), _row(4, 30, 0, 0, prices=(4, 4, -20.0, -20.0))]
+    out, _ = _run({"sort": sort}, rows)
+    assert [r["broker_id"] for r in out["data"]] == order
+    one = next(r for r in out["data"] if r["broker_id"] == 1)
+    assert (one["repriced_pct"], one["mean_pct"], one["mean_repriced_pct"], one["repriced_rank"]) == (
+        60.0, -4.0, -9.0, wilson_lower(6, 10))
+    three = next(r for r in out["data"] if r["broker_id"] == 3)
+    assert (three["repriced_pct"], three["mean_repriced_pct"]) == (pytest.approx(400 / 6), None)
+    assert out["metadata"]["price_refused_by"] == []
+
+
+@pytest.mark.parametrize("fid", sorted(bb.PRICE_OUTCOME))
+def test_a_filter_on_the_price_change_refuses_the_price_figures(fid: str) -> None:
+    """Over a cohort chosen by its price changes the share repriced and the averages answer nothing (volume and the
+    counts stand) and the price orders fall back to properties."""
+    assert fid in bb.FILTERS
+    value = {"price_change_count_min": 1, "price_change_window_days": 30, "total_price_change_pct": -5,
+             "recently_changed_days": 7}[fid]
+    rows = [_row(1, 5, 0, 0, prices=(10, 9, -9.0, -10.0)), _row(2, 20, 0, 0, prices=(10, 1, -1.0, -10.0))]
+    out, _ = _run({fid: value, "sort": "repriced"}, rows)
+    assert out["metadata"]["price_refused_by"] == [fid]
+    assert [r["broker_id"] for r in out["data"]] == [2, 1]
+    assert {(r["priced"], r["repriced_pct"], r["mean_pct"], r["mean_repriced_pct"]) for r in out["data"]} == {
+        (10, None, None, None)}
+
+
 @pytest.mark.parametrize("contacts", [True, False])
 def test_the_rows_carry_the_ledgers_broker_fields(contacts: bool) -> None:
     contact = {"primary_email": "a@alfa.cz", "primary_phone": "420700000000"} if contacts else {}
     out, conn = _run({}, [_row(1, 3, 0, 0), _row(2, 2, 0, 0)], contacts=contacts, names=_names(1, **contact))
     assert ("primary_email" in conn.executed[-1][0]) is contacts
     assert list(out["data"][0]) == ["broker_id", "display_name", "firm_id", "firm_name", "firm_domain", *contact,
-                                    "properties", "n", "exited", "unknown", "share", "rank"]
+                                    "properties", "n", "exited", "unknown", "share", "rank", "priced", "repriced",
+                                    "repriced_pct", "mean_pct", "mean_repriced_pct", "repriced_rank"]
     assert out["data"][0]["display_name"] == "RK Alfa" and out["data"][1]["display_name"] is None
 
 

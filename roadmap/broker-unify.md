@@ -41,7 +41,8 @@ waves and W0's measurements: `docs/design/broker-board.md`.
   `listing_price_history`, the book stores the broker's own first and last price, the dossier shows the share
   repriced and the median change (all / active / inactive), each inventory row its ad's change. Review fixes #2639
   (2026-11-24, migrations 770-771): repriced = a price step (cut and restored counts), every ad of the broker read,
-  one "no change" rule for every surface.
+  one "no change" rule for every surface. Ruling 2026-11-30: the median gives way to two plain averages (over the
+  priced, over the repriced), and the board orders by each of the three figures.
 
 ## Done
 

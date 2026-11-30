@@ -251,13 +251,13 @@ function Stat({
   );
 }
 
-/* How much the broker changes prices (migration 770): the share of their priced
- * properties whose price they changed at least once, and the median change among
- * those. Over the whole book like its neighbours, not the
+/* How much the broker changes prices (operator ruling 2026-11-30): the share of
+ * their priced properties whose price they changed at least once, and the
+ * average change over all the priced and over the repriced ones. Over the whole book like its neighbours, not the
  * inventory's Typ / Nabídka selection; the switch is the status Nemovitosti counts. */
 function PriceChangeStat({ figures }: { figures: Record<BrokerPriceScope, BrokerPriceFigures> }) {
   const labelId = useId();
-  const { scope, setScope, share, median, hint } = useBrokerPriceSlice(figures);
+  const { scope, setScope, share, counts, mean, meanRepriced } = useBrokerPriceSlice(figures);
   return (
     <div className="px-4 py-3">
       <div className="flex items-center justify-between gap-2">
@@ -267,11 +267,18 @@ function PriceChangeStat({ figures }: { figures: Record<BrokerPriceScope, Broker
         <SegmentedBar aria={{ 'aria-labelledby': labelId }} options={BROKER_PRICE_SCOPES} value={scope}
           onChange={setScope} />
       </div>
-      <p className="mt-1 font-[family-name:var(--font-mono)] tabular-nums text-[1.35rem] leading-none text-[var(--color-ink)]">
-        {share}
-        {median && <span className="text-[var(--color-ink-3)] text-sm"> · {median}</span>}
-      </p>
-      <p className="mt-1 text-[0.62rem] text-[var(--color-ink-3)]">{hint}</p>
+      <dl className="mt-1 grid grid-cols-3 gap-3">
+        {([[counts, share], ['Ø změna všech', mean], ['Ø změna přeceněných', meanRepriced]] as const).map(
+          ([label, value]) => (
+            <div key={label} className="flex min-w-0 flex-col-reverse">
+              <dt className="mt-1 text-[0.62rem] text-[var(--color-ink-3)]">{label}</dt>
+              <dd title={value} className="truncate font-[family-name:var(--font-mono)] tabular-nums text-[1.35rem] leading-none text-[var(--color-ink)]">
+                {value}
+              </dd>
+            </div>
+          ),
+        )}
+      </dl>
     </div>
   );
 }

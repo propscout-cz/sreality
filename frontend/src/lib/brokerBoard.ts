@@ -7,14 +7,18 @@ import { keepPreviousData, useQuery } from '@tanstack/react-query';
 
 import { ApiError, apiPost } from './api';
 import { browseKeys } from './browseKeys';
-import type { BrokerContactFields } from './brokers';
+import type { BrokerContactFields, BrokerPriceFigures } from './brokers';
 import { filtersForAgenda } from './filterRegistry.generated';
 import { DEFAULT_FILTERS, listingFiltersToRegistryView, type ListingFilters } from './filters';
 import { scopeActive } from './setScope';
 
 export const BOARD_HORIZONS = [14, 30, 60, 90] as const;
 type BoardHorizon = (typeof BOARD_HORIZONS)[number];
-export type BoardSort = 'properties' | 'speed';
+/* The server's orders (api/broker_board RankArgs.sort): volume, speed, and the
+ * three price figures (operator ruling 2026-11-30). */
+export const BOARD_SORTS = ['properties', 'speed', 'repriced', 'mean_change', 'mean_repriced_change'] as const;
+export type BoardSort = (typeof BOARD_SORTS)[number];
+const PRICE_SORTS: ReadonlySet<BoardSort> = new Set(['repriced', 'mean_change', 'mean_repriced_change']);
 export const BOARD_LIMITS = [50, 100, 200] as const;
 
 /* The tab's own knobs: view state beside the filters, outside preset identity. */
@@ -49,7 +53,7 @@ export function boardFromSearchParams(sp: URLSearchParams): BoardOptions {
   const top = positiveInt(sp.get('top'));
   return {
     horizonDays: BOARD_HORIZONS.find((h) => h === horizon) ?? DEFAULT_BOARD.horizonDays,
-    sort: sp.get('rank_by') === 'speed' ? 'speed' : 'properties',
+    sort: BOARD_SORTS.find((s) => s === sp.get('rank_by')) ?? DEFAULT_BOARD.sort,
     limit: top != null && top <= BOARD_LIMITS[BOARD_LIMITS.length - 1] ? top : DEFAULT_BOARD.limit,
     minProperties: positiveInt(sp.get('min_props')) ?? DEFAULT_BOARD.minProperties,
     firmIds: (sp.get('firm') ?? '').split(',').flatMap((s) => positiveInt(s) ?? []),
@@ -113,8 +117,9 @@ export function boardRequest(f: ListingFilters, o: BoardOptions): Record<string,
   };
 }
 
-/* One broker: the Ledger's identity fields, contacts per apply_pii_policy. */
-export interface BoardRow extends BrokerContactFields {
+/* One broker: the Ledger's identity fields, contacts per apply_pii_policy, and
+ * the price figures over their cohort properties (null when refused). */
+export interface BoardRow extends BrokerContactFields, BrokerPriceFigures {
   broker_id: number;
   display_name: string | null;
   firm_id: number | null;
@@ -130,6 +135,8 @@ export interface BoardRow extends BrokerContactFields {
   share: number | null;
   /* The Wilson lower bound (z = 1.96); null likewise. */
   rank: number | null;
+  /* repriced / priced's Wilson lower bound, the `repriced` order's key. */
+  repriced_rank: number | null;
 }
 
 export interface BoardMeta {
@@ -147,6 +154,8 @@ export interface BoardMeta {
   speed_refused: 'outcome_selected' | 'mixed_category' | null;
   /* The registry filters to change for speed to answer: the outcome ones set, or the category ones the cohort mixes. */
   speed_refused_by: string[];
+  /* The registry filters on a price change the request sets: the price figures answer nothing while any is. */
+  price_refused_by: string[];
   uncovered_portals: string[];
 }
 
@@ -187,9 +196,11 @@ export function speedOf(r: Pick<BoardRow, 'n' | 'exited' | 'share' | 'rank'>, me
   return { kind: 'share', exited: r.exited, n: r.n, share: r.share, rank: r.rank };
 }
 
-/* The order the rows are in: a refused speed ranks nothing, so volume orders them. */
+/* The order the rows are in: a refused figure ranks nothing, so volume orders them. */
 export const shownSort = (o: BoardOptions, meta: BoardMeta | undefined): BoardSort =>
-  meta?.speed_refused ? 'properties' : o.sort;
+  (o.sort === 'speed' && meta?.speed_refused) || (PRICE_SORTS.has(o.sort) && meta?.price_refused_by.length)
+    ? 'properties'
+    : o.sort;
 
 /* The entry window a speed answer covers: spells started from E0 up to N + M
  * days before the read. Until E0 + N + M it is empty, and `opens` is that day:
