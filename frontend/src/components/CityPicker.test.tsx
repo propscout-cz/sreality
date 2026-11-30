@@ -175,10 +175,32 @@ describe('<CityPicker> selection', () => {
     expect(screen.getByText('2 selected')).toBeInTheDocument();
 
     fireEvent.change(screen.getByLabelText('min'), { target: { value: '500000' } });
+    fireEvent.blur(screen.getByLabelText('min'));
     expect(screen.getByText('1 selected')).toBeInTheDocument();
 
     fireEvent.click(screen.getByRole('button', { name: 'Use 1 municipalities' }));
     expect(onApply).toHaveBeenCalledWith([5], 500_000, null);
     expect(screen.queryByRole('dialog')).toBeNull();
+  });
+
+  /* Per key, the 2 of a 2 000 000 max dropped both cities for good. */
+  it('takes a bound typed key by key once the box is left', () => {
+    const onApply = vi.fn();
+    const { trigger } = renderHost(onApply);
+    fireEvent.click(trigger);
+    fireEvent.click(screen.getByRole('button', { name: 'Select all in range' }));
+
+    const max = screen.getByRole('textbox', { name: 'max' });
+    for (const text of ['2', '20', '200', '2 000', '2 000 0', '2 000 00', '2 000 000']) {
+      fireEvent.change(max, { target: { value: text } });
+    }
+    fireEvent.blur(max);
+    expect(max).toHaveValue('2000000');
+    expect(screen.getByText('2 selected')).toBeInTheDocument();
+
+    fireEvent.change(max, { target: { value: '1 000 000,5' } });
+    fireEvent.blur(max);
+    fireEvent.click(screen.getByRole('button', { name: 'Use 1 municipalities' }));
+    expect(onApply).toHaveBeenCalledWith([3], null, 1_000_000);
   });
 });
