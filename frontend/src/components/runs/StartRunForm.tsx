@@ -2,7 +2,7 @@ import { useId, useMemo, useRef, useState } from 'react';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { useNavigate } from 'react-router-dom';
 import ErrorBanner from '@/components/ErrorBanner';
-import { Field } from '@/components/controls';
+import { DecimalField, Field } from '@/components/controls';
 import { startAgentRun } from '@/lib/api';
 import { agentRunKeys, type AccountLimit, type AgentOption, type QueueState } from '@/lib/agentRunOptions';
 import { buildInput, fieldsOf, queueHold, type FormField, type FormValues } from '@/lib/agentRuns';
@@ -14,9 +14,9 @@ const captionOf = (field: FormField): string => `${field.name.replace(/_/g, ' ')
 
 function FieldControl({ field, value, errorId, onChange }: {
   field: FormField;
-  value: string | boolean | undefined;
+  value: FormValues[string];
   errorId?: string;
-  onChange: (next: string | boolean) => void;
+  onChange: (next: FormValues[string]) => void;
 }) {
   const caption = captionOf(field);
   const named = {
@@ -42,10 +42,12 @@ function FieldControl({ field, value, errorId, onChange }: {
         onChange={(e) => onChange(e.target.value)} />
     );
   }
-  const numeric = field.kind === 'integer' || field.kind === 'number';
+  if (field.kind === 'integer' || field.kind === 'number') {
+    return <DecimalField cell label={caption} aria={named} integer={field.kind === 'integer'}
+      value={typeof value === 'number' ? value : null} onChange={onChange} className={`${BOX} font-mono tabular-nums`} />;
+  }
   return (
-    <input className={`${BOX} ${numeric ? 'font-mono tabular-nums' : ''}`} aria-label={caption} {...named} value={text}
-      inputMode={field.kind === 'integer' ? 'numeric' : field.kind === 'number' ? 'decimal' : undefined}
+    <input className={BOX} aria-label={caption} {...named} value={text}
       placeholder={field.kind === 'list' ? 'Separated by commas' : undefined}
       onChange={(e) => onChange(e.target.value)} />
   );
@@ -53,9 +55,9 @@ function FieldControl({ field, value, errorId, onChange }: {
 
 function FormFieldBlock({ field, value, error, onChange }: {
   field: FormField;
-  value: string | boolean | undefined;
+  value: FormValues[string];
   error?: string;
-  onChange: (next: string | boolean) => void;
+  onChange: (next: FormValues[string]) => void;
 }) {
   const errorId = useId();
   return (
@@ -89,7 +91,7 @@ export default function StartRunForm({ agents, queue, limit }: { agents: AgentOp
     },
   });
 
-  const change = (name: string, next: string | boolean) => {
+  const change = (name: string, next: FormValues[string]) => {
     key.current = crypto.randomUUID();
     start.reset();
     setValues((v) => ({ ...v, [name]: next }));

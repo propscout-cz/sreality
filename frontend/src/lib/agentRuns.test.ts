@@ -128,7 +128,7 @@ describe('fieldsOf + buildInput', () => {
 
   it('types each value and leaves an empty optional out', () => {
     const { input, errors } = buildInput(fields, {
-      town: ' Brno ', budget: '5000000', yield_min: '4.5', layout: '3+kk', new_only: true,
+      town: ' Brno ', budget: 5000000, yield_min: 4.5, layout: '3+kk', new_only: true,
       districts: '554791, 582786', words: 'a, b', band: '{"low": 1}',
     });
     expect(errors).toEqual({});
@@ -136,15 +136,14 @@ describe('fieldsOf + buildInput', () => {
       town: 'Brno', budget: 5000000, yield_min: 4.5, layout: '3+kk', new_only: true,
       districts: [554791, 582786], words: ['a', 'b'], band: { low: 1 },
     });
-    expect(buildInput(fields, { town: 'Brno', budget: '1' }).input).toEqual({ town: 'Brno', budget: 1 });
+    expect(buildInput(fields, { town: 'Brno', budget: 1, yield_min: null }).input).toEqual({ town: 'Brno', budget: 1 });
   });
 
   it('says what is wrong with each field in words, sending nothing', () => {
-    const { errors } = buildInput(fields, { budget: '1.5', yield_min: 'x', districts: '1, two', band: '{nope' });
+    const { errors } = buildInput(fields, { budget: null, districts: '1, two', band: '{nope' });
     expect(errors).toEqual({
       town: 'Required.',
-      budget: 'A whole number.',
-      yield_min: 'A number.',
+      budget: 'Required.',
       districts: 'Whole numbers, separated by commas.',
       band: 'Not valid JSON.',
     });
