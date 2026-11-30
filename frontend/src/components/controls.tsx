@@ -413,13 +413,14 @@ const readNumber = (text: string, integer?: boolean): number | null | undefined 
  * they leave the box: a key emits only text that reads as a number inside
  * [min, max] and differs from `value`, and nothing outside rewrites the box
  * meanwhile (rebuilding it from the value made 52,5, -10 and 20 000 untypeable,
- * and a floor applied per key turned the 2 of 20 000 into 10 000). On blur the
- * finished value settles, a number outside the range at its bound, and goes to
- * `onCommit` when given, else to `onChange` if `value` does not hold it; the
- * box then shows `value`. `cell` draws the bare input, the filter forms' box
- * unless a `className` replaces its classes, a fraction shown as 7.5; otherwise
- * a wrapper takes `className` and an optional unit, a fraction shown as 7,5, and
- * `box` draws the form box with the unit inside. `label` is the accessible name. */
+ * and a floor applied per key turned the 2 of 20 000 into 10 000). On blur, or
+ * on Enter before it submits a form, the finished value settles, a number
+ * outside the range at its bound, and goes to `onCommit` when given, else to
+ * `onChange` if `value` does not hold it; the box then shows `value`. `cell`
+ * draws the bare input, the filter forms' box unless a `className` replaces its
+ * classes, a fraction shown as 7.5; otherwise a wrapper takes `className` and an
+ * optional unit, a fraction shown as 7,5, and `box` draws the form box with the
+ * unit inside. `label` is the accessible name. */
 export function DecimalField({
   label,
   value,
@@ -428,6 +429,7 @@ export function DecimalField({
   placeholder,
   suffix,
   readOnly,
+  disabled,
   integer,
   min,
   max,
@@ -443,6 +445,7 @@ export function DecimalField({
   placeholder?: string;
   suffix?: string;
   readOnly?: boolean;
+  disabled?: boolean;
   integer?: boolean;
   min?: number;
   max?: number;
@@ -475,10 +478,12 @@ export function DecimalField({
       {...aria}
       inputMode={integer ? 'numeric' : 'decimal'}
       readOnly={readOnly}
+      disabled={disabled}
       value={draft ?? shown}
       placeholder={placeholder}
       onChange={onType}
       onBlur={onBlur}
+      onKeyDown={(e) => { if (e.key === 'Enter') onBlur(); }}
       className={cell ? className || INSET : [
         `flex-1 min-w-0 ${box ? 'pl-2 pr-8 py-1.5' : 'px-3 py-2'} text-sm font-mono tabular-nums rounded-[var(--radius-sm)] border border-[var(--color-rule)] text-[var(--color-ink)] placeholder:text-[var(--color-ink-4)]`,
         readOnly
