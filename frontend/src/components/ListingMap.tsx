@@ -21,7 +21,7 @@ import { groupForPicker, indexLabel, pinnedFirst } from '@/lib/cityIndexes';
 import { legendGradient, mapRampStops, normalizeIndexValue } from '@/lib/cityIndexScale';
 import { czPlural } from '@/lib/format';
 import { PPM2_UNIT, ppm2BasisFromToken } from '@/lib/measure';
-import { PIN_LIMIT_MAX, PIN_LIMIT_MIN, parsePinLimit, type PriceMetric } from '@/lib/browseState';
+import { PIN_LIMIT_DEFAULT, PIN_LIMIT_MAX, PIN_LIMIT_MIN, type PriceMetric } from '@/lib/browseState';
 import type { PriceStatDataset, PriceStatGrowthRow, PriceStatGrowthShape } from '@/lib/priceStats';
 import {
   GROWTH_METRICS,
@@ -34,7 +34,7 @@ import {
   type HoverData,
 } from '@/lib/growthChoropleth';
 import HoverChart from '@/components/HoverChart';
-import { SegmentedBar, type SegmentOption } from '@/components/controls';
+import { DecimalField, SegmentedBar, type SegmentOption } from '@/components/controls';
 import MapOverlayControls, { MapOverlayLegends, TONE_ROW } from '@/components/MapOverlayControls';
 import { MapLegendCard, MapLegendDock, OverlayChip, OverlayPanel } from '@/components/OverlayChip';
 import ErrorBanner from '@/components/ErrorBanner';
@@ -1734,7 +1734,7 @@ function GrowthLegend({ metric, rowCount }: { metric: GrowthMetric; rowCount: nu
   );
 }
 
-function CityMapControls({
+export function CityMapControls({
   showCities,
   onToggleShowCities,
   colorByIndex,
@@ -1753,9 +1753,8 @@ function CityMapControls({
   onColorByMinChange?: (next: number | null) => void;
   cityCount: number;
 }) {
-  // The two overlay controls take their names from the captions beside them.
+  // The picker takes its name from the caption beside it.
   const colorById = useId();
-  const minById = useId();
   return (
     <div className="flex flex-col">
       <OverlayChip
@@ -1788,21 +1787,13 @@ function CityMapControls({
           </div>
           {colorByIndex && (
             <div className="flex items-center gap-1.5">
-              <span id={minById} className="text-[0.7rem] text-[var(--color-ink-2)]">Min.</span>
-              <input
-                aria-labelledby={minById}
-                type="number"
-                inputMode="decimal"
-                step="any"
+              <span className="text-[0.7rem] text-[var(--color-ink-2)]">Min.</span>
+              <DecimalField
+                cell
+                label="Min."
                 placeholder="—"
-                value={colorByMin ?? ''}
-                onChange={(e) => {
-                  const raw = e.target.value.trim();
-                  const n = Number(raw);
-                  onColorByMinChange?.(
-                    raw === '' || Number.isNaN(n) ? null : n,
-                  );
-                }}
+                value={colorByMin}
+                onChange={(v) => onColorByMinChange?.(v)}
                 className="w-16 text-[0.7rem] bg-[var(--color-paper-2)] border border-[var(--color-rule)] rounded px-1 py-0.5 tabular-nums"
               />
               <span className="text-[0.65rem] text-[var(--color-ink-3)]">pod ním šedě</span>
@@ -1891,8 +1882,8 @@ const PRICE_METRIC_OPTS: ReadonlyArray<SegmentOption<PriceMetric>> = [
  * the map counts them by tile (it IS the server's point budget, so changing it
  * refetches), and whether pins print their price label. Both are URL state
  * (`pins`, `labels`). The number commits on blur or Enter so a half-typed value
- * never fires a fetch; the state's parser clamps it into range. */
-function MapViewControls({
+ * never fires a fetch, held in range by its box; an emptied box is the default. */
+export function MapViewControls({
   pinLimit,
   onPinLimitChange,
   priceLabels,
@@ -1903,30 +1894,25 @@ function MapViewControls({
   priceLabels: boolean;
   onPriceLabelsChange?: (next: boolean) => void;
 }) {
-  const [draft, setDraft] = useState(String(pinLimit));
-  useEffect(() => setDraft(String(pinLimit)), [pinLimit]);
-  const commit = () => {
-    const next = parsePinLimit(draft);
-    setDraft(String(next));
-    if (next !== pinLimit) onPinLimitChange?.(next);
-  };
-  const inputId = useId();
   return (
     <div className="flex flex-col gap-2 text-[0.75rem] text-[var(--color-ink-2)] tabular-nums">
       <div className="flex flex-col gap-0.5">
-        <label htmlFor={inputId} className="inline-flex items-center gap-1.5">
+        <label
+          className="inline-flex items-center gap-1.5"
+          onKeyDown={(e) => { if (e.key === 'Enter') (e.target as HTMLElement).blur(); }}
+        >
           <span>Piny do</span>
-          <input
-            id={inputId}
-            type="number"
-            inputMode="numeric"
+          <DecimalField
+            cell
+            integer
+            label="Piny do"
             min={PIN_LIMIT_MIN}
             max={PIN_LIMIT_MAX}
-            step={10}
-            value={draft}
-            onChange={(e) => setDraft(e.target.value)}
-            onBlur={commit}
-            onKeyDown={(e) => { if (e.key === 'Enter') (e.target as HTMLInputElement).blur(); }}
+            value={pinLimit}
+            onCommit={(v) => {
+              const next = v ?? PIN_LIMIT_DEFAULT;
+              if (next !== pinLimit) onPinLimitChange?.(next);
+            }}
             className="w-16 px-1 py-0 text-right bg-[var(--color-paper)] border border-[var(--color-rule)] rounded-[var(--radius-xs)] text-[var(--color-ink)]"
           />
         </label>
