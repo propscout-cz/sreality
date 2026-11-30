@@ -235,6 +235,25 @@ def test_a_brokers_own_numbers_are_bounded_reads_too(cur: Any, monkeypatch: pyte
         outreach._broker_context(cur.connection, broker_id)
 
 
+def test_the_inventory_narrows_to_browses_place_chips(cur: Any, seeded: dict[str, int]) -> None:
+    """#2713: the inventory takes Browse's place chips (the one predicate), include and exclude, and its first page
+    counts the whole selection."""
+    from api.location_filter import DistrictChip
+
+    every = brokers.broker_properties(cur.connection, seeded["C"])
+    assert every["metadata"]["total"] == len(every["data"]) == 4
+    pid = every["data"][0]["property_id"]
+    _mirror_unit(cur, "kraj", 999103, "Lp kraj 3", (15, 49.5, 15.1, 49.6))
+    cur.execute("UPDATE listing_location SET kraj_kod = 999103 WHERE listing_id IN "
+                "(SELECT id FROM listings WHERE property_id = %s)", (pid,))
+    properties_changed(cur.connection, [pid])
+    kraj = DistrictChip(name="", level="kraj", id=999103)
+    inside = brokers.broker_properties(cur.connection, seeded["C"], districts=[kraj])
+    assert ([r["property_id"] for r in inside["data"]], inside["metadata"]["total"]) == ([pid], 1)
+    outside = brokers.broker_properties(cur.connection, seeded["C"], districts=[kraj.model_copy(update={"excluded": True})])
+    assert pid not in {r["property_id"] for r in outside["data"]} and outside["metadata"]["total"] == 3
+
+
 def test_the_inventory_is_the_brokers_book_one_row_per_property(cur: Any, seeded: dict[str, int]) -> None:
     """`broker_properties`: a row per property of the book that Browse serves, however many ads the broker runs on
     it, with the broker's own status and portals; live spells first; the type and the deal narrow it; pages join

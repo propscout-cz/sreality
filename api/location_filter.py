@@ -3,7 +3,8 @@
 Every surface that lets the operator narrow by place — Browse's list
 (`districtsFilterClause`), Browse's Stats and map (`browse_stats_properties` /
 `browse_map_cells`), the pipeline board's in-memory predicate, the Watchdog
-matcher and the broker board (Browse's own cohort) — tests a chip the same way:
+matcher, the broker board (Browse's own cohort) and the broker inventory (#2713)
+— tests a chip the same way:
 
     <level>_id = any(<codes at that level>)
 
@@ -103,6 +104,19 @@ class DistrictCodePlan:
 
     include: dict[str, list[int]] = field(default_factory=dict)
     exclude: dict[str, list[int]] = field(default_factory=dict)
+
+
+def chips_from_params(levels: str | None, codes: str | None, excluded: str | None) -> list[DistrictChip]:
+    """The chips a GET carries in the SPA's one wire format (`districtChipsToCsvParams`): the parallel
+    `districts_lvl` / `districts_id` / `districts_excl` CSVs; the names and contexts are display only and never read.
+    A family that does not align, or a chip `DistrictChip` refuses, raises ValueError."""
+    lvl = [x for x in (levels or "").split(",") if x]
+    ids = [x for x in (codes or "").split(",") if x]
+    excl = [x for x in (excluded or "").split(",") if x]
+    if len(lvl) != len(ids) or (excl and len(excl) != len(lvl)):
+        raise ValueError("districts_lvl, districts_id and districts_excl do not align")
+    return [DistrictChip(name="", level=level, id=int(code), excluded=bool(excl) and excl[i] == "1")
+            for i, (level, code) in enumerate(zip(lvl, ids, strict=True))]
 
 
 def district_code_plan(chips: Sequence[DistrictChip] | None) -> DistrictCodePlan:

@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { ApiError, apiGet, apiPost } from './api';
-import type { ListingStatus } from './filters';
+import { districtChipsToCsvParams, type DistrictChip, type ListingStatus } from './filters';
 import { categoryMainLabelPlural, categoryTypeLabel } from './enums';
 import { fmtCount, fmtPct } from './format';
 
@@ -394,44 +394,44 @@ export async function fetchBrokerDossier(
   }
 }
 
-/* The inventory narrowed to one type and one deal (null = every). */
+/* The inventory narrowed to one type and one deal (null = every) and Browse's
+ * place chips (none = everywhere). */
 export interface BrokerInventoryFilter {
   categoryMain: string | null;
   categoryType: string | null;
+  districts: ReadonlyArray<DistrictChip>;
+}
+
+/* A page of the inventory; the first page also counts the whole selection. */
+export interface BrokerPropertiesPage {
+  rows: BrokerProperty[];
+  nextCursor?: string;
+  total: number | null;
 }
 
 export const BROKER_PROPERTIES_PAGE = 100;
 
-/* A page of the broker's book, live spells first; `nextCursor` names the next. */
+/* A page of the broker's book, live spells first; `nextCursor` names the next.
+ * The place chips travel in Browse's one wire format (districtChipsToCsvParams). */
 export async function fetchBrokerProperties(
   brokerId: number,
-  { categoryMain, categoryType }: BrokerInventoryFilter,
+  { categoryMain, categoryType, districts }: BrokerInventoryFilter,
   cursor: string | null,
   signal?: AbortSignal,
-): Promise<{ rows: BrokerProperty[]; nextCursor?: string }> {
+): Promise<BrokerPropertiesPage> {
   const r = await apiGet<Envelope<BrokerProperty[]> & { next_cursor?: string | null }>(
     `/brokers/${brokerId}/properties`,
     {
       category_main: categoryMain ?? undefined,
       category_type: categoryType ?? undefined,
+      ...districtChipsToCsvParams(districts),
       cursor: cursor ?? undefined,
     },
     signal,
   );
   if (!r?.data) throw new ApiError('malformed /brokers response', 0, r);
-  return { rows: r.data, nextCursor: r.next_cursor ?? undefined };
-}
-
-/* The dossier's category rows under the inventory's selection: the count the
- * table pages towards, exact over the whole book. */
-export function inventoryCount(
-  categories: ReadonlyArray<BrokerCategoryShare>,
-  { categoryMain, categoryType }: BrokerInventoryFilter,
-): number {
-  return categories
-    .filter((c) => (categoryMain === null || c.category_main === categoryMain)
-      && (categoryType === null || c.category_type === categoryType))
-    .reduce((n, c) => n + c.properties, 0);
+  const total = (r.metadata as { total?: number | null } | undefined)?.total;
+  return { rows: r.data, nextCursor: r.next_cursor ?? undefined, total: total ?? null };
 }
 
 /* "Byty · prodej": a category row's name on both shells. */

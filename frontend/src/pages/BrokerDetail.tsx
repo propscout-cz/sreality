@@ -9,13 +9,13 @@ import {
   categoryShareLabel,
   fetchBrokerDossier,
   fetchBrokerProperties,
-  inventoryCount,
   useBrokerPriceSlice,
   type BrokerCategoryShare,
   type BrokerInventoryFilter,
   type BrokerPriceFigures,
   type BrokerPriceScope,
   type BrokerProperty,
+  type BrokerPropertiesPage,
   type BrokerRegionShare,
   type BrokerMembership,
 } from '../lib/brokers';
@@ -28,6 +28,8 @@ import { brokerContact } from '@/lib/brokerContact';
 import Panel, { PanelEmpty } from '@/components/Panel';
 import LoadMore from '@/components/LoadMore';
 import { useInfiniteList } from '@/lib/useInfiniteList';
+import { LocationTypeahead } from '@/components/filter-controls/LocationTypeahead';
+import type { DistrictChip } from '@/lib/filters';
 import { useExploreBrokerModal } from '@/components/ExploreBrokerModal';
 import { propertyPath } from '@/lib/listingUrl';
 import { categoryMainLabel, categoryTypeLabel, listingKindLabel } from '@/lib/enums';
@@ -69,10 +71,11 @@ function BrokerDetailDesktop() {
   const brokerId = Number(id);
 
   // Lifted out of Inventory so the "Explore this broker's listings" modal
-  // seeds from the SAME Typ/Nabídka selection the table reads —
+  // seeds from the SAME Typ/Nabídka/Lokalita selection the table reads —
   // one cohort definition for both, not two that happen to agree.
   const [categoryMain, setCategoryMain] = useState<string | null>(null);
   const [categoryType, setCategoryType] = useState<string | null>(null);
+  const [districts, setDistricts] = useState<DistrictChip[]>([]);
   const { open: openExploreBroker } = useExploreBrokerModal();
 
   // One call: identity + firms + regional footprint (+ contacts for an admin).
@@ -135,10 +138,11 @@ function BrokerDetailDesktop() {
                     brokerName: b.display_name ?? 'Neznámý makléř',
                     categoryMain,
                     categoryType,
+                    districts,
                   })
                 }
                 className="mt-3 inline-flex items-center gap-1.5 px-3 py-1.5 text-[0.8rem] rounded-[var(--radius-sm)] border border-[var(--color-rule)] bg-[var(--color-paper-2)] text-[var(--color-ink-2)] hover:border-[var(--color-copper)] hover:text-[var(--color-copper)] transition-colors"
-                title="See this broker's listings on the map — same Typ/Nabídka selection as below"
+                title="See this broker's listings on the map — same Typ/Nabídka/Lokalita selection as below"
               >
                 <MapPinGlyph />
                 <span>Explore this broker's listings</span>
@@ -180,9 +184,10 @@ function BrokerDetailDesktop() {
             <Inventory
               brokerId={brokerId}
               categories={dossier.categories}
-              filter={{ categoryMain, categoryType }}
+              filter={{ categoryMain, categoryType, districts }}
               onCategoryMainChange={setCategoryMain}
               onCategoryTypeChange={setCategoryType}
+              onDistrictsChange={setDistricts}
             />
           </div>
         </>
@@ -365,35 +370,38 @@ function Firms({ rows }: { rows: BrokerMembership[] }) {
   );
 }
 
-/* The broker's book, one row per property, a page at a time. Typ / Nabídka narrow
- * the read itself; the count in the title bar is the dossier's, exact over the
- * book's properties Browse serves, the ones this table lists ("z" all of them
- * when a filter narrows it), so it does not wait for the pages. */
+/* The broker's book, one row per property, a page at a time. Typ / Nabídka and
+ * Browse's place chips (Lokalita, #2713) narrow the read itself. The count in the
+ * title bar is the dossier's, exact over the book's properties Browse serves, the
+ * ones this table lists; under a filter it reads "N z" that, N the first page's
+ * count of the whole selection. */
 function Inventory({
   brokerId,
   categories,
   filter,
   onCategoryMainChange,
   onCategoryTypeChange,
+  onDistrictsChange,
 }: {
   brokerId: number;
   categories: BrokerCategoryShare[];
   filter: BrokerInventoryFilter;
   onCategoryMainChange: (v: string | null) => void;
   onCategoryTypeChange: (v: string | null) => void;
+  onDistrictsChange: (v: DistrictChip[]) => void;
 }) {
   const captionId = useId();
-  const { categoryMain, categoryType } = filter;
-  const list = useInfiniteList<BrokerProperty>({
-    queryKey: ['broker-properties', brokerId, categoryMain, categoryType],
+  const { categoryMain, categoryType, districts } = filter;
+  const list = useInfiniteList<BrokerProperty, BrokerPropertiesPage>({
+    queryKey: ['broker-properties', brokerId, categoryMain, categoryType, districts],
     queryFn: (cursor, signal) => fetchBrokerProperties(brokerId, filter, cursor as string | null, signal),
     pageSize: BROKER_PROPERTIES_PAGE,
     getRowId: (p) => p.property_id,
   });
-  const total = inventoryCount(categories, { categoryMain: null, categoryType: null });
-  const selected = inventoryCount(categories, filter);
-  const isFiltered = categoryMain !== null || categoryType !== null;
-  const count = isFiltered && total > 0 ? `${fmtCount(selected)} z ${fmtCount(total)}` : fmtCount(total);
+  const total = categories.reduce((n, c) => n + c.properties, 0);
+  const selected = list.isPlaceholderData ? null : list.firstPage?.total;
+  const isFiltered = categoryMain !== null || categoryType !== null || districts.length > 0;
+  const count = isFiltered && total > 0 && selected != null ? `${fmtCount(selected)} z ${fmtCount(total)}` : fmtCount(total);
 
   return (
     <Panel title="Inventář" count={count}>
@@ -412,6 +420,9 @@ function Inventory({
                 onChange={onChange} />
             </div>
           ))}
+          <div role="group" aria-label="Lokalita" className="w-[18rem] max-w-full">
+            <LocationTypeahead label="Lokalita" value={districts} onChange={(n) => onDistrictsChange(n ?? [])} />
+          </div>
         </div>
       )}
 

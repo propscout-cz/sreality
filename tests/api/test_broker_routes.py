@@ -324,9 +324,28 @@ def test_properties_route_pages_by_an_opaque_cursor(client, monkeypatch):
     assert "next_after" not in first["metadata"]
     assert client.get(f"/brokers/527/properties?cursor={first['next_cursor']}").status_code == 200
     assert seen == [
-        {"category_main": "byt", "category_type": None, "after": None},
-        {"category_main": None, "category_type": None, "after": (True, "2026-11-24T00:00:00+00:00", 9)},
+        {"category_main": "byt", "category_type": None, "districts": [], "after": None},
+        {"category_main": None, "category_type": None, "districts": [],
+         "after": (True, "2026-11-24T00:00:00+00:00", 9)},
     ]
+
+
+def test_properties_route_reads_browses_place_chips(client, monkeypatch):
+    """The chips come in the SPA's one wire format (districtChipsToCsvParams); a name is display only and never read,
+    and a family that does not align, or an unknown level, is a 422 before any read."""
+    seen = []
+    monkeypatch.setattr(broker_routes.brokers, "broker_properties",
+                        lambda conn, bid, **kw: seen.append(kw) or {"data": [], "metadata": {"next_after": None}})
+    params = {"districts": "Praha,Hostivař", "districts_lvl": "kraj,cast_obce", "districts_id": "19,490181",
+              "districts_excl": "0,1"}
+    assert client.get("/brokers/527/properties", params=params).status_code == 200
+    assert [(c.level, c.id, c.excluded) for c in seen[0]["districts"]] == [("kraj", 19, False),
+                                                                          ("cast_obce", 490181, True)]
+    for bad in ({"districts_lvl": "kraj", "districts_id": "19,20"}, {"districts_lvl": "town", "districts_id": "19"},
+                {"districts_lvl": "kraj", "districts_id": "x"}, {"districts_lvl": "kraj", "districts_id": "19",
+                                                                "districts_excl": "1,0"}):
+        assert client.get("/brokers/527/properties", params=bad).status_code == 422
+    assert len(seen) == 1
 
 
 @pytest.mark.parametrize("values", [None, [[True, "x"], 9], [["ab"], 9], [[1, "2026-11-24T00:00:00+00:00"], 9],
