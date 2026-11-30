@@ -222,6 +222,42 @@ describe('<BrokerBoard>', () => {
     expect(screen.queryByRole('group', { name: /Řadit/ })).toBeNull();
   });
 
+  it('draws the three price figures and orders by each, the averages from the largest cut (ruling 2026-11-30)', async () => {
+    vi.mocked(api.apiPost).mockResolvedValue(
+      answer([
+        boardRow(7, { display_name: 'Jan Fleischner', properties: 120, priced: 50, repriced: 10, repriced_pct: 20,
+          mean_pct: -1.46, mean_repriced_pct: -7.3 }),
+        boardRow(9, { display_name: 'Petr Novák', properties: 5, priced: 3, repriced: 1 }),
+      ]),
+    );
+    const { onBoard } = renderBoard();
+    await ledger();
+    expect(rowOf('Jan Fleischner')).toHaveTextContent(/10 z 50\s*20\s%/);
+    expect(rowOf('Jan Fleischner')).toHaveTextContent(/-1,5\s%/);
+    expect(rowOf('Jan Fleischner')).toHaveTextContent(/-7,3\s%/);
+    expect(rowOf('Petr Novák')).toHaveTextContent('1 z 3');
+
+    for (const [name, sort, direction] of [
+      [/Přeceněno/, 'repriced', 'descending'],
+      [/Ø změna/, 'mean_change', 'ascending'],
+      [/Ø přeceněných/, 'mean_repriced_change', 'ascending'],
+    ] as const) {
+      fireEvent.click(within(screen.getByRole('columnheader', { name })).getByRole('button'));
+      expect(onBoard).toHaveBeenLastCalledWith({ sort });
+      await waitFor(() => expect(lastBody().sort).toBe(sort));
+      expect(screen.getByRole('columnheader', { name })).toHaveAttribute('aria-sort', direction);
+    }
+  });
+
+  it('names the filter behind refused price figures, disables their orders and orders by volume', async () => {
+    vi.mocked(api.apiPost).mockResolvedValue(answer(ROWS, { price_refused_by: ['price_change_count_min'] }));
+    renderBoard(DEFAULT_FILTERS, { ...DEFAULT_BOARD, sort: 'mean_change' });
+    await ledger();
+    expect(screen.getByRole('note')).toHaveTextContent('Změna ceny se pro tento výběr nepočítá');
+    expect(screen.getByRole('button', { name: /Ø změna/ })).toBeDisabled();
+    expect(screen.getByRole('columnheader', { name: /Nemovitostí/ })).toHaveAttribute('aria-sort', 'descending');
+  });
+
   it('sets the horizon, the minimum and the count, each sent', async () => {
     const { onBoard } = renderBoard();
     await ledger();

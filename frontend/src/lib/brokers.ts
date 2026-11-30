@@ -125,16 +125,30 @@ export interface BrokerProperty {
   last_seen_at: string | null;
 }
 
-/* How much a broker changes prices, over the properties of their book: `priced`
- * carry a price of the broker's own, `repriced` saw the broker change it at least
- * once (a price cut and restored included, operator ruling 2026-11-24). The share
- * of repriced among priced and the median change over the repriced ones are the
- * server's, each NULL under its minimum count. */
+/* How much a broker changes prices, over the properties of their book (the
+ * dossier) or of the cohort (the board), one server definition
+ * (toolkit.brokers.price_figures_sql): `priced` carry a first and a last price of
+ * the broker's own, `repriced` saw the broker change it at least once (a price
+ * cut and restored included, operator ruling 2026-11-24). The share repriced and
+ * the plain average change over the priced (an unchanged one counts 0) and over
+ * the repriced (operator ruling 2026-11-30) are the server's, each NULL under its
+ * minimum count. */
 export interface BrokerPriceFigures {
   priced: number;
   repriced: number;
   repriced_pct: number | null;
-  median_pct: number | null;
+  mean_pct: number | null;
+  mean_repriced_pct: number | null;
+}
+
+/* The three figures in words, for the dossier's tile and card and the board's cells. */
+export function brokerPriceStats(f: BrokerPriceFigures): { share: string; counts: string; mean: string; meanRepriced: string } {
+  return {
+    share: f.repriced_pct == null ? '—' : fmtPct(f.repriced_pct, { digits: 0 }),
+    counts: f.priced === 0 ? 'žádná cena k porovnání' : `přeceněno ${fmtCount(f.repriced)} z ${fmtCount(f.priced)}`,
+    mean: fmtPct(f.mean_pct, { signed: true }),
+    meanRepriced: fmtPct(f.mean_repriced_pct, { signed: true }),
+  };
 }
 
 /* The slices the dossier carries, by the status the Nemovitosti figure counts:
@@ -147,18 +161,10 @@ export const BROKER_PRICE_SCOPES: ReadonlyArray<{ value: BrokerPriceScope; label
 ];
 
 /* Both shells' price figures, one slice at a time, starting on Vše (operator
- * ruling 2026-11-23): the share of priced properties that were repriced, the
- * median change among them, and the counts behind the share. */
+ * ruling 2026-11-23). */
 export function useBrokerPriceSlice(figures: Record<BrokerPriceScope, BrokerPriceFigures>) {
   const [scope, setScope] = useState<BrokerPriceScope>('all');
-  const f = figures[scope];
-  return {
-    scope,
-    setScope,
-    share: f.repriced_pct == null ? '—' : fmtPct(f.repriced_pct, { digits: 0 }),
-    median: f.median_pct == null ? null : `medián ${fmtPct(f.median_pct, { signed: true })}`,
-    hint: f.priced === 0 ? 'žádná cena k porovnání' : `přeceněno ${fmtCount(f.repriced)} z ${fmtCount(f.priced)}`,
-  };
+  return { scope, setScope, ...brokerPriceStats(figures[scope]) };
 }
 
 export interface BrokerRegionShare extends BrokerCounts {

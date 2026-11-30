@@ -2468,9 +2468,11 @@ renumber.** Navigate by area:
     advert of the broker on the property, bounded to the broker's own adverts, storing on the book
     the history of their most-repriced one (`first_price_czk`, `last_price_czk`, `price_changes`).
     A broker's price figures (`toolkit.brokers.price_change`: priced, repriced = at least one price
-    step, a price cut and restored included (operator ruling 2026-11-24); the share from `MIN_N`
-    priced up and the median change over the repriced from `MIN_N` up; all, active and inactive
-    book rows) read the book and ride in the dossier (`get_broker`). The book's pair is not the
+    step, a price cut and restored included (operator ruling 2026-11-24); the share and the plain
+    average change over the priced from `MIN_N` priced up, the average over the repriced from
+    `MIN_N` repriced up (ruling 2026-11-30, no median); all, active and inactive book rows) read the
+    book and ride in the dossier (`get_broker`); the board reads the same definition
+    (`price_figures_sql`) over its cohort and orders by each. The book's pair is not the
     property's figure: another broker's predecessors are left out (ruling 2, own adverts only).
     The broker page's inventory is that book too, one row per property (#2654,
     `toolkit.brokers.broker_properties`, `GET /brokers/{id}/properties`: `docs/design/broker-board.md`):

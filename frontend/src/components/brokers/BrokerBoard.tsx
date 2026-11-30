@@ -25,6 +25,7 @@ import {
   type BrokerBoardResult,
 } from '@/lib/brokerBoard';
 import {
+  brokerPriceStats,
   contactState,
   prettyPhone,
   searchBrokerFirms,
@@ -326,6 +327,7 @@ function Ledger({
   onSort: (sort: BoardSort) => void;
 }) {
   const refused = meta.speed_refused != null;
+  const priceRefused = meta.price_refused_by.length > 0;
   const sort = shownSort(board, meta);
   const days = meta.horizon_days;
   return (
@@ -371,6 +373,32 @@ function Ledger({
                   onSort={onSort}
                   disabled={refused}
                   title="prodáno nebo staženo, ne nutně prodej"
+                />
+                <SortHead
+                  label="Přeceněno"
+                  by="repriced"
+                  sort={sort}
+                  onSort={onSort}
+                  disabled={priceRefused}
+                  title="podíl nemovitostí s cenou, jejichž cenu makléř aspoň jednou změnil (i tam a zpět)"
+                />
+                <SortHead
+                  label="Ø změna"
+                  by="mean_change"
+                  sort={sort}
+                  onSort={onSort}
+                  disabled={priceRefused}
+                  ascending
+                  title="průměrná změna od první ceny makléře k poslední, přes všechny nemovitosti s cenou"
+                />
+                <SortHead
+                  label="Ø přeceněných"
+                  by="mean_repriced_change"
+                  sort={sort}
+                  onSort={onSort}
+                  disabled={priceRefused}
+                  ascending
+                  title="průměrná změna jen přes přeceněné nemovitosti"
                 />
                 <th
                   scope="col"
@@ -421,6 +449,7 @@ function Ledger({
                   <td className={`${CELL} px-2 text-right`}>
                     <SpeedCell row={r} meta={meta} emphasized={sort === 'speed'} />
                   </td>
+                  <PriceCells row={r} sort={sort} refused={priceRefused} />
                   <td className={`${CELL} hidden pl-2 pr-4 text-right font-mono text-sm tabular-nums text-[var(--color-ink-3)] md:table-cell`}>
                     {fmtCount(r.unknown)}
                   </td>
@@ -439,15 +468,17 @@ function Ledger({
   );
 }
 
-/* A sortable column head: the server orders the rows (volume, or the Wilson
- * lower bound), always descending. Colour only marks the chosen column, and the
- * arrow keeps its room, so no label shifts. */
+/* A sortable column head: the server orders the rows (volume or a Wilson lower
+ * bound descending; an average price change ascending, the largest cut first).
+ * Colour only marks the chosen column, and the arrow keeps its room, so no label
+ * shifts. */
 function SortHead({
   label,
   by,
   sort,
   onSort,
   disabled = false,
+  ascending = false,
   title,
 }: {
   label: string;
@@ -455,11 +486,13 @@ function SortHead({
   sort: BoardSort;
   onSort: (sort: BoardSort) => void;
   disabled?: boolean;
+  ascending?: boolean;
   title?: string;
 }) {
   const on = sort === by;
+  const direction = ascending ? 'ascending' : 'descending';
   return (
-    <th scope="col" aria-sort={on ? 'descending' : 'none'} className={`${HEAD} whitespace-nowrap px-2 text-right`}>
+    <th scope="col" aria-sort={on ? direction : 'none'} className={`${HEAD} whitespace-nowrap px-2 text-right`}>
       <button
         type="button"
         onClick={() => onSort(by)}
@@ -471,10 +504,40 @@ function SortHead({
       >
         {label}
         <span aria-hidden className={on ? undefined : 'invisible'}>
-          ↓
+          {ascending ? '↑' : '↓'}
         </span>
       </button>
     </th>
+  );
+}
+
+/* The three price figures over the broker's cohort properties (lib/brokers
+ * brokerPriceStats, the dossier tile's words): the share with its "k z n", then
+ * the two averages. Refused (the server sends none), or under the minimum count, a
+ * figure is a dash, and a refused share drops its counts too. */
+function PriceCells({ row, sort, refused }: { row: BoardRow; sort: BoardSort; refused: boolean }) {
+  const stats = brokerPriceStats(row);
+  const figure = (by: BoardSort) =>
+    `font-mono tabular-nums ${sort === by ? 'text-base text-[var(--color-ink)]' : 'text-sm text-[var(--color-ink-2)]'}`;
+  return (
+    <>
+      <td className={`${CELL} px-2 text-right`}>
+        <span className="inline-flex items-baseline gap-2 whitespace-nowrap">
+          {!refused && row.priced > 0 && (
+            <span className="font-mono text-xs tabular-nums text-[var(--color-ink-3)]">
+              {fmtCount(row.repriced)} z {fmtCount(row.priced)}
+            </span>
+          )}
+          <span className={`w-10 ${figure('repriced')}`}>{stats.share}</span>
+        </span>
+      </td>
+      <td className={`${CELL} px-2 text-right whitespace-nowrap`}>
+        <span className={figure('mean_change')}>{stats.mean}</span>
+      </td>
+      <td className={`${CELL} px-2 text-right whitespace-nowrap`}>
+        <span className={figure('mean_repriced_change')}>{stats.meanRepriced}</span>
+      </td>
+    </>
   );
 }
 

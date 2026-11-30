@@ -22,7 +22,7 @@ from scraper.portal_factory import indexless_sources
 from toolkit import _now_iso
 from toolkit import filter_registry as fr
 from toolkit.broker_sources import BROKER_SOURCE_NAMES
-from toolkit.brokers import book_rule_sql
+from toolkit.brokers import book_rule_sql, price_figures, price_figures_sql
 from toolkit.measures import EXIT_CLEAN_SINCE, EXIT_MARGIN_DAYS, exit_within_sql, wilson_lower
 from toolkit.stats_registry import MIN_N
 
@@ -46,6 +46,13 @@ NOT_OUTCOME = frozenset("""
     min_garden_area max_garden_area city_index_rules min_city_population max_city_population near_pop_5km_min
     near_pop_15km_min near_jobs_5km_min near_jobs_15km_min near_youth_5km_min near_youth_15km_min
     near_overall_5km_min near_overall_15km_min""".split())
+# The filters that select on a price change: over what they leave, the share repriced and the averages are chosen by
+# the answer, so the price figures are refused (speed and volume stand).
+PRICE_OUTCOME = frozenset({
+    "price_change_count_min", "price_change_window_days", "total_price_change_pct", "recently_changed_days"})
+# The orders a price figure decides: the share repriced by its Wilson lower bound (as speed), an average lowest
+# (the largest cut) first.
+PRICE_SORTS = ("repriced", "mean_change", "mean_repriced_change")
 # Why speed does not answer (volume always does).
 OUTCOME_SELECTED, MIXED_CATEGORY = "outcome_selected", "mixed_category"
 # The registry's portals that publish no broker: their properties count toward nothing.
@@ -68,9 +75,12 @@ class RankArgs(filter_model(
     horizon_days: Literal[14, 30, 60, 90] = Field(
         30, description="Speed is the share of a broker's followed properties that left the market (sold or "
         "withdrawn, not necessarily sold) within this many days of the broker's first ad there.")
-    sort: Literal["properties", "speed"] = Field(
+    sort: Literal["properties", "speed", "repriced", "mean_change", "mean_repriced_change"] = Field(
         "properties", description="properties = most properties first; speed = the highest lower bound of the share "
-        "first, then the brokers with too few followed properties, by properties. Ties break on broker_id.")
+        "first, then the brokers with too few followed properties, by properties; repriced = the highest lower bound "
+        "of the share of the broker's priced properties they repriced; mean_change / mean_repriced_change = the "
+        "lowest average price change (the largest cut) first, over their priced / repriced properties. A figure "
+        "under its minimum count ranks after the rest, by properties. Ties break on broker_id.")
     min_properties: int = Field(1, ge=1, description="Leave out brokers with fewer properties in the cohort.")
 
 
@@ -96,7 +106,7 @@ WITH c AS (
   SELECT l.property_id, l.is_active, l.last_seen_at, l.category_main, l.category_type{flags}
   FROM browse_list l WHERE {' AND '.join(cohort) or 'true'}
 ), j AS (
-  SELECT b.broker_id, c.property_id,
+  SELECT b.broker_id, c.property_id, b.first_price_czk, b.last_price_czk, b.price_changes,
          CASE WHEN NOT b.all_sources && %(indexless)s::text[] THEN {outcome} END AS outcome
   FROM c JOIN broker_book b USING (property_id)
   WHERE {book_rule_sql("b")}
@@ -104,10 +114,11 @@ WITH c AS (
   SELECT broker_id, count(*) AS properties,
          count(*) FILTER (WHERE outcome = 'exited') AS exited,
          count(*) FILTER (WHERE outcome = 'not_exited') AS not_exited,
-         count(*) FILTER (WHERE outcome = 'unknown') AS unknown
+         count(*) FILTER (WHERE outcome = 'unknown') AS unknown, {price_figures_sql("j")}
   FROM j GROUP BY broker_id
 )
-SELECT s.*, m.*, p.broker_id, p.properties, p.exited, p.not_exited, p.unknown
+SELECT s.*, m.*, p.broker_id, p.properties, p.exited, p.not_exited, p.unknown,
+       p.priced, p.repriced, p.mean_pct, p.mean_repriced_pct
 FROM (SELECT count(*) AS cohort_properties, coalesce(min(c.category_main) <> max(c.category_main), false) AS mixed_main,
              coalesce(min(c.category_type) <> max(c.category_type), false) AS mixed_type, max(c.last_seen_at) AS data_freshness,
              array_remove(ARRAY[{uncovered}]::text[], NULL) AS uncovered_portals
@@ -123,11 +134,16 @@ LEFT JOIN per p ON p.properties >= %(min_properties)s
 """
 
 
+def _set_among(args: BoardArgs, among: frozenset[str]) -> list[str]:
+    """The filters of `among` the request sets (off their default)."""
+    fields = type(args).model_fields
+    return [f for f in FILTERS if f in among and getattr(args, f) != fields[f].default]
+
+
 def _refusal(args: BoardArgs, head: Mapping[str, Any]) -> tuple[str | None, list[str]]:
     """Why speed does not answer, and the filters to change for it to: the OUTCOME ones set, else the category filter
     each mixed category of the cohort answers to."""
-    fields = type(args).model_fields
-    outcome = [f for f in FILTERS if f in OUTCOME and getattr(args, f) != fields[f].default]
+    outcome = _set_among(args, OUTCOME)
     if outcome:
         return OUTCOME_SELECTED, outcome
     mixed = [f for f, key in (("category_type", "mixed_type"), ("category_main_in", "mixed_main")) if head[key]]
@@ -143,7 +159,13 @@ def _speed(exited: int, n: int, refused: str | None) -> tuple[float | None, floa
 
 def _order(row: dict[str, Any], sort: str) -> tuple[Any, ...]:
     by_volume = (-row["properties"], row["broker_id"])
-    return (row["rank"] is None, -(row["rank"] or 0.0), *by_volume) if sort == "speed" else by_volume
+    if sort in ("speed", "repriced"):
+        rank = row["rank" if sort == "speed" else "repriced_rank"]
+        return (rank is None, -(rank or 0.0), *by_volume)
+    if sort in PRICE_SORTS:
+        mean = row["mean_pct" if sort == "mean_change" else "mean_repriced_pct"]
+        return (mean is None, mean or 0.0, *by_volume)
+    return by_volume
 
 
 def board(conn: psycopg.Connection, args: BoardArgs, *, contacts: bool) -> dict[str, Any]:
@@ -166,14 +188,20 @@ def board(conn: psycopg.Connection, args: BoardArgs, *, contacts: bool) -> dict[
         counted = cur.fetchall()
         head = counted[0]
         refused, refused_by = _refusal(args, head)
+        price_refused_by = _set_among(args, PRICE_OUTCOME)
         found = []
         for r in counted:
             if r["broker_id"] is None:
                 continue
             n = r["exited"] + r["not_exited"]
             share, rank = _speed(r["exited"], n, refused)
+            prices = price_figures(r)
+            if price_refused_by:
+                prices.update(repriced_pct=None, mean_pct=None, mean_repriced_pct=None)
+            prices["repriced_rank"] = (wilson_lower(r["repriced"], r["priced"])
+                                       if prices["repriced_pct"] is not None else None)
             found.append({"broker_id": r["broker_id"], "properties": r["properties"], "n": n, "exited": r["exited"],
-                          "unknown": r["unknown"], "share": share, "rank": rank})
+                          "unknown": r["unknown"], "share": share, "rank": rank, **prices})
         found = sorted(found, key=lambda r: _order(r, args.sort))[:args.limit]
         cur.execute(f"SELECT {', '.join(columns)} FROM brokers_public WHERE broker_id = ANY(%(ids)s::bigint[])",
                     {"ids": [r["broker_id"] for r in found]})
@@ -202,6 +230,7 @@ def board(conn: psycopg.Connection, args: BoardArgs, *, contacts: bool) -> dict[
             "min_n": MIN_N,
             "speed_refused": refused,
             "speed_refused_by": refused_by,
+            "price_refused_by": price_refused_by,
             "uncovered_portals": head["uncovered_portals"],
         },
     }

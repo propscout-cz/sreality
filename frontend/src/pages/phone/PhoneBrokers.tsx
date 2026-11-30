@@ -23,7 +23,7 @@ import { filtersBeyond } from '@/components/phone/filterRows';
 import { ChevronIcon, ClearIcon, SearchIcon, SlidersIcon } from '@/components/phone/phoneIcons';
 import { placeLabelOf } from '@/components/phone/placeLabel';
 import { BOARD_HORIZONS, shownSort, speedOf, useBrokerBoard, type BoardSort } from '@/lib/brokerBoard';
-import { searchBrokersByName } from '@/lib/brokers';
+import { brokerPriceStats, searchBrokersByName } from '@/lib/brokers';
 import { useUrlBrowseState, type BrowseViewState } from '@/lib/browseState';
 import { categoryMainLabelPlural, categoryTypeLabel } from '@/lib/enums';
 import { DEFAULT_FILTERS, type ListingFilters } from '@/lib/filters';
@@ -186,10 +186,15 @@ function Board({ view }: { view: BrowseViewState }) {
   const boardQ = useBrokerBoard(filters, board);
   const beyond = filtersBeyond(filters, DEFAULT_FILTERS);
   const result = boardQ.data;
+  const priceRefused = (result?.meta.price_refused_by.length ?? 0) > 0;
   const sortOptions: ReadonlyArray<{ value: BoardSort; label: string; disabled?: boolean }> = [
     { value: 'properties', label: 'Nemovitosti' },
     { value: 'speed', label: 'Rychlost', disabled: result?.meta.speed_refused != null },
+    { value: 'repriced', label: 'Přeceněno', disabled: priceRefused },
+    { value: 'mean_change', label: 'Ø změna', disabled: priceRefused },
+    { value: 'mean_repriced_change', label: 'Ø přeceněných', disabled: priceRefused },
   ];
+  const sort = shownSort(board, result?.meta);
 
   return (
     <>
@@ -210,8 +215,8 @@ function Board({ view }: { view: BrowseViewState }) {
             tone="phone"
             label="Řadit dle"
             options={sortOptions}
-            value={shownSort(board, result?.meta)}
-            onChange={(sort) => view.setBoard({ sort })}
+            value={sort}
+            onChange={(next) => view.setBoard({ sort: next })}
           />
         </div>
         <div className={BAR_SLOT}>
@@ -253,6 +258,7 @@ function Board({ view }: { view: BrowseViewState }) {
               >
                 {boardQ.data.rows.map((r, i) => {
                   const s = speedOf(r, boardQ.data.meta);
+                  const price = brokerPriceStats(r);
                   return (
                     <li key={r.broker_id}>
                       <BrokerRow
@@ -264,14 +270,18 @@ function Board({ view }: { view: BrowseViewState }) {
                         firm={r.firm_name ?? r.firm_domain}
                         value={r.properties}
                         unit={czPlural(r.properties, ...PROPERTY_NOUN)}
-                        speed={
-                          s.kind === 'share' ? (
-                            <>
-                              {fmtCount(s.exited)} z {fmtCount(s.n)} · {sharePct(s.share)}
-                            </>
+                        detail={
+                          sort === 'repriced' ? (
+                            { label: 'přeceněno', value: `${fmtCount(r.repriced)} z ${fmtCount(r.priced)} · ${price.share}` }
+                          ) : sort === 'mean_change' ? (
+                            { label: 'průměrná změna ceny', value: `Ø ${price.mean}` }
+                          ) : sort === 'mean_repriced_change' ? (
+                            { label: 'průměrná změna ceny přeceněných', value: `Ø přeceněných ${price.meanRepriced}` }
+                          ) : s.kind === 'share' ? (
+                            { label: 'opustilo trh', value: `${fmtCount(s.exited)} z ${fmtCount(s.n)} · ${sharePct(s.share)}` }
                           ) : s.kind === 'small' && s.n > 0 ? (
-                            <>n = {fmtCount(s.n)}</>
-                          ) : null
+                            { label: 'opustilo trh', value: `n = ${fmtCount(s.n)}` }
+                          ) : undefined
                         }
                       />
                     </li>
@@ -348,7 +358,8 @@ function BoardFilterSheet({
 }
 
 /* One line of the ledger: the margin (rank or initials), the person and the
- * firm, the figure, and on the board the speed under it ("k z n · share"). */
+ * firm, the figure, and on the board under it the figure the order is by (the
+ * speed "k z n · share" unless a price figure orders the board). */
 function BrokerRow({
   id,
   lead,
@@ -356,7 +367,7 @@ function BrokerRow({
   firm,
   value,
   unit,
-  speed,
+  detail,
 }: {
   id: number;
   lead: ReactNode;
@@ -364,7 +375,7 @@ function BrokerRow({
   firm: string | null;
   value: number;
   unit: string;
-  speed?: ReactNode;
+  detail?: { label: string; value: string };
 }) {
   return (
     <Link
@@ -386,10 +397,10 @@ function BrokerRow({
             {fmtCount(value)}
             <span className="sr-only"> {unit}</span>
           </span>
-          {speed && (
+          {detail && (
             <span className="mt-0.5 block font-mono text-[11px] tabular-nums text-[var(--color-ink-3)]">
-              <span className="sr-only">opustilo trh: </span>
-              {speed}
+              <span className="sr-only">{detail.label}: </span>
+              {detail.value}
             </span>
           )}
         </span>

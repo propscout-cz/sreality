@@ -57,10 +57,15 @@ n = `exited` + `not_exited`; share = `exited` / n, shown from n ≥ `MIN_N` (5);
 (prodáno nebo staženo, ne nutně prodej)"** (no portal says sold). An indexless portal's spell (`web`, the `Portal`
 seam) answers no speed: its end is never observed. A coverage line names the cohort's portals that publish no broker.
 
-**Price change** (the dossier, 2026-11-23, #2639 2026-11-24): over the book's rows with a price, the share the
-broker repriced (`price_changes > 0`, a price cut and restored included) and the median change from first to last
-price among those, from `MIN_N` repriced up; all rows, active or inactive (`toolkit.brokers.price_change`). Never a mean or a median over every row: placeholder prices reach +1,379,800 %,
-and nine brokers in ten have a median of 0. Not on the board, and no rank.
+**Price change** (the dossier 2026-11-23, #2639 2026-11-24, operator ruling 2026-11-30): three figures, ONE definition
+(`toolkit.brokers.price_figures_sql` / `price_figures`) read by the dossier over the book (all, active, inactive rows)
+and by the board over the cohort's rows: the share of the priced rows (both prices) the broker repriced
+(`price_changes > 0`, a price cut and restored included), the plain average change from first to last price over the
+priced (an unchanged row counts 0) and over the repriced; the share and the first average from `MIN_N` priced up, the
+second from `MIN_N` repriced up. The median is gone (ruling 2026-11-30); the averages are plain by the operator's
+choice, told that placeholder prices reach +86,785,689 % on one broker's average (2026-11-30). The board orders by each
+(`rank_by=repriced` by the share's Wilson lower bound, `mean_change` / `mean_repriced_change` lowest first) and refuses
+all three (`price_refused_by`, volume and speed stand) when a filter selects on a price change (`PRICE_OUTCOME`).
 
 ## Waves
 

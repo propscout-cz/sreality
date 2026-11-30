@@ -342,8 +342,8 @@ def test_the_book_reads_every_ad_of_the_broker(cur: Any) -> None:
 
 
 def test_the_dossier_reads_the_brokers_price_changes(cur: Any) -> None:
-    """The dossier counts the book's priced and repriced properties, all and by the row's status, with a median over
-    the repriced ones from MIN_N up; a price cut and restored is repriced."""
+    """The dossier counts the book's priced and repriced properties, all and by the row's status, with the average
+    change over each from MIN_N up; a price cut and restored is repriced."""
     from toolkit import brokers
 
     now, broker = _now(cur), _broker(cur)
@@ -367,11 +367,14 @@ def test_the_dossier_reads_the_brokers_price_changes(cur: Any) -> None:
     with cur.connection.cursor(row_factory=dict_row) as dcur:
         figures = brokers.price_change(dcur, broker)
         assert brokers.price_change(dcur, _broker(cur))["all"]["priced"] == 0
+    # Operator ruling 2026-11-30: plain averages, over the priced (an unchanged property counts 0) and the repriced.
     assert figures["all"] == {"priced": 7, "repriced": 6, "repriced_pct": pytest.approx(600 / 7),
-                              "median_pct": pytest.approx(-5.0)}
+                              "mean_pct": pytest.approx(-35 / 7), "mean_repriced_pct": pytest.approx(-35 / 6)}
     # Under MIN_N priced properties neither the share nor the median answers: 4 of 4 is not "100 %".
-    assert figures["active"] == {"priced": 4, "repriced": 4, "repriced_pct": None, "median_pct": None}
-    assert figures["inactive"] == {"priced": 3, "repriced": 2, "repriced_pct": None, "median_pct": None}
+    assert figures["active"] == {"priced": 4, "repriced": 4, "repriced_pct": None, "mean_pct": None,
+                                 "mean_repriced_pct": None}
+    assert figures["inactive"] == {"priced": 3, "repriced": 2, "repriced_pct": None, "mean_pct": None,
+                                   "mean_repriced_pct": None}
     assert brokers.get_broker(cur.connection, broker)["data"]["price_change"] == figures
 
 

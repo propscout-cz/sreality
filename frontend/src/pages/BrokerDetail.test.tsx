@@ -70,9 +70,9 @@ const dossier = (broker: Partial<brokers.BrokerPublic>): brokers.BrokerDossier =
   region_shares: [],
   categories: [],
   price_change: {
-    all: { priced: 50, repriced: 10, repriced_pct: 20, median_pct: -7.3 },
-    active: { priced: 35, repriced: 4, repriced_pct: 11.43, median_pct: null },
-    inactive: { priced: 0, repriced: 0, repriced_pct: null, median_pct: null },
+    all: { priced: 50, repriced: 10, repriced_pct: 20, mean_pct: -1.46, mean_repriced_pct: -7.3 },
+    active: { priced: 35, repriced: 4, repriced_pct: 11.43, mean_pct: -0.9, mean_repriced_pct: null },
+    inactive: { priced: 0, repriced: 0, repriced_pct: null, mean_pct: null, mean_repriced_pct: null },
   },
   pii_masked: true,
 });
@@ -357,18 +357,21 @@ describe('<BrokerDetail> section cards', () => {
 /* Migrations 768, 770: how much the broker changes prices. The tile reads the book's
  * figures under one status at a time; an inventory row carries the book's own pair. */
 describe('<BrokerDetail> price changes', () => {
-  it('shows the share repriced and the median, and switches the status slice', async () => {
+  it('shows the share repriced and both averages, and switches the status slice', async () => {
     renderPage();
     const group = await screen.findByRole('group', { name: 'Změna ceny' });
     const tile = group.parentElement!.parentElement!;
+    const figure = (label: string) => within(tile).getByText(label).parentElement!;
     expect(within(group).getByRole('button', { name: 'Vše' })).toHaveAttribute('aria-pressed', 'true');
-    expect(tile).toHaveTextContent(/20\s%/);
-    expect(tile).toHaveTextContent(/medián -7,3\s%/);
-    expect(tile).toHaveTextContent('přeceněno 10 z 50');
+    expect(figure('přeceněno 10 z 50')).toHaveTextContent(/20\s%/);
+    expect(figure('Ø změna všech')).toHaveTextContent(/-1,5\s%/);
+    expect(figure('Ø změna přeceněných')).toHaveTextContent(/-7,3\s%/);
+    expect(tile).not.toHaveTextContent('medián');
 
     fireEvent.click(within(group).getByRole('button', { name: 'Aktivní' }));
-    expect(tile).toHaveTextContent('přeceněno 4 z 35');
-    expect(tile).not.toHaveTextContent('medián');
+    expect(figure('přeceněno 4 z 35')).toHaveTextContent(/11\s%/);
+    expect(figure('Ø změna všech')).toHaveTextContent(/-0,9\s%/);
+    expect(figure('Ø změna přeceněných')).toHaveTextContent('—');
 
     fireEvent.click(within(group).getByRole('button', { name: 'Neaktivní' }));
     expect(tile).toHaveTextContent('žádná cena k porovnání');
