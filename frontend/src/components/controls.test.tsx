@@ -299,6 +299,8 @@ describe('<DecimalField>', () => {
   it('ignores text that is not a number, the value it already holds, and every edit when read-only', () => {
     expect(type('52 m')).toEqual([]);
     expect(type('-')).toEqual([]);
+    expect(type('1e3')).toEqual([]);
+    expect(type('0x10')).toEqual([]);
     expect(type('40,0')).toEqual([]);
     expect(type('52', { readOnly: true })).toEqual([]);
   });

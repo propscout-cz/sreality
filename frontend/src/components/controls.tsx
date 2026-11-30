@@ -404,8 +404,8 @@ export const TextBox = ({ label, box, ...input }: InputHTMLAttributes<HTMLInputE
 const readNumber = (text: string, integer?: boolean): number | null | undefined => {
   const raw = text.replace(/\s/g, '').replace(',', '.');
   if (raw === '') return null;
+  if (!/^-?(\d+\.?\d*|\.\d+)$/.test(raw)) return undefined; // Number() alone reads 1e3 and 0x10
   const n = Number(raw);
-  if (!Number.isFinite(n)) return undefined;
   return integer ? Math.trunc(n) : n;
 };
 
