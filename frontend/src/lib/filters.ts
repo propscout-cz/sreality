@@ -1312,16 +1312,15 @@ const boolNullableToTri = (v: unknown): TriState => {
 
 /* The registry's `min` is a domain floor every read that validates the
  * registry refuses below (api/filter_args renders it as `ge`; its `max` is a
- * slider axis, never a bound): a value under it, typed or linked, is held at
- * it, so Browse and those reads (the broker board, a watchdog) judge one cohort. */
-const atFloor = (id: string, value: unknown): unknown => {
-  const floor = filterById(id)?.constraints?.min;
-  return typeof value === 'number' && typeof floor === 'number' && value < floor ? floor : value;
-};
-
+ * slider axis, never a bound): a linked value under it is held at it, so Browse
+ * and those reads (the broker board, a watchdog) judge one cohort. A typed one
+ * never gets here: the number box holds it at the floor when it is left. */
 const floored = (f: ListingFilters): ListingFilters => {
   const out: Record<string, unknown> = { ...f };
-  for (const [id, key] of Object.entries(REGISTRY_KEY_MAP)) out[key] = atFloor(id, out[key]);
+  for (const [id, key] of Object.entries(REGISTRY_KEY_MAP)) {
+    const [v, floor] = [out[key], filterById(id)?.constraints?.min];
+    if (typeof v === 'number' && typeof floor === 'number' && v < floor) out[key] = floor;
+  }
   return out as unknown as ListingFilters;
 };
 
@@ -1361,7 +1360,7 @@ export function applyRegistryUpdate(
   if (Array.isArray(DEFAULT_FILTERS[key])) {
     return { ...filters, [key]: value ?? [] } as ListingFilters;
   }
-  return { ...filters, [key]: atFloor(id, value) } as ListingFilters;
+  return { ...filters, [key]: value } as ListingFilters;
 }
 
 /** Apply a batch of `<FilterForm>` updates atomically. Loops

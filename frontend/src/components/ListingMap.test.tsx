@@ -5,7 +5,8 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { fireEvent, render, screen, within } from '@testing-library/react';
 
-import { CityLoadAlert, PinPrecisionKey, PriceMetricControls } from './ListingMap';
+import { PIN_LIMIT_DEFAULT, PIN_LIMIT_MAX, PIN_LIMIT_MIN } from '@/lib/browseState';
+import { CityLoadAlert, CityMapControls, MapViewControls, PinPrecisionKey, PriceMetricControls } from './ListingMap';
 import { MapLegendDock } from './OverlayChip';
 
 describe('<PriceMetricControls>', () => {
@@ -80,5 +81,45 @@ describe('<MapLegendDock> alert', () => {
     render(<MapLegendDock alert={<div role="alert">vrstva selhala</div>}>{null}</MapLegendDock>);
     expect(screen.getByRole('alert')).toBeInTheDocument();
     expect(screen.queryByRole('button')).toBeNull();
+  });
+});
+
+/* The map's two typed numbers are the one DecimalField: a decimal comma, spaced
+ * thousands, other text left alone. */
+describe('the map number boxes', () => {
+  const INDEX = {
+    index_name: 'celkove_hodnoceni', label_cs: 'Celkové hodnocení', label_en: null, category: 'overall',
+    scale_min: 0, scale_max: 10, higher_is_better: true, sort_order: 0, description: null,
+  } as const;
+
+  it('reads the city colour minimum live, a clear as none', () => {
+    const onMin = vi.fn();
+    render(
+      <CityMapControls showCities colorByIndex={INDEX} cityIndexDefinitions={[INDEX]} colorByMin={4}
+        onColorByMinChange={onMin} cityCount={3} />,
+    );
+    const box = screen.getByRole('textbox', { name: 'Min.' });
+    for (const text of ['7', '7,', '7,5', 'x', '']) fireEvent.change(box, { target: { value: text } });
+    expect(box).toHaveValue('');
+    // The host keeps `value`, so each read differs from the 4 it holds.
+    expect(onMin.mock.calls).toEqual([[7], [7], [7.5], [null]]);
+  });
+
+  it('commits the pin limit only when left, held in range, an emptied box the default', () => {
+    const onPins = vi.fn();
+    render(<MapViewControls pinLimit={500} onPinLimitChange={onPins} priceLabels onPriceLabelsChange={() => {}} />);
+    const box = screen.getByRole('textbox', { name: 'Piny do' });
+    const commit = (text: string) => {
+      box.focus();
+      fireEvent.change(box, { target: { value: text } });
+      fireEvent.keyDown(box, { key: 'Enter' });
+    };
+    commit('1 500');
+    commit('5');
+    commit('99 999');
+    commit('abc');
+    commit('');
+    expect(onPins.mock.calls).toEqual([[1500], [PIN_LIMIT_MIN], [PIN_LIMIT_MAX], [PIN_LIMIT_DEFAULT]]);
+    expect(box).toHaveValue('500');
   });
 });

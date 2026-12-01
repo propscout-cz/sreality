@@ -194,10 +194,19 @@ describe('<FilterSidebar> pick-one bars', () => {
     expect(screen.queryByRole('button', { name: 'Clear spatial filter' })).toBeNull();
     fireEvent.change(screen.getByRole('slider', { name: 'Radius' }), { target: { value: '2500' } });
     expect(onChange).toHaveBeenLastCalledWith({ ...filters, bounds: null, circle: { ...CIRCLE, radius_m: 2500 } });
+    /* The box holds the radius in the slider domain once it is left, never per key:
+     * 5 and 50 are under its 100 m and wait, 50 000 is past its 10 km until then. */
     const metres = screen.getByRole('textbox', { name: 'Radius in metres' });
     await user.clear(metres);
     await user.type(metres, '50000');
+    expect(metres).toHaveValue('50000');
+    expect(onChange).toHaveBeenLastCalledWith({ ...filters, bounds: null, circle: { ...CIRCLE, radius_m: 5000 } });
+    await user.tab();
     expect(onChange).toHaveBeenLastCalledWith({ ...filters, bounds: null, circle: { ...CIRCLE, radius_m: 10_000 } });
+    await user.clear(metres);
+    await user.type(metres, '2 5');
+    await user.tab();
+    expect(onChange).toHaveBeenLastCalledWith({ ...filters, bounds: null, circle: { ...CIRCLE, radius_m: 100 } });
     const mode = screen.getByRole('group', { name: 'Map filter' });
     await user.click(within(mode).getByRole('button', { name: 'Map viewport' }));
     expect(onChange).toHaveBeenLastCalledWith({ ...filters, bounds: null, circle: null });

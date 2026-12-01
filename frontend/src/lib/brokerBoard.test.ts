@@ -23,7 +23,7 @@ import {
   writeBoard,
   type BoardOptions,
 } from './brokerBoard';
-import { DEFAULT_FILTERS, applyRegistryUpdates, fromSearchParams, type ListingFilters } from './filters';
+import { DEFAULT_FILTERS, fromSearchParams, type ListingFilters } from './filters';
 
 vi.mock('./api', async (importOriginal) => ({
   ...(await importOriginal<typeof import('./api')>()),
@@ -78,15 +78,7 @@ describe('the board request against the registry', () => {
     ['the defaults', DEFAULT_FILTERS, DEFAULT_BOARD],
     ['a filled cohort', FILLED, { horizonDays: 90, sort: 'speed', limit: 200, minProperties: 5, firmIds: [3] }],
     ['every deal type', { ...DEFAULT_FILTERS, categoryType: null, categoryMain: [] }, DEFAULT_BOARD],
-    [
-      'a typed value under a floor',
-      applyRegistryUpdates(DEFAULT_FILTERS, [
-        { id: 'near_pop_5km_min', value: 5_000 },
-        { id: 'price_change_count_min', value: 0 },
-        { id: 'min_parking_lots', value: -2 },
-      ]),
-      DEFAULT_BOARD,
-    ],
+    /* A typed one never reaches the cohort: the number box holds it at the floor (FilterForm.test). */
     ['a linked value under a floor', fromSearchParams(new URLSearchParams('np5=5000&changes_min=0&parking_min=-2')), DEFAULT_BOARD],
   ])('sends exactly the keys BoardArgs takes, every value inside its constraints: %s', (_, f, o) => {
     const body = boardRequest(f, o);

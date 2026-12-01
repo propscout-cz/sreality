@@ -171,7 +171,8 @@ describe('<SoldCompsBlock> coverage states', () => {
     await screen.findByRole('table');
 
     comps.mockResolvedValue([]);
-    await user.type(screen.getByRole('textbox', { name: /Sold within/ }), '1');
+    // 60 days is the registry floor (the first window the source answers), so a narrower box waits.
+    await user.type(screen.getByRole('textbox', { name: /Sold within/ }), '90');
 
     expect(
       await screen.findByText(/No registered sale within 1 km/),
