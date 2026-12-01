@@ -1897,10 +1897,7 @@ export function MapViewControls({
   return (
     <div className="flex flex-col gap-2 text-[0.75rem] text-[var(--color-ink-2)] tabular-nums">
       <div className="flex flex-col gap-0.5">
-        <label
-          className="inline-flex items-center gap-1.5"
-          onKeyDown={(e) => { if (e.key === 'Enter') (e.target as HTMLElement).blur(); }}
-        >
+        <label className="inline-flex items-center gap-1.5">
           <span>Piny do</span>
           <DecimalField
             cell

@@ -27,7 +27,7 @@ const AGENT = {
   description: 'Finds properties.',
   input_schema: {
     type: 'object', required: ['town'], additionalProperties: false,
-    properties: { town: { type: 'string', description: 'Where to look.' }, budget: { type: 'integer' } },
+    properties: { town: { type: 'string', description: 'Where to look.' }, budget: { type: 'integer' }, yield_min: { type: 'number' } },
   },
 };
 const OPEN: AgentRunOptions = { start: { allowed: true, reason: null }, queue: 'open', agents: [AGENT], limit: { limit_usd: 10, spent_today_usd: 3.2 } };
@@ -120,16 +120,20 @@ describe('the start form', () => {
     expect(start).not.toHaveBeenCalled();
   });
 
-  it('starts the run under one key and opens it', async () => {
+  it('starts the run under one key and opens it, its numbers typed key by key', async () => {
     start.mockResolvedValue({ id: 41, status: 'queued', created: true });
     mount();
     fireEvent.change(await screen.findByLabelText(/town/), { target: { value: 'Brno' } });
-    fireEvent.change(screen.getByLabelText(/budget/), { target: { value: '5000000' } });
+    const budget = screen.getByRole('textbox', { name: 'budget' });
+    for (const value of ['5', '5 0', '5 00', '5 000', '5 000 0', '5 000 00', '5 000 000']) fireEvent.change(budget, { target: { value } });
+    const yieldMin = screen.getByRole('textbox', { name: 'yield min' });
+    for (const value of ['4', '4,', '4,5']) fireEvent.change(yieldMin, { target: { value } });
+    expect(yieldMin).toHaveAttribute('inputmode', 'decimal');
     fireEvent.click(screen.getByRole('button', { name: 'Start run' }));
     expect(await screen.findByText('the run page')).toBeInTheDocument();
     expect(start).toHaveBeenCalledTimes(1);
     const body = start.mock.calls[0][0];
-    expect(body).toMatchObject({ agent: 'probe_scout_v1', input: { town: 'Brno', budget: 5000000 } });
+    expect(body).toMatchObject({ agent: 'probe_scout_v1', input: { town: 'Brno', budget: 5000000, yield_min: 4.5 } });
     expect(body.idempotency_key).toMatch(/\S{8,}/);
   });
 

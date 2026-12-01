@@ -323,6 +323,29 @@ describe('<NewDedupTrainingSet> four trays over stored membership', () => {
       confirm.mockRestore();
     });
 
+    /* The box clamped per key: clearing it showed 1, so typing 2500 after it drew 5000. */
+    it('draws the size typed key by key, held to 1..5000 once the box is left', async () => {
+      const user = userEvent.setup();
+      const confirm = vi.spyOn(window, 'confirm').mockReturnValue(true);
+      vi.mocked(api.drawTrainingSet).mockResolvedValue({
+        data: { tag_id: 42, state: 'negative', drawn: 2500 },
+      });
+      renderPage();
+      await screen.findByTestId('training-tile-11');
+      const size = screen.getByRole('textbox', { name: 'draw size' });
+      await user.clear(size);
+      await user.type(size, '9000');
+      await user.tab();
+      expect(size).toHaveValue('5000');
+      await user.clear(size);
+      await user.type(size, '2500');
+      await user.click(screen.getByTestId('draw-negatives'));
+      await waitFor(() => expect(api.drawTrainingSet).toHaveBeenCalledWith(
+        42, { state: 'negative', size: 2500 },
+      ));
+      confirm.mockRestore();
+    });
+
     it('shows a tray count and nothing about who decided it', async () => {
       renderPage();
       await screen.findByTestId('training-tile-11');

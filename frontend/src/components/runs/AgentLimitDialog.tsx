@@ -2,15 +2,13 @@ import { useEffect, useId, useState } from 'react';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import Dialog, { DialogClose } from '@/components/Dialog';
 import ErrorBanner from '@/components/ErrorBanner';
-import { Field } from '@/components/controls';
+import { DecimalField, Field } from '@/components/controls';
 import { setAgentRunLimit } from '@/lib/api';
 import { agentRunKeys, useAgentRunOptions, type AgentRunOptions } from '@/lib/agentRunOptions';
 import { fmtUsd } from '@/lib/format';
 
 /* This account's daily agent spending limit, opened from the avatar's menu. Loaded on demand: the first visit carries
- * the menu item, never this dialog. The API judges the number; the check here only saves a round trip. */
-
-const AMOUNT = /^\d+([.,]\d{1,2})?$/;
+ * the menu item, never this dialog. The API judges the number (its cents too); the check here only saves a round trip. */
 
 export default function AgentLimitDialog({ onClose }: { onClose: () => void }) {
   const titleId = useId();
@@ -23,26 +21,24 @@ export default function AgentLimitDialog({ onClose }: { onClose: () => void }) {
   }, [refetch]);
 
   const limit = options.data?.limit ?? null;
-  const [typed, setTyped] = useState<string | null>(null);
+  const [typed, setTyped] = useState<number | null>();
   const [invalid, setInvalid] = useState(false);
-  const text = typed ?? (limit?.limit_usd != null ? String(limit.limit_usd) : '');
+  const amount = typed === undefined ? limit?.limit_usd ?? null : typed;
 
   const save = useMutation({
     mutationFn: setAgentRunLimit,
     onSuccess: (saved) => {
       /* The answer goes in first: until the next read lands the box would show the old limit, and a second Save would write it back. */
       queryClient.setQueryData<AgentRunOptions>(agentRunKeys.options, (old) => old && { ...old, limit: saved });
-      setTyped(null);
+      setTyped(undefined);
       void queryClient.invalidateQueries({ queryKey: agentRunKeys.options });
     },
   });
 
   const submit = (e: React.FormEvent) => {
     e.preventDefault();
-    const trimmed = text.trim();
-    const valid = AMOUNT.test(trimmed);
-    setInvalid(!valid);
-    if (valid) save.mutate(Number(trimmed.replace(',', '.')));
+    setInvalid(amount == null || amount < 0);
+    if (amount != null && amount >= 0) save.mutate(amount);
   };
 
   let body;
@@ -63,11 +59,8 @@ export default function AgentLimitDialog({ onClose }: { onClose: () => void }) {
           <span className="font-mono tabular-nums">{fmtUsd(limit.limit_usd)}</span>
         </p>
         <Field label="Limit, USD per day" as="control">
-          <input
-            inputMode="decimal"
-            value={text}
-            aria-invalid={invalid}
-            onChange={(e) => { setTyped(e.target.value); setInvalid(false); save.reset(); }}
+          <DecimalField cell label="Limit, USD per day" value={amount} aria={{ 'aria-invalid': invalid }}
+            onChange={(v) => { setTyped(v); setInvalid(false); save.reset(); }}
             className="w-32 rounded-[var(--radius-sm)] border border-[var(--color-rule)] bg-[var(--color-inset)] px-2 py-1.5 font-mono text-sm tabular-nums text-[var(--color-ink)] aria-[invalid=true]:border-[var(--color-brick)]"
           />
         </Field>

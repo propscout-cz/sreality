@@ -7,7 +7,7 @@
  */
 
 import { describe, expect, it, vi } from 'vitest';
-import { render, screen } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 
 import type { BuildingRun } from '@/lib/types';
@@ -17,6 +17,7 @@ vi.mock('@/lib/api', async (orig) => ({
   confirmBuildingUnits: vi.fn(),
 }));
 
+import { confirmBuildingUnits } from '@/lib/api';
 import BuildingUnitEditor from './BuildingUnitEditor';
 
 const building = {
@@ -60,13 +61,26 @@ describe('<BuildingUnitEditor> cell names', () => {
 
   it('names the area cell and the condition select per unit', () => {
     renderEditor();
-    expect(screen.getByRole('spinbutton', { name: 'Area m² — u1' }))
+    expect(screen.getByRole('textbox', { name: 'Area m² — u1' }))
       .toHaveAccessibleName('Area m² — u1');
-    expect(screen.getByRole('spinbutton', { name: 'Area m² — u2' }))
+    expect(screen.getByRole('textbox', { name: 'Area m² — u2' }))
       .toBeInTheDocument();
     expect(screen.getByRole('combobox', { name: 'Condition — u1' }))
       .toBeInTheDocument();
     expect(screen.getByRole('combobox', { name: 'Condition — u2' }))
       .toBeInTheDocument();
+  });
+
+  it('takes an area typed key by key with a decimal comma', async () => {
+    vi.mocked(confirmBuildingUnits).mockReturnValue(new Promise(() => {}));
+    renderEditor();
+    const area = screen.getByRole('textbox', { name: 'Area m² — u1' });
+    for (const text of ['1', '12', '125', '125,', '125,5']) {
+      fireEvent.change(area, { target: { value: text } });
+      expect(area).toHaveValue(text);
+    }
+    fireEvent.click(screen.getByRole('button', { name: 'Confirm units' }));
+    await waitFor(() => expect(confirmBuildingUnits).toHaveBeenCalled());
+    expect(vi.mocked(confirmBuildingUnits).mock.calls[0][1].units.map((u) => u.area_m2)).toEqual([125.5, 80]);
   });
 });

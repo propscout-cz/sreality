@@ -37,7 +37,7 @@ import { PINNED_SLUGS, indexLabel } from '@/lib/cityIndexes';
 import { fmtCount, fmtPct, fmtPP } from '@/lib/format';
 import { PPM2_UNIT } from '@/lib/measure';
 import DatasetMap, { METRICS, type DatasetMetric } from '@/components/DatasetMap';
-import { Field, SegmentedBar } from '@/components/controls';
+import { DecimalField, Field, SegmentedBar } from '@/components/controls';
 import { YmPicker, YM_PARTS } from '@/components/YmPicker';
 import CityPicker from '@/components/CityPicker';
 import { buildHoverData } from '@/lib/growthChoropleth';
@@ -820,8 +820,8 @@ function NewDatasetForm({ onClose, onCreated }: { onClose: () => void; onCreated
   const [condition, setCondition] = useState('');
   const [construction, setConstruction] = useState('');
   const [ownership, setOwnership] = useState('');
-  const [areaFrom, setAreaFrom] = useState('');
-  const [areaTo, setAreaTo] = useState('');
+  const [areaFrom, setAreaFrom] = useState<number | null>(null);
+  const [areaTo, setAreaTo] = useState<number | null>(null);
   const [obecIds, setObecIds] = useState<number[]>([]);
   const [minPop, setMinPop] = useState<number | null>(null);
   const [maxPop, setMaxPop] = useState<number | null>(null);
@@ -834,8 +834,8 @@ function NewDatasetForm({ onClose, onCreated }: { onClose: () => void; onCreated
       slug: slugify(name), name: name.trim(), category_main_cb: Number(categoryMain),
       building_condition: condition || null, building_type: construction || null,
       ownership: ownership || null,
-      usable_area_from: areaFrom ? Number(areaFrom) : null,
-      usable_area_to: areaTo ? Number(areaTo) : null,
+      usable_area_from: areaFrom,
+      usable_area_to: areaTo,
       obec_ids: obecIds.length ? obecIds : null,
       min_population: minPop, max_population: maxPop,
       start_ym: startYm, end_ym: endYm,
@@ -856,8 +856,8 @@ function NewDatasetForm({ onClose, onCreated }: { onClose: () => void; onCreated
         <Field label="Condition (stav)" as="control"><SelectBox label="Condition (stav)" value={condition} onChange={setCondition} options={COND_OPTS} /></Field>
         <Field label="Construction (konstrukce)" as="control"><SelectBox label="Construction (konstrukce)" value={construction} onChange={setConstruction} options={CONSTR_OPTS} /></Field>
         <Field label="Ownership (vlastnictví)" as="control"><SelectBox label="Ownership (vlastnictví)" value={ownership} onChange={setOwnership} options={OWN_OPTS} /></Field>
-        <Field label="Area from (m²)" as="control"><input type="number" min={0} value={areaFrom} onChange={(e) => setAreaFrom(e.target.value)} className={SELECT_CLS + ' w-full'} /></Field>
-        <Field label="Area to (m²)" as="control"><input type="number" min={0} value={areaTo} onChange={(e) => setAreaTo(e.target.value)} className={SELECT_CLS + ' w-full'} /></Field>
+        <Field label="Area from (m²)" as="control"><DecimalField cell min={0} label="Area from (m²)" value={areaFrom} onChange={setAreaFrom} className={SELECT_CLS + ' w-full'} /></Field>
+        <Field label="Area to (m²)" as="control"><DecimalField cell min={0} label="Area to (m²)" value={areaTo} onChange={setAreaTo} className={SELECT_CLS + ' w-full'} /></Field>
         <Field label="Municipalities" as="control">
           <button type="button" onClick={() => setPickerOpen(true)}
             className={SELECT_CLS + ' w-full text-left ' + (obecIds.length ? 'text-[var(--color-ink)]' : 'text-[var(--color-ink-3)]')}>

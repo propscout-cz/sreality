@@ -52,7 +52,7 @@ import { useOptimisticWrite } from '@/lib/useOptimisticWrite';
 import { COLOR_SCHEMES, THEME_MODES, type ThemeMode } from '@/lib/appearance';
 import { useScheme, useTheme } from '@/lib/theme';
 import SchemeSwatch from '@/components/SchemeSwatch';
-import { PickButton, SegmentedBar, Switch, Field } from '@/components/controls';
+import { DecimalField, PickButton, SegmentedBar, Switch, Field } from '@/components/controls';
 import ErrorBanner from '@/components/ErrorBanner';
 import TiersSection from '@/components/TiersSection';
 import { useWorkflowDocs, type WorkflowDoc } from '@/lib/workflowDocs';
@@ -339,7 +339,7 @@ function SkillCard({
   );
 }
 
-function SkillEditor({ skill, tools }: { skill: Skill; tools: AgentTool[] }) {
+export function SkillEditor({ skill, tools }: { skill: Skill; tools: AgentTool[] }) {
   const queryClient = useQueryClient();
   const [systemPrompt, setSystemPrompt] = useState(skill.system_prompt);
   const [allowedTools, setAllowedTools] = useState<string[]>(skill.allowed_tools);
@@ -432,19 +432,17 @@ function SkillEditor({ skill, tools }: { skill: Skill; tools: AgentTool[] }) {
             label="max_iterations"
             value={limits.max_iterations}
             onChange={(v) => setLimits({ ...limits, max_iterations: v })}
-            step={1}
+            integer
           />
           <LimitInput
             label="max_cost_usd"
             value={limits.max_cost_usd}
             onChange={(v) => setLimits({ ...limits, max_cost_usd: v })}
-            step={0.1}
           />
           <LimitInput
             label="wall_clock_timeout_s"
             value={limits.wall_clock_timeout_s}
             onChange={(v) => setLimits({ ...limits, wall_clock_timeout_s: v })}
-            step={5}
           />
         </div>
       </Field>
@@ -482,24 +480,25 @@ function SkillEditor({ skill, tools }: { skill: Skill; tools: AgentTool[] }) {
 }
 
 function LimitInput({
-  label, value, onChange, step,
+  label, value, onChange, integer,
 }: {
   label: string;
   value: number;
   onChange: (v: number) => void;
-  step: number;
+  integer?: boolean;
 }) {
   return (
     <label className="text-sm">
       <span className="block text-xs text-[var(--color-ink-3)] mb-1">
         {label}
       </span>
-      <input
-        type="number"
-        step={step}
+      <DecimalField
+        cell
+        label={label}
+        integer={integer}
         className="w-full px-2 py-1 font-mono text-xs rounded-[var(--radius-xs)] border border-[var(--color-rule)] bg-[var(--color-paper-2)] focus-visible:border-[var(--color-copper)]"
         value={value}
-        onChange={(e) => onChange(Number(e.target.value))}
+        onChange={(v) => onChange(v ?? 0)}
       />
     </label>
   );

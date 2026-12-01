@@ -23,6 +23,7 @@ import {
   type AppSetting,
 } from '@/lib/api';
 import { fmtAbsolute } from '@/lib/format';
+import { DecimalField } from '@/components/controls';
 import {
   portalPosture,
   PORTAL_POSTURE_LABEL,
@@ -31,18 +32,18 @@ import {
 
 const GLOBAL_KEY = 'scraper_limits_global';
 
-type FieldDef = { key: keyof PortalLimitValues; label: string; step: string };
+type FieldDef = { key: keyof PortalLimitValues; label: string; integer?: true };
 
 const FIELDS: ReadonlyArray<FieldDef> = [
-  { key: 'index_rate', label: 'Index rate (req/s)', step: '0.1' },
-  { key: 'detail_rate', label: 'Detail rate (req/s)', step: '0.1' },
-  { key: 'detail_workers', label: 'Detail workers', step: '1' },
-  { key: 'max_detail_per_run', label: 'Max detail / run', step: '1' },
-  { key: 'max_detail_per_category', label: 'Max detail / category', step: '1' },
-  { key: 'image_workers', label: 'Image workers', step: '1' },
-  { key: 'max_image_downloads', label: 'Max image downloads', step: '1' },
-  { key: 'suspicious_stop_window', label: 'Suspicious-stop window', step: '1' },
-  { key: 'suspicious_stop_threshold', label: 'Suspicious-stop threshold (0–1)', step: '0.01' },
+  { key: 'index_rate', label: 'Index rate (req/s)' },
+  { key: 'detail_rate', label: 'Detail rate (req/s)' },
+  { key: 'detail_workers', label: 'Detail workers', integer: true },
+  { key: 'max_detail_per_run', label: 'Max detail / run', integer: true },
+  { key: 'max_detail_per_category', label: 'Max detail / category', integer: true },
+  { key: 'image_workers', label: 'Image workers', integer: true },
+  { key: 'max_image_downloads', label: 'Max image downloads', integer: true },
+  { key: 'suspicious_stop_window', label: 'Suspicious-stop window', integer: true },
+  { key: 'suspicious_stop_threshold', label: 'Suspicious-stop threshold (0–1)' },
 ];
 
 export default function Scrapers() {
@@ -102,9 +103,7 @@ function useToast() {
   return [toast, setToast] as const;
 }
 
-function num(v: unknown): string {
-  return v === null || v === undefined ? '' : String(v);
-}
+const num = (v: unknown): number | null => (typeof v === 'number' ? v : null);
 
 function PortalCard({ portal }: { portal: PortalAdminRow }) {
   const queryClient = useQueryClient();
@@ -114,8 +113,8 @@ function PortalCard({ portal }: { portal: PortalAdminRow }) {
   const overrides = portal.overrides ?? {};
   const effective = portal.effective ?? {};
 
-  // draft holds the explicit per-portal override values as strings; empty = inherit.
-  const [draft, setDraft] = useState<Record<string, string>>(() =>
+  // draft holds the explicit per-portal override values; null = inherit.
+  const [draft, setDraft] = useState<Record<string, number | null>>(() =>
     Object.fromEntries(FIELDS.map((f) => [f.key, num(overrides[f.key])])),
   );
 
@@ -131,14 +130,7 @@ function PortalCard({ portal }: { portal: PortalAdminRow }) {
   const save = () => {
     const patch: PortalLimitValues = {};
     for (const f of FIELDS) {
-      const raw = draft[f.key].trim();
-      if (raw === '') continue; // blank = inherit; merge endpoint leaves it alone
-      const n = Number(raw);
-      if (Number.isNaN(n)) {
-        setToast({ kind: 'err', message: `${f.label}: not a number` });
-        return;
-      }
-      patch[f.key] = n;
+      if (draft[f.key] != null) patch[f.key] = draft[f.key]; // blank = inherit; merge endpoint leaves it alone
     }
     if (Object.keys(patch).length === 0) {
       setToast({ kind: 'err', message: 'Nothing to save (all blank).' });
@@ -187,14 +179,13 @@ function PortalCard({ portal }: { portal: PortalAdminRow }) {
                         {!isOverridden && (
                           <span className="text-[0.65rem] text-[var(--color-ink-4)]">from&nbsp;global</span>
                         )}
-                        <input
-                          type="number"
-                          step={f.step}
+                        <DecimalField
+                          cell
+                          label={f.label}
+                          integer={f.integer}
                           value={draft[f.key]}
-                          placeholder={num(effective[f.key])}
-                          onChange={(e) =>
-                            setDraft((d) => ({ ...d, [f.key]: e.target.value }))
-                          }
+                          placeholder={String(effective[f.key] ?? '')}
+                          onChange={(v) => setDraft((d) => ({ ...d, [f.key]: v }))}
                           className="w-24 px-2 py-1 text-right font-mono text-xs rounded-[var(--radius-xs)] border border-[var(--color-rule)] bg-[var(--color-paper-2)] focus-visible:border-[var(--color-copper)]"
                         />
                       </span>
@@ -229,7 +220,7 @@ function GlobalCard({ setting }: { setting: AppSetting }) {
   const queryClient = useQueryClient();
   const [toast, setToast] = useToast();
   const value = (setting.value ?? {}) as Record<string, unknown>;
-  const [draft, setDraft] = useState<Record<string, string>>(() =>
+  const [draft, setDraft] = useState<Record<string, number | null>>(() =>
     Object.fromEntries(FIELDS.map((f) => [f.key, num(value[f.key])])),
   );
 
@@ -242,23 +233,8 @@ function GlobalCard({ setting }: { setting: AppSetting }) {
     onError: (err: Error) => setToast({ kind: 'err', message: err.message }),
   });
 
-  const save = () => {
-    const next: Record<string, unknown> = { ...value };
-    for (const f of FIELDS) {
-      const raw = draft[f.key].trim();
-      if (raw === '') {
-        next[f.key] = null; // global blank = unlimited / unset for that key
-        continue;
-      }
-      const n = Number(raw);
-      if (Number.isNaN(n)) {
-        setToast({ kind: 'err', message: `${f.label}: not a number` });
-        return;
-      }
-      next[f.key] = n;
-    }
-    mutation.mutate(next);
-  };
+  // A global blank (null) = unlimited / unset for that key.
+  const save = () => mutation.mutate({ ...value, ...draft });
 
   return (
     <div className="border border-[var(--color-rule)] rounded-[var(--radius-sm)] bg-[var(--color-paper)] px-4 py-3 space-y-3">
@@ -266,12 +242,13 @@ function GlobalCard({ setting }: { setting: AppSetting }) {
         {FIELDS.map((f) => (
           <label key={f.key} className="flex items-center justify-between gap-3 text-sm">
             <span className="text-[var(--color-ink-2)]">{f.label}</span>
-            <input
-              type="number"
-              step={f.step}
+            <DecimalField
+              cell
+              label={f.label}
+              integer={f.integer}
               value={draft[f.key]}
               placeholder="unset"
-              onChange={(e) => setDraft((d) => ({ ...d, [f.key]: e.target.value }))}
+              onChange={(v) => setDraft((d) => ({ ...d, [f.key]: v }))}
               className="w-24 px-2 py-1 text-right font-mono text-xs rounded-[var(--radius-xs)] border border-[var(--color-rule)] bg-[var(--color-paper-2)] focus-visible:border-[var(--color-copper)]"
             />
           </label>

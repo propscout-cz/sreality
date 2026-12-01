@@ -1,5 +1,5 @@
 /* The avatar's limit dialog: it shows the limit and today's spend, saves through the API, says when a save failed, and
- * catches what is plainly no amount before the round trip. */
+ * catches an empty or negative amount before the round trip. The box holds no other text once left. */
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
@@ -43,9 +43,11 @@ describe('<AgentLimitDialog>', () => {
     expect(screen.getByText(/up to two runs' caps/)).toBeInTheDocument();
   });
 
-  it('saves the number, says so, and reads the figures again', async () => {
+  it('saves the number typed key by key, says so, and reads the figures again', async () => {
     mount();
-    fireEvent.change(await field(), { target: { value: '12,50' } });
+    const box = await field();
+    for (const value of ['1', '12', '12,', '12,5', '12,50']) fireEvent.change(box, { target: { value } });
+    expect(box).toHaveValue('12,50');
     options.mockResolvedValue({ ...ALLOWED, limit: { limit_usd: 12.5, spent_today_usd: 3.2 } });
     const reads = options.mock.calls.length;
     fireEvent.click(screen.getByRole('button', { name: 'Save limit' }));
@@ -72,7 +74,7 @@ describe('<AgentLimitDialog>', () => {
     await waitFor(() => expect(save.mock.calls[0][0]).toBe(0));
   });
 
-  it.each(['-1', 'ten', '', '1.234', '1e3', 'NaN'])('refuses %j before the round trip', async (value) => {
+  it.each(['-1', ''])('refuses %j before the round trip', async (value) => {
     mount();
     fireEvent.change(await field(), { target: { value } });
     fireEvent.click(screen.getByRole('button', { name: 'Save limit' }));
@@ -80,12 +82,21 @@ describe('<AgentLimitDialog>', () => {
     expect(save).not.toHaveBeenCalled();
   });
 
-  it('shows the API\'s words when a save fails', async () => {
-    save.mockRejectedValue(new ApiError('The limit must be a number of dollars.', 422, null));
+  it('holds no text that is not a number once left', async () => {
     mount();
-    fireEvent.change(await field(), { target: { value: '5' } });
+    const box = await field();
+    fireEvent.change(box, { target: { value: 'ten' } });
+    fireEvent.blur(box);
+    expect(box).toHaveValue('10');
+  });
+
+  it('leaves the cents to the API, and shows its words when a save fails', async () => {
+    save.mockRejectedValue(new ApiError('The limit must be a number of dollars, with at most two decimals.', 422, null));
+    mount();
+    fireEvent.change(await field(), { target: { value: '1,234' } });
     fireEvent.click(screen.getByRole('button', { name: 'Save limit' }));
-    expect(await screen.findByRole('alert')).toHaveTextContent('The limit must be a number of dollars.');
+    expect(await screen.findByRole('alert')).toHaveTextContent('with at most two decimals.');
+    expect(save.mock.calls[0][0]).toBe(1.234);
   });
 
   it('offers a retry when the figures do not load', async () => {

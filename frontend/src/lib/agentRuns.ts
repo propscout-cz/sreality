@@ -246,16 +246,10 @@ export function fieldsOf(schema: JsonSchema): FormField[] {
   }));
 }
 
-export type FormValues = Record<string, string | boolean | undefined>;
+export type FormValues = Record<string, string | number | boolean | null | undefined>;
 
 /* The field's typed value, undefined for an empty one, or throws its complaint. */
 function parse(field: FormField, raw: string): unknown {
-  if (field.kind === 'integer' || field.kind === 'number') {
-    const n = Number(raw);
-    if (field.kind === 'integer' && !Number.isSafeInteger(n)) throw new Error('A whole number.');
-    if (!Number.isFinite(n)) throw new Error('A number.');
-    return n;
-  }
   if (field.kind === 'list') {
     const items = raw.split(',').map((s) => s.trim()).filter(Boolean);
     if (!field.listOfNumbers) return items;
@@ -283,6 +277,10 @@ export function buildInput(
     const raw = values[field.name];
     if (field.kind === 'boolean') {
       if (raw === true || field.required) input[field.name] = raw === true;
+      continue;
+    }
+    if (typeof raw === 'number') {
+      input[field.name] = raw;
       continue;
     }
     const text = typeof raw === 'string' ? raw.trim() : '';

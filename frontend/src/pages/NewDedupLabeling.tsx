@@ -39,7 +39,7 @@ import ImageTagBadge from '@/components/ImageTagBadge';
 import ImageLightbox from '@/components/ImageLightbox';
 import BorderCaseButton from '@/components/BorderCaseButton';
 import ImageSizeToggle from '@/components/ImageSizeToggle';
-import { SegmentedBar } from '@/components/controls';
+import { DecimalField, SegmentedBar } from '@/components/controls';
 import Spinner from '@/components/Spinner';
 import TaxonomyManageModal from '@/components/TaxonomyManageModal';
 import LabelCombobox, { type LabelOption } from '@/components/LabelCombobox';
@@ -144,7 +144,7 @@ const yieldPhrase = (b: NewDedupCandidateBucket): string =>
  * an input the operator overtypes — the count that actually binds is the
  * server's, and the 1..DRAW_COUNT_MAX range is enforced there (a 422 carries
  * its own message) rather than copied into a second validator here. */
-const DEFAULT_DRAW_COUNT = '120';
+const DEFAULT_DRAW_COUNT = 120;
 
 type ProposalsPage = { data: NewDedupLabelProposal[] };
 
@@ -232,8 +232,8 @@ export default function NewDedupLabeling() {
   const [labelFilter, setLabelFilter] = useState<string | null>(null);
   // Coverage ceiling for the TAG list (not the images): with dozens of tags,
   // "which tags are still short of Gate 1" is the question that decides what to
-  // label next, and the full chart buries it. '' = no ceiling.
-  const [maxTrained, setMaxTrained] = useState('');
+  // label next, and the full chart buries it. null = no ceiling.
+  const [maxTrained, setMaxTrained] = useState<number | null>(null);
   const [manageOpen, setManageOpen] = useState(false);
   const [tab, setTab] = useState<TabKey>('pending');
   const [candidateState, setCandidateState] = useState<CandidateStateFilter>('untouched');
@@ -547,13 +547,9 @@ export default function NewDedupLabeling() {
     [allTags],
   );
 
-  const maxTrainedNum =
-    maxTrained.trim() === '' || !Number.isFinite(Number(maxTrained)) || Number(maxTrained) < 0
-      ? null
-      : Number(maxTrained);
   const visibleTags = useMemo(
-    () => (maxTrainedNum == null ? allTags : allTags.filter((t) => t.gate_count <= maxTrainedNum)),
-    [allTags, maxTrainedNum],
+    () => (maxTrained == null ? allTags : allTags.filter((t) => t.gate_count <= maxTrained)),
+    [allTags, maxTrained],
   );
   const filterOptions = useMemo(
     () => [...visibleTags].sort((a, b) => a.label.localeCompare(b.label, 'cs')),
@@ -603,9 +599,8 @@ export default function NewDedupLabeling() {
 
   // --- candidate retrieval --------------------------------------------------
 
-  const [drawCount, setDrawCount] = useState(DEFAULT_DRAW_COUNT);
+  const [drawCount, setDrawCount] = useState<number | null>(DEFAULT_DRAW_COUNT);
   const [drawCategory, setDrawCategory] = useState('');
-  const drawCountValid = Number.isInteger(Number(drawCount)) && Number(drawCount) > 0;
   /* The last draw's own report, kept on screen rather than only in a toast: the
    * loss counters and any per-category timeout are the ONLY quality signal this
    * mechanism ships, and a shortfall that scrolls away in six seconds reads as
@@ -613,7 +608,7 @@ export default function NewDedupLabeling() {
   const [lastDraw, setLastDraw] = useState<NewDedupCandidateDrawResult | null>(null);
   const drawMut = useMutation({
     mutationFn: () =>
-      drawNewDedupTagCandidates(activeTagId as number, Number(drawCount), drawCategory || null),
+      drawNewDedupTagCandidates(activeTagId as number, drawCount as number, drawCategory || null),
     onMutate: () => setLastDraw(null),
     onSuccess: (res) => {
       const d = res.data;
@@ -640,16 +635,15 @@ export default function NewDedupLabeling() {
 
   // --- proposal pool --------------------------------------------------------
 
-  const [growCount, setGrowCount] = useState('200');
+  const [growCount, setGrowCount] = useState<number | null>(200);
   const [growCategory, setGrowCategory] = useState('');
-  const growCountValid = Number.isInteger(Number(growCount)) && Number(growCount) > 0;
   const [lastGrow, setLastGrow] = useState<{ requested: number; added: number } | null>(null);
   const growMut = useMutation({
-    mutationFn: () => growNewDedupSample(Number(growCount), growCategory || null),
+    mutationFn: () => growNewDedupSample(growCount as number, growCategory || null),
     onMutate: () => setLastGrow(null),
     onSuccess: (res) => {
       pushToast('ok', `Sample grew by ${res.data.added}.`);
-      setLastGrow({ requested: Number(growCount), added: res.data.added });
+      setLastGrow({ requested: growCount as number, added: res.data.added });
       invalidateOverview();
     },
   });
@@ -897,7 +891,6 @@ export default function NewDedupLabeling() {
         error={activeTagId == null ? null : (candidatesQ.error as Error | null)}
         count={drawCount}
         onCountChange={setDrawCount}
-        countValid={drawCountValid}
         category={drawCategory}
         onCategoryChange={setDrawCategory}
         onDraw={() => drawMut.mutate()}
@@ -986,9 +979,9 @@ export default function NewDedupLabeling() {
                   clear
                 </button>
               )}
-          {!usingOriginalTagFilter && maxTrainedNum != null && (
+          {!usingOriginalTagFilter && maxTrained != null && (
             <span className="text-[var(--color-ink-4)]">
-              {filterOptions.length} of {allTags.length} tags (≤ {maxTrainedNum} training images)
+              {filterOptions.length} of {allTags.length} tags (≤ {maxTrained} training images)
             </span>
           )}
           {mode === 'candidates' && (
@@ -1081,14 +1074,14 @@ export default function NewDedupLabeling() {
                 Proposal pool
               </span>
               <div className="flex items-center gap-3 flex-wrap text-sm">
-                <input
-                  type="number"
+                <DecimalField
+                  cell
+                  integer
                   min={1}
-                  step={1}
                   value={growCount}
-                  onChange={(e) => setGrowCount(e.target.value)}
+                  onChange={setGrowCount}
                   disabled={growMut.isPending}
-                  aria-label="Images to add to the proposal pool"
+                  label="Images to add to the proposal pool"
                   className="w-20 px-2 py-1 font-mono text-sm text-right rounded-[var(--radius-sm)] border border-[var(--color-rule)] bg-[var(--color-paper-2)] focus-visible:border-[var(--color-copper)] disabled:opacity-50"
                 />
                 <select
@@ -1107,7 +1100,7 @@ export default function NewDedupLabeling() {
                 <button
                   type="button"
                   onClick={() => growMut.mutate()}
-                  disabled={growMut.isPending || !growCountValid}
+                  disabled={growMut.isPending || growCount == null}
                   className="flex items-center gap-1.5 px-3 py-1 text-xs rounded-[var(--radius-xs)] bg-[var(--color-copper)] text-[var(--color-paper)] disabled:opacity-50"
                 >
                   {growMut.isPending && <Spinner size={10} />}
@@ -1311,7 +1304,6 @@ function CandidateQueuePanel({
   error,
   count,
   onCountChange,
-  countValid,
   category,
   onCategoryChange,
   onDraw,
@@ -1322,9 +1314,8 @@ function CandidateQueuePanel({
   summary: NewDedupCandidateSummary | undefined;
   loading: boolean;
   error: Error | null;
-  count: string;
-  onCountChange: (next: string) => void;
-  countValid: boolean;
+  count: number | null;
+  onCountChange: (next: number | null) => void;
   category: string;
   onCategoryChange: (next: string) => void;
   onDraw: () => void;
@@ -1411,14 +1402,14 @@ function CandidateQueuePanel({
           )}
 
           <div className="mt-3 flex items-center gap-3 flex-wrap text-sm">
-            <input
-              type="number"
+            <DecimalField
+              cell
+              integer
               min={1}
-              step={1}
               value={count}
-              onChange={(e) => onCountChange(e.target.value)}
+              onChange={onCountChange}
               disabled={drawing}
-              aria-label="Candidates to draw"
+              label="Candidates to draw"
               className="w-20 px-2 py-1 font-mono text-sm text-right rounded-[var(--radius-sm)] border border-[var(--color-rule)] bg-[var(--color-paper-2)] focus-visible:border-[var(--color-copper)] disabled:opacity-50"
             />
             <select
@@ -1437,7 +1428,7 @@ function CandidateQueuePanel({
             <button
               type="button"
               onClick={onDraw}
-              disabled={drawing || !countValid || !canDraw}
+              disabled={drawing || count == null || !canDraw}
               className="flex items-center gap-1.5 px-3 py-1 text-xs rounded-[var(--radius-xs)] bg-[var(--color-copper)] text-[var(--color-paper)] disabled:opacity-50"
             >
               {drawing && <Spinner size={10} />}
@@ -1620,8 +1611,8 @@ function TaxonomyBarChart({
   ambiguityThreshold: number | undefined;
   ambiguityMinDecisions: number | undefined;
   activeLabel: string | null;
-  maxTrained: string;
-  onMaxTrainedChange: (next: string) => void;
+  maxTrained: number | null;
+  onMaxTrainedChange: (next: number | null) => void;
   onFilter: (label: string) => void;
   onOpenManage: () => void;
 }) {
@@ -1652,14 +1643,14 @@ function TaxonomyBarChart({
             title="Show only tags that have at most this many Gate-1 images (border cases excluded) — the ones still short. Also narrows the tag filter below."
           >
             ≤
-            <input
-              type="number"
+            <DecimalField
+              cell
+              integer
               min={0}
-              step={1}
               value={maxTrained}
-              onChange={(e) => onMaxTrainedChange(e.target.value)}
+              onChange={onMaxTrainedChange}
               placeholder="any"
-              aria-label="Max training images per tag"
+              label="Max training images per tag"
               className="w-16 px-1.5 py-1 font-mono text-xs text-right rounded-[var(--radius-sm)] border border-[var(--color-rule)] bg-[var(--color-paper-2)] focus-visible:border-[var(--color-copper)]"
             />
             imgs

@@ -22,7 +22,7 @@ import { bareImage } from '@/lib/types';
 import Spinner from '@/components/Spinner';
 import ErrorBanner from '@/components/ErrorBanner';
 import ImageSizeToggle from '@/components/ImageSizeToggle';
-import { SegmentedBar } from '@/components/controls';
+import { DecimalField, SegmentedBar } from '@/components/controls';
 import { pushToast } from '@/lib/toast';
 import { trainingSetKeys } from '@/lib/newDedupKeys';
 import { cachePatch, type CachePatch } from '@/lib/revalidate';
@@ -706,9 +706,8 @@ export default function NewDedupTrainingSet() {
             </span>
             <label className="flex items-center gap-1">
               <span className="sr-only">draw size</span>
-              <input type="number" min={1} max={5000} step={100} value={drawSize}
-                onChange={(e) => setDrawSize(Math.max(1, Math.min(5000, Number(e.target.value) || 1)))}
-                aria-label="draw size"
+              <DecimalField cell integer min={1} max={5000} value={drawSize} onChange={(v) => setDrawSize(v ?? 1)}
+                label="draw size"
                 className="w-20 px-1.5 py-0.5 rounded-[var(--radius-xs)] border border-[var(--color-rule)] bg-transparent text-[var(--color-ink)] tabular-nums" />
             </label>
             <button type="button" data-testid="draw-negatives" disabled={drawMut.isPending}

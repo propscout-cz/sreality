@@ -10,6 +10,7 @@
 import { useState, type ComponentProps } from 'react';
 import { describe, expect, it, vi } from 'vitest';
 import { fireEvent, render, screen } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
 
 import { CollapsibleGroup, DecimalField, Segmented, SegmentedBar, TextBox } from './controls';
 
@@ -298,6 +299,8 @@ describe('<DecimalField>', () => {
   it('ignores text that is not a number, the value it already holds, and every edit when read-only', () => {
     expect(type('52 m')).toEqual([]);
     expect(type('-')).toEqual([]);
+    expect(type('1e3')).toEqual([]);
+    expect(type('0x10')).toEqual([]);
     expect(type('40,0')).toEqual([]);
     expect(type('52', { readOnly: true })).toEqual([]);
   });
@@ -368,6 +371,31 @@ describe('<DecimalField>', () => {
     expect(blur('25', { max: 12 }, true)).toEqual([[], [[12]]]);
     expect(blur('7,5', {}, true)).toEqual([[[7.5]], [[7.5]]]);
     expect(blur('x', {}, true)).toEqual([[], [[null]]]);
+  });
+
+  /* Enter in a form once submitted the last number a key passed on the way (the 2 of 25 under a max of 12). */
+  it('settles on Enter before a form submits, and the blur after it commits nothing twice', async () => {
+    const submitted: Array<number | null> = [];
+    const onCommit = vi.fn();
+    function Host() {
+      const [v, setV] = useState<number | null>(null);
+      return (
+        <>
+          <form onSubmit={(e) => { e.preventDefault(); submitted.push(v); }}>
+            <DecimalField label="Počet" value={v} onChange={setV} max={12} />
+          </form>
+          <DecimalField label="Plocha" value={null} onCommit={onCommit} />
+        </>
+      );
+    }
+    render(<Host />);
+    const user = userEvent.setup();
+    await user.type(screen.getByRole('textbox', { name: 'Počet' }), '25{Enter}');
+    expect(submitted).toEqual([12]);
+    expect(screen.getByRole('textbox', { name: 'Počet' })).toHaveValue('12');
+    await user.type(screen.getByRole('textbox', { name: 'Plocha' }), '7,5{Enter}');
+    await user.tab();
+    expect(onCommit.mock.calls).toEqual([[7.5]]);
   });
 
   /* The filter forms' box (Browse, Brokers): the inset box, whole numbers on a numeric keypad. */
