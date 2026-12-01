@@ -272,11 +272,11 @@ function Board({ view }: { view: BrowseViewState }) {
                         unit={czPlural(r.properties, ...PROPERTY_NOUN)}
                         detail={
                           sort === 'repriced' ? (
-                            { label: 'přeceněno', value: `${fmtCount(r.repriced)} z ${fmtCount(r.priced)} · ${price.share}` }
+                            { label: 'přeceněno', value: `${fmtCount(r.repriced)} z ${fmtCount(r.priced)} · ${price.share.value}` }
                           ) : sort === 'mean_change' ? (
-                            { label: 'průměrná změna ceny', value: `Ø ${price.mean}` }
+                            { label: 'průměrná změna ceny', value: `Ø ${price.mean.value} · ${price.mean.n}` }
                           ) : sort === 'mean_repriced_change' ? (
-                            { label: 'průměrná změna ceny přeceněných', value: `Ø přeceněných ${price.meanRepriced}` }
+                            { label: 'průměrná změna ceny přeceněných', value: `Ø přeceněných ${price.meanRepriced.value} · ${price.meanRepriced.n}` }
                           ) : s.kind === 'share' ? (
                             { label: 'opustilo trh', value: `${fmtCount(s.exited)} z ${fmtCount(s.n)} · ${sharePct(s.share)}` }
                           ) : s.kind === 'small' && s.n > 0 ? (

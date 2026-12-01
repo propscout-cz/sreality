@@ -131,23 +131,48 @@ export interface BrokerProperty {
  * the broker's own, `repriced` saw the broker change it at least once (a price
  * cut and restored included, operator ruling 2026-11-24). The share repriced and
  * the plain average change over the priced (an unchanged one counts 0) and over
- * the repriced (operator ruling 2026-11-30) are the server's, each NULL under its
- * minimum count. */
+ * the repriced (operator ruling 2026-11-30) are the server's, each from one
+ * property up and NULL only with none (operator ruling 2026-11-30: a small
+ * sample is shown with its count, never hidden). */
 export interface BrokerPriceFigures {
   priced: number;
   repriced: number;
   repriced_pct: number | null;
   mean_pct: number | null;
   mean_repriced_pct: number | null;
+  /* The statistics minimum (toolkit.stats_registry.MIN_N): a figure over fewer is small. */
+  min_n: number;
 }
 
-/* The three figures in words, for the dossier's tile and card and the board's cells. */
-export function brokerPriceStats(f: BrokerPriceFigures): { share: string; counts: string; mean: string; meanRepriced: string } {
+/* One figure in words: its value, the count it stands on, and, when that count
+ * is under the statistics minimum, the title saying so (shown muted; the board
+ * ranks it last). */
+export interface BrokerPriceStat {
+  value: string;
+  n: string;
+  small?: string;
+}
+
+/* The three figures, for the dossier's tile and card and the board's cells. */
+export function brokerPriceStats(f: BrokerPriceFigures): {
+  share: BrokerPriceStat;
+  mean: BrokerPriceStat;
+  meanRepriced: BrokerPriceStat;
+} {
+  const small = (n: number) =>
+    n > 0 && n < f.min_n ? `Méně než ${f.min_n} nemovitostí: malý vzorek, v řazení za ostatními.` : undefined;
   return {
-    share: f.repriced_pct == null ? '—' : fmtPct(f.repriced_pct, { digits: 0 }),
-    counts: f.priced === 0 ? 'žádná cena k porovnání' : `přeceněno ${fmtCount(f.repriced)} z ${fmtCount(f.priced)}`,
-    mean: fmtPct(f.mean_pct, { signed: true }),
-    meanRepriced: fmtPct(f.mean_repriced_pct, { signed: true }),
+    share: {
+      value: f.repriced_pct == null ? '—' : fmtPct(f.repriced_pct, { digits: 0 }),
+      n: f.priced === 0 ? 'žádná cena k porovnání' : `přeceněno ${fmtCount(f.repriced)} z ${fmtCount(f.priced)}`,
+      small: small(f.priced),
+    },
+    mean: { value: fmtPct(f.mean_pct, { signed: true }), n: `n = ${fmtCount(f.priced)}`, small: small(f.priced) },
+    meanRepriced: {
+      value: fmtPct(f.mean_repriced_pct, { signed: true }),
+      n: `n = ${fmtCount(f.repriced)}`,
+      small: small(f.repriced),
+    },
   };
 }
 

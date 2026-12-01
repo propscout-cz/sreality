@@ -262,7 +262,7 @@ function Stat({
  * inventory's Typ / Nabídka selection; the switch is the status Nemovitosti counts. */
 function PriceChangeStat({ figures }: { figures: Record<BrokerPriceScope, BrokerPriceFigures> }) {
   const labelId = useId();
-  const { scope, setScope, share, counts, mean, meanRepriced } = useBrokerPriceSlice(figures);
+  const { scope, setScope, share, mean, meanRepriced } = useBrokerPriceSlice(figures);
   return (
     <div className="px-4 py-3">
       <div className="flex items-center justify-between gap-2">
@@ -274,12 +274,18 @@ function PriceChangeStat({ figures }: { figures: Record<BrokerPriceScope, Broker
       </div>
       {/* Each figure above its caption, packed to the top, so a caption that wraps never lifts its figure. */}
       <dl className="mt-1 grid grid-cols-3 gap-3">
-        {([[counts, share], ['Ø změna všech', mean], ['Ø změna přeceněných', meanRepriced]] as const).map(
-          ([label, value]) => (
-            <div key={label} className="flex min-w-0 flex-col-reverse justify-end">
+        {([['share', share.n, share], ['mean', `Ø změna všech · ${mean.n}`, mean],
+          ['meanRepriced', `Ø změna přeceněných · ${meanRepriced.n}`, meanRepriced]] as const).map(
+          ([key, label, stat]) => (
+            <div key={key} className="flex min-w-0 flex-col-reverse justify-end">
               <dt className="mt-1 text-[0.62rem] text-[var(--color-ink-3)]">{label}</dt>
-              <dd title={value} className="truncate font-[family-name:var(--font-mono)] tabular-nums text-[1.35rem] leading-none text-[var(--color-ink)]">
-                {value}
+              <dd
+                title={stat.small ?? stat.value}
+                className={`truncate font-[family-name:var(--font-mono)] tabular-nums text-[1.35rem] leading-none ${
+                  stat.small ? 'text-[var(--color-ink-3)]' : 'text-[var(--color-ink)]'
+                }`}
+              >
+                {stat.value}
               </dd>
             </div>
           ),

@@ -2469,8 +2469,8 @@ renumber.** Navigate by area:
     the history of their most-repriced one (`first_price_czk`, `last_price_czk`, `price_changes`).
     A broker's price figures (`toolkit.brokers.price_change`: priced, repriced = at least one price
     step, a price cut and restored included (operator ruling 2026-11-24); the share and the plain
-    average change over the priced from `MIN_N` priced up, the average over the repriced from
-    `MIN_N` repriced up (ruling 2026-11-30, no median); all, active and inactive book rows) read the
+    average change over the priced and over the repriced (ruling 2026-11-30, no median), each from
+    one row up beside its count, muted under `MIN_N` and ranked last; all, active and inactive book rows) read the
     book and ride in the dossier (`get_broker`); the board reads the same definition
     (`price_figures_sql`) over its cohort and orders by each. The book's pair is not the
     property's figure: another broker's predecessors are left out (ruling 2, own adverts only).

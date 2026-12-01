@@ -51,7 +51,7 @@ NOT_OUTCOME = frozenset("""
 PRICE_OUTCOME = frozenset({
     "price_change_count_min", "price_change_window_days", "total_price_change_pct", "recently_changed_days"})
 # The orders a price figure decides: the share repriced by its Wilson lower bound (as speed), an average lowest
-# (the largest cut) first.
+# (the largest cut) first; a figure over fewer than MIN_N properties (shown, with its count) ranks after the rest.
 PRICE_SORTS = ("repriced", "mean_change", "mean_repriced_change")
 # Why speed does not answer (volume always does).
 OUTCOME_SELECTED, MIXED_CATEGORY = "outcome_selected", "mixed_category"
@@ -79,8 +79,9 @@ class RankArgs(filter_model(
         "properties", description="properties = most properties first; speed = the highest lower bound of the share "
         "first, then the brokers with too few followed properties, by properties; repriced = the highest lower bound "
         "of the share of the broker's priced properties they repriced; mean_change / mean_repriced_change = the "
-        "lowest average price change (the largest cut) first, over their priced / repriced properties. A figure "
-        "under its minimum count ranks after the rest, by properties. Ties break on broker_id.")
+        "lowest average price change (the largest cut) first, over their priced / repriced properties. Each figure "
+        "comes with its count; one over fewer than min_n properties ranks after the rest, by properties. Ties break "
+        "on broker_id.")
     min_properties: int = Field(1, ge=1, description="Leave out brokers with fewer properties in the cohort.")
 
 
@@ -159,12 +160,15 @@ def _speed(exited: int, n: int, refused: str | None) -> tuple[float | None, floa
 
 def _order(row: dict[str, Any], sort: str) -> tuple[Any, ...]:
     by_volume = (-row["properties"], row["broker_id"])
-    if sort in ("speed", "repriced"):
-        rank = row["rank" if sort == "speed" else "repriced_rank"]
-        return (rank is None, -(rank or 0.0), *by_volume)
+    if sort == "speed":
+        return (row["rank"] is None, -(row["rank"] or 0.0), *by_volume)
     if sort in PRICE_SORTS:
-        mean = row["mean_pct" if sort == "mean_change" else "mean_repriced_pct"]
-        return (mean is None, mean or 0.0, *by_volume)
+        n = row["repriced"] if sort == "mean_repriced_change" else row["priced"]
+        rank = row["repriced_rank"]
+        key = {"repriced": None if rank is None else -rank, "mean_change": row["mean_pct"],
+               "mean_repriced_change": row["mean_repriced_pct"]}[sort]
+        small = key is None or n < MIN_N
+        return (small, 0.0 if small else key, *by_volume)
     return by_volume
 
 
