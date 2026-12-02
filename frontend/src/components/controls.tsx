@@ -1,5 +1,5 @@
 import type { AriaAttributes, ChangeEvent, InputHTMLAttributes, ReactNode } from 'react';
-import { useId, useState } from 'react';
+import { useEffect, useId, useRef, useState } from 'react';
 
 export type TriValue = 'any' | 'yes' | 'no';
 
@@ -399,14 +399,16 @@ export const TextBox = ({ label, box, ...input }: InputHTMLAttributes<HTMLInputE
   <input aria-label={label} {...input} className={`${INSET} ${formBox(box)}`} />
 );
 
-/* Typed text as a number: a comma or a point is the decimal mark, any space
- * (a no-break one too) groups thousands, empty is null, anything else undefined. */
+/* Typed text as a number: a comma or a point is the decimal mark, any space (a
+ * no-break one too) groups thousands and so does a point before each three
+ * digits (20.000), empty is null, anything else undefined. */
 const readNumber = (text: string, integer?: boolean): number | null | undefined => {
-  const raw = text.replace(/\s/g, '').replace(',', '.');
-  if (raw === '') return null;
+  const typed = text.replace(/\s/g, '');
+  if (typed === '') return null;
+  const raw = (/^-?[1-9]\d{0,2}(\.\d{3})+(,\d*)?$/.test(typed) ? typed.replace(/\./g, '') : typed).replace(',', '.');
   if (!/^-?(\d+\.?\d*|\.\d+)$/.test(raw)) return undefined; // Number() alone reads 1e3 and 0x10
   const n = Number(raw);
-  return integer ? Math.trunc(n) : n;
+  return integer && !Number.isInteger(n) ? undefined : n;
 };
 
 const showNumber = (n: number | null) => (n == null ? '' : String(n).replace('.', ','));
@@ -415,11 +417,12 @@ const showNumber = (n: number | null) => (n == null ? '' : String(n).replace('.'
  * they leave the box: a key emits only text that reads as a number inside
  * [min, max] and differs from `value`, and nothing outside rewrites the box
  * meanwhile (rebuilding it from the value made 52,5, -10 and 20 000 untypeable,
- * and a floor applied per key turned the 2 of 20 000 into 10 000). On blur, or
- * on Enter before it submits a form, the finished value settles, a number
- * outside the range at its bound, and goes to `onCommit` when given, else to
- * `onChange` if `value` does not hold it; the box then shows `value`, a fraction
- * as 7,5. `cell` draws the bare input, the filter forms' box unless a `className`
+ * and a floor applied per key turned the 2 of 20 000 into 10 000), Back or
+ * Forward apart. On blur, or on Enter before it submits a form, the finished
+ * value settles, a number outside the range at its bound, and goes to `onCommit`
+ * when given, else to `onChange` if `value` does not hold it; the box then shows
+ * `value`, a fraction as 7,5. Text that reads as no number settles at the value
+ * held before it was typed, and the form's next submit is refused with that said. `cell` draws the bare input, the filter forms' box unless a `className`
  * replaces its classes; otherwise a wrapper takes `className` and an optional
  * unit, and `box` draws the form box with the unit inside. `label` is the
  * accessible name. */
@@ -458,16 +461,28 @@ export function DecimalField({
 }) {
   const [draft, setDraft] = useState<string | null>(null);
   const clamp = (n: number) => Math.max(min ?? -Infinity, Math.min(max ?? Infinity, n));
+  const held = useRef(value);
+  const typing = draft !== null;
+  useEffect(() => {
+    if (!typing) return;
+    const drop = () => setDraft(null);
+    window.addEventListener('popstate', drop);
+    return () => window.removeEventListener('popstate', drop);
+  }, [typing]);
   const onType = (e: ChangeEvent<HTMLInputElement>) => {
     if (readOnly) return;
+    if (!typing) held.current = value;
+    e.target.setCustomValidity('');
     setDraft(e.target.value);
     const n = readNumber(e.target.value, integer);
     if (n !== undefined && (n === null || n === clamp(n)) && n !== value) onChange?.(n);
   };
-  const onBlur = () => {
+  const settle = (input: HTMLInputElement) => {
+    input.setCustomValidity('');
     if (draft === null) return;
     const n = readNumber(draft, integer);
-    const settled = n === undefined ? value : n === null ? null : clamp(n);
+    if (n === undefined) input.setCustomValidity(`“${draft}” is not a ${integer ? 'whole ' : ''}number, so the old value is back.`);
+    const settled = n === undefined ? held.current : n === null ? null : clamp(n);
     setDraft(null);
     if (onCommit) onCommit(settled);
     else if (settled !== value) onChange?.(settled);
@@ -483,8 +498,8 @@ export function DecimalField({
       value={draft ?? showNumber(value)}
       placeholder={typeof placeholder === 'number' ? showNumber(placeholder) : placeholder}
       onChange={onType}
-      onBlur={onBlur}
-      onKeyDown={(e) => { if (e.key === 'Enter') onBlur(); }}
+      onBlur={(e) => settle(e.currentTarget)}
+      onKeyDown={(e) => { if (e.key === 'Enter') settle(e.currentTarget); }}
       className={cell ? className || INSET : [
         `flex-1 min-w-0 ${box ? 'pl-2 pr-8 py-1.5' : 'px-3 py-2'} text-sm font-mono tabular-nums rounded-[var(--radius-sm)] border border-[var(--color-rule)] text-[var(--color-ink)] placeholder:text-[var(--color-ink-4)]`,
         readOnly

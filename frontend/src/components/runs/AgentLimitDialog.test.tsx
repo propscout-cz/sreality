@@ -2,6 +2,7 @@
  * catches an empty or negative amount before the round trip. The box holds no other text once left. */
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import type { AgentRunOptions } from '@/lib/agentRunOptions';
 
@@ -82,12 +83,24 @@ describe('<AgentLimitDialog>', () => {
     expect(save).not.toHaveBeenCalled();
   });
 
-  it('holds no text that is not a number once left', async () => {
+  it.each(['ten', '1e3', 'NaN'])('saves nothing for %j: the old limit is back', async (text) => {
+    const user = userEvent.setup();
     mount();
     const box = await field();
-    fireEvent.change(box, { target: { value: 'ten' } });
-    fireEvent.blur(box);
+    await user.clear(box);
+    await user.type(box, text);
+    await user.click(screen.getByRole('button', { name: 'Save limit' }));
     expect(box).toHaveValue('10');
+    expect(save).not.toHaveBeenCalled();
+  });
+
+  it('reads 10.000 as ten thousand', async () => {
+    const user = userEvent.setup();
+    mount();
+    const box = await field();
+    await user.clear(box);
+    await user.type(box, '10.000{Enter}');
+    await waitFor(() => expect(save.mock.calls[0][0]).toBe(10_000));
   });
 
   it('leaves the cents to the API, and shows its words when a save fails', async () => {

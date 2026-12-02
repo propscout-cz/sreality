@@ -454,15 +454,15 @@ describe('<FilterForm>', () => {
     },
   );
 
-  it('truncates an integer filter, a comma like a point, and shows the finished value once left', () => {
+  it('takes no fraction in an integer filter, and shows the old value once left', () => {
     const seen: unknown[] = [];
     render(<StatefulNumberHarness id="price_change_count_min" seen={seen} />);
     const input = screen.getByRole('textbox', { name: 'signed' });
     fireEvent.change(input, { target: { value: '2,7' } });
-    expect(seen).toEqual([2]);
+    expect(seen).toEqual([]);
     expect(input).toHaveValue('2,7');
     fireEvent.blur(input);
-    expect(input).toHaveValue('2');
+    expect(input).toHaveValue('');
   });
 
   /* Only a real floor says so; a box whose minimum is 0 keeps its dash. */
