@@ -184,7 +184,7 @@ function PortalCard({ portal }: { portal: PortalAdminRow }) {
                           label={f.label}
                           integer={f.integer}
                           value={draft[f.key]}
-                          placeholder={String(effective[f.key] ?? '')}
+                          placeholder={effective[f.key] ?? undefined}
                           onChange={(v) => setDraft((d) => ({ ...d, [f.key]: v }))}
                           className="w-24 px-2 py-1 text-right font-mono text-xs rounded-[var(--radius-xs)] border border-[var(--color-rule)] bg-[var(--color-paper-2)] focus-visible:border-[var(--color-copper)]"
                         />

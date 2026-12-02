@@ -409,6 +409,8 @@ const readNumber = (text: string, integer?: boolean): number | null | undefined 
   return integer ? Math.trunc(n) : n;
 };
 
+const showNumber = (n: number | null) => (n == null ? '' : String(n).replace('.', ','));
+
 /* DecimalField — the one typed-number input. The text belongs to the user until
  * they leave the box: a key emits only text that reads as a number inside
  * [min, max] and differs from `value`, and nothing outside rewrites the box
@@ -416,11 +418,11 @@ const readNumber = (text: string, integer?: boolean): number | null | undefined 
  * and a floor applied per key turned the 2 of 20 000 into 10 000). On blur, or
  * on Enter before it submits a form, the finished value settles, a number
  * outside the range at its bound, and goes to `onCommit` when given, else to
- * `onChange` if `value` does not hold it; the box then shows `value`. `cell`
- * draws the bare input, the filter forms' box unless a `className` replaces its
- * classes, a fraction shown as 7.5; otherwise a wrapper takes `className` and an
- * optional unit, a fraction shown as 7,5, and `box` draws the form box with the
- * unit inside. `label` is the accessible name. */
+ * `onChange` if `value` does not hold it; the box then shows `value`, a fraction
+ * as 7,5. `cell` draws the bare input, the filter forms' box unless a `className`
+ * replaces its classes; otherwise a wrapper takes `className` and an optional
+ * unit, and `box` draws the form box with the unit inside. `label` is the
+ * accessible name. */
 export function DecimalField({
   label,
   value,
@@ -442,7 +444,7 @@ export function DecimalField({
   value: number | null;
   onChange?: (v: number | null) => void;
   onCommit?: (v: number | null) => void;
-  placeholder?: string;
+  placeholder?: string | number;
   suffix?: string;
   readOnly?: boolean;
   disabled?: boolean;
@@ -470,7 +472,6 @@ export function DecimalField({
     if (onCommit) onCommit(settled);
     else if (settled !== value) onChange?.(settled);
   };
-  const shown = value == null ? '' : cell ? String(value) : String(value).replace('.', ',');
   const input = (
     <input
       type="text"
@@ -479,8 +480,8 @@ export function DecimalField({
       inputMode={integer ? 'numeric' : 'decimal'}
       readOnly={readOnly}
       disabled={disabled}
-      value={draft ?? shown}
-      placeholder={placeholder}
+      value={draft ?? showNumber(value)}
+      placeholder={typeof placeholder === 'number' ? showNumber(placeholder) : placeholder}
       onChange={onType}
       onBlur={onBlur}
       onKeyDown={(e) => { if (e.key === 'Enter') onBlur(); }}
