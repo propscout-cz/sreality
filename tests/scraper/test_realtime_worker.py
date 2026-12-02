@@ -3205,3 +3205,22 @@ def test_the_drain_skips_the_browser_portal_when_playwright_is_absent(monkeypatc
                         lambda source, max_claims: (ran.append((source, max_claims)), _drain_agg())[1])
     asyncio.run(rw._drain_pass(asyncio.Event(), rw._new_state()))
     assert ran == [("idnes", 5)], "ceskereality must not burn attempts without a browser"
+
+
+def test_a_portal_whose_class_cannot_be_imported_fails_alone_in_the_probe_pass(monkeypatch):
+    """`_probed` imports the portal's module: a broken one is that portal's error, and the pass
+    goes on to the next portal."""
+    def probed(source: str) -> bool:
+        if source == "bazos":
+            raise ImportError("no module named scraper.bazos_main")
+        return True
+
+    ran: list[str] = []
+    monkeypatch.setattr(rw, "_probed", probed)
+    monkeypatch.setattr(rw, "_skip_for_proxy", lambda s: False)
+    monkeypatch.setattr(rw, "_skip_for_browser", lambda s: False)
+    monkeypatch.setattr(rw, "_run_probe_sync", lambda s: ran.append(s) or {})
+    out = rw._probe_sync(set(), asyncio.Event())
+    assert "bazos" not in ran and len(ran) == len(rw.REALTIME_SOURCES) - 1
+    assert out["raised"]["bazos"].startswith("ImportError") and "bazos" in out["attempted"]
+

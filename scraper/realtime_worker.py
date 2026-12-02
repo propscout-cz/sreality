@@ -1177,16 +1177,18 @@ def _probe_sync(disabled: set[str], stop_event: asyncio.Event) -> dict[str, Any]
             # is_set() is a plain attribute read, safe off the loop's thread.
             if stop_event.is_set():
                 break
-            if not _probed(source):
-                continue
             if source in disabled or _skip_for_proxy(source) or _skip_for_browser(source):
                 totals["skipped"] += 1
                 continue
-            attempted.append(source)
             try:
+                if not _probed(source):
+                    continue
+                attempted.append(source)
                 agg = _run_probe_sync(source)
             except Exception as exc:  # noqa: BLE001 - one portal must not end the pass
                 LOG.exception("PROBE lane source=%s failed", source)
+                if source not in attempted:
+                    attempted.append(source)
                 raised[source] = f"{type(exc).__name__}: {exc}"
                 totals["errors"] += 1
                 continue

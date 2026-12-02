@@ -120,3 +120,49 @@ def test_three_embedded_photos_are_three_urls_and_the_icon_under_the_floor_is_no
     assert parsed.listing.raw["image_urls"] == [
         f"https://api.propscout.cz/images/doc/{SHA}/{n}.jpg" for n in (1, 2, 3)]
     assert [p.key for p in parsed.photos] == [f"doc/{SHA}/{n}.jpg" for n in (1, 2, 3)]
+
+
+def test_a_document_stops_decoding_at_the_examined_cap_whatever_it_holds(monkeypatch) -> None:
+    """The drain runs in the always-on worker: images are decoded one at a time and only up to
+    MAX_IMAGES_EXAMINED, kept or not, so a document of many small images costs a bounded amount."""
+    monkeypatch.setattr(file_parser, "MAX_IMAGES_EXAMINED", 2)
+    photos = [jpeg(400, 300, (10 * i, 20, 30)) for i in range(1, 5)]
+    parsed = _parse(pdf(EXPOSE, photos=photos))
+    assert [p.key for p in parsed.photos] == [f"doc/{SHA}/1.jpg", f"doc/{SHA}/2.jpg"]
+
+
+def test_an_image_the_reader_refuses_is_skipped_and_the_rest_are_kept(monkeypatch) -> None:
+    import io
+
+    from pypdf import PdfReader
+
+    images_cls = type(PdfReader(io.BytesIO(expose())).pages[0].images)
+    real = images_cls.__getitem__
+    calls = {"n": 0}
+
+    def getitem(self: object, index: object) -> object:
+        calls["n"] += 1
+        if calls["n"] == 1:
+            raise ValueError("stream decompresses past the limit")
+        return real(self, index)
+
+    monkeypatch.setattr(images_cls, "__getitem__", getitem)
+    parsed = _parse(pdf(EXPOSE, photos=[jpeg(400, 300, (1, 2, 3)), jpeg(400, 300, (9, 8, 7))]))
+    assert len(parsed.photos) == 1
+
+
+def test_a_page_whose_text_cannot_be_read_does_not_lose_the_document(monkeypatch) -> None:
+    from pypdf import PageObject
+
+    real = PageObject.extract_text
+    calls = {"n": 0}
+
+    def extract(self: object, *args: object, **kwargs: object) -> str:
+        calls["n"] += 1
+        if calls["n"] == 2:
+            raise ValueError("broken content stream")
+        return real(self, *args, **kwargs)
+
+    monkeypatch.setattr(PageObject, "extract_text", extract)
+    assert file_parser._page_text(type("P", (), {"extract_text": lambda self: 1 / 0})()) == ""
+    assert _parse(expose()).listing.source == "file"
