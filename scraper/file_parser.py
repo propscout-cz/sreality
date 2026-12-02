@@ -42,6 +42,7 @@ import json
 import logging
 import re
 from collections.abc import Callable, Iterator
+from itertools import islice
 from dataclasses import dataclass
 from typing import Any
 
@@ -63,6 +64,10 @@ LOG = logging.getLogger(__name__)
 
 MAX_DESCRIPTION = 10_000
 MAX_IMAGES = 40
+# The drain runs inside the always-on worker, so one document's cost is bounded whatever its
+# bytes claim: pages read, and embedded images DECODED (kept or not), one at a time.
+MAX_PAGES = 200
+MAX_IMAGES_EXAMINED = 400
 MIN_TEXT_CHARS = 40
 # A "Label value" line with no colon is read only when it is this short: a table row, not prose.
 _MAX_ROW = 60
@@ -102,8 +107,8 @@ def has_text_layer(data: bytes) -> bool:
     try:
         reader = _reader(data)
         seen = 0
-        for page in reader.pages:
-            seen += len(re.sub(r"\s", "", page.extract_text() or ""))
+        for page in islice(reader.pages, MAX_PAGES):
+            seen += len(re.sub(r"\s", "", _page_text(page)))
             if seen >= MIN_TEXT_CHARS:
                 return True
     except Exception as exc:  # noqa: BLE001 - an unreadable PDF has no text we can read
@@ -111,12 +116,20 @@ def has_text_layer(data: bytes) -> bool:
     return False
 
 
+def _page_text(page: Any) -> str:
+    try:
+        return page.extract_text() or ""
+    except Exception as exc:  # noqa: BLE001 - one unreadable page must not lose the document
+        LOG.info("PDF page unreadable: %s", exc)
+        return ""
+
+
 def parse_document(data: bytes, *, sha256: str, filename: str, document_url: str,
                    photo_url: Callable[[str], str]) -> ParsedDocument:
     """One uploaded PDF. `sha256` is the ad's identity, `document_url` its stored source_url,
     `photo_url` turns a photo's bucket key into the URL the image lane downloads."""
     reader = _reader(data)
-    pages = tuple(page.extract_text() or "" for page in reader.pages)
+    pages = tuple(_page_text(page) for page in islice(reader.pages, MAX_PAGES))
     if len(re.sub(r"\s", "", "".join(pages))) < MIN_TEXT_CHARS:
         raise NoTextLayer(f"{sha256}: no text layer")
     meta = reader.metadata
@@ -288,13 +301,23 @@ def _listing(staged: dict[str, Any], document_url: str) -> ScrapedListing:
 def _photos(reader: Any, sha256: str) -> Iterator[DocumentPhoto]:
     seen: set[str] = set()
     n = 0
-    for page in reader.pages:
+    examined = 0
+    for page in islice(reader.pages, MAX_PAGES):
         try:
-            images = list(page.images)
+            keys = page.images.keys()
         except Exception as exc:  # noqa: BLE001 - one page's broken image list must not lose the ad
             LOG.info("PDF %s: a page's images are unreadable: %s", sha256, exc)
             continue
-        for image in images:
+        for key in keys:
+            examined += 1
+            if examined > MAX_IMAGES_EXAMINED:
+                LOG.info("PDF %s: stopped at %d embedded images", sha256, MAX_IMAGES_EXAMINED)
+                return
+            try:
+                image = page.images[key]
+            except Exception as exc:  # noqa: BLE001 - an image pypdf refuses (its size limits) is no photo
+                LOG.info("PDF %s: image %s unreadable: %s", sha256, key, exc)
+                continue
             photo = _photo_bytes(image)
             if photo is None:
                 continue

@@ -27,7 +27,8 @@ def _store() -> image_storage.R2Client:
     if _R2 is None:
         with _R2_LOCK:
             if _R2 is None:
-                _R2 = image_storage.R2Client.from_env()
+                # Bounded: the drain holds the shared pass lock around this client's calls.
+                _R2 = image_storage.R2Client.from_env(connect_timeout_s=5, read_timeout_s=30, max_attempts=2)
     return _R2
 
 
