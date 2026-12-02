@@ -8,7 +8,7 @@ one definition per predicate, rendered into every reader.
 * `position_kind_sql()` / `position_grain_sql()` — the position audit's kind and grain.
 
 A migration cannot import Python, so the location scorecard view `location_quality_by_source`
-(migration 698: the step flags, `town_missing_sql()` and `town_evidence_sql()`) holds these
+(migration 764: the step flags, `town_missing_sql()` and `town_evidence_sql()`) holds these
 expressions VERBATIM, pinned by tests/location_data/test_location_quality_view_contract.py — the
 same rail W5 uses to keep the serving surfaces on one rule.
 """
@@ -50,7 +50,7 @@ def _no_town(is_foreign: str, has_town: str) -> str:
 def town_missing_sql(*, loc: str = "ll", rank: str = "gr") -> str:
     """Rule 25's invariant, broken: not determined foreign and no town, off a LEFT JOIN of the
     answer row — so a listing with no row counts (foreign is a determination, never a default).
-    The scorecard view (migration 698) counts it; the `location_refetch` lane acts on it."""
+    The scorecard view (migration 764) counts it; the `location_refetch` lane acts on it."""
     flags = step_flags_sql(loc=loc, rank=rank)
     return _no_town(flags["is_foreign"], flags["has_town"])
 
