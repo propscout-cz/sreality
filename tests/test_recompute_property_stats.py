@@ -1644,7 +1644,7 @@ def test_a_tenth_portal_is_offered_only_with_its_read_model_lines():
     the latest browse_projection projects its date and the latest rebuild_browse_list builds
     and renames its partial index. With the properties column above, a portal needs all three
     before it can be offered — the tenth (`web`) got them from migration 649, the eleventh
-    (`file`) from 750."""
+    (`file`) from 782."""
     from tests.migration_defs import latest_definition
     from tests.test_browse_read_path_guardrail import _latest_migration_defining
     from tests.test_location_w3_projection import _columns, _sql

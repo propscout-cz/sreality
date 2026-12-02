@@ -1,4 +1,4 @@
-"""Migration 750's rails, offline: the eleventh portal `file` — its index table, its portals row, its date, and the
+"""Migration 782's rails, offline: the eleventh portal `file` — its index table, its portals row, its date, and the
 two Browse bodies restated with one line each from the newest files on main (748's view, 658's rebuild).
 
 What only the text can show: both bodies are exactly their predecessors plus the named lines, the gates name the
@@ -14,7 +14,7 @@ import re
 from tests.migration_defs import MIGRATIONS, latest_definition
 from tests.test_browse_read_path_guardrail import _latest_migration_defining
 
-NAME = "750_file_portal.sql"
+NAME = "782_file_portal.sql"
 SQL = (MIGRATIONS / NAME).read_text(encoding="utf-8")
 CODE = re.sub(r"--[^\n]*", "", SQL)
 S748 = (MIGRATIONS / "748_publication_stamp_browse.sql").read_text(encoding="utf-8")
@@ -110,7 +110,7 @@ def test_the_portals_row_mirrors_webs() -> None:
     assert '"shared_rate_limiter": true' in row
 
 
-def test_750_is_additive() -> None:
+def test_782_is_additive() -> None:
     """The rebuild's own body drops and refills its table every run (658's); nothing else drops anything."""
     outside = CODE.replace(_function(CODE), "").lower().replace("on delete set null", "")
     assert not re.search(r"\b(drop|truncate|delete from|rename column|cascade)\b", outside)

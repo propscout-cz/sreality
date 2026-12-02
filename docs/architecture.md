@@ -546,7 +546,7 @@ portals' hosts) and the browser's id rules (`frontend/src/lib/portalIds.ts` send
 host to the server).
 
 **Data source (file — any uploaded document, the eleventh portal).** Since 2026-11 (spec #2491,
-ticket #2542, migration 750), a PDF exposé an admin uploads (`POST /listings/ingest/file`) is an ordinary ad:
+ticket #2542, migration 782), a PDF exposé an admin uploads (`POST /listings/ingest/file`) is an ordinary ad:
 `source = 'file'`, keyed on the file's sha256, its `source_url` the document's address in the app
 (`portal_identity.document_url`: `https://app.propscout.cz/dokument/<sha>`, opened through
 `GET /documents/{sha}`, any signed-in user, attachment / nosniff / private). An ordinary portal
