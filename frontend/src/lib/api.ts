@@ -19,7 +19,6 @@ import type { AgentProposal, AgentRun, AgentRunRow, AgentRunStatus, AgentRunStep
 import { isAuthRetryableFetchError } from '@supabase/supabase-js';
 import type {
   Attachment,
-  BuildingAttachment,
   BuildingRun,
   Collection,
   CollectionKind,
@@ -548,8 +547,8 @@ export const updateBuildingInputs = (
   });
 
 /* ONE file per multipart POST (the caller fans out for a multi-file pick); the server answers
- * with the row it stored, or its state. Every attachment upload, a property's or a building
- * run's, and a PDF that becomes an ad (lib/documents `ingestFile`). */
+ * with the row it stored, or its state: an attachment upload, and a PDF that becomes an ad
+ * (lib/documents `ingestFile`). */
 export const uploadFile = <T>(
   path: string,
   file: File,
@@ -563,27 +562,6 @@ export const uploadFile = <T>(
   }
   return request<T>(path, { ...opts, method: 'POST', form });
 };
-
-export const uploadBuildingAttachment = (
-  buildingId: number,
-  file: File,
-): Promise<BuildingAttachment> =>
-  uploadFile(`/buildings/${buildingId}/attachments`, file, {}, { query: { source: 'ui' } });
-
-export const deleteBuildingAttachment = (
-  buildingId: number,
-  attachmentId: number,
-): Promise<{ ok: true }> =>
-  request<{ ok: true }>(
-    `/buildings/${buildingId}/attachments/${attachmentId}`,
-    { method: 'DELETE' },
-  );
-
-export const fetchBuildingAttachmentBlob = (
-  buildingId: number,
-  attachmentId: number,
-): Promise<Blob> =>
-  requestBlob(`/buildings/${buildingId}/attachments/${attachmentId}/raw`);
 
 /* The property page's download: a PDF of the ad, the canonical ad's stored photos and the
  * acting identity's own photos (moje-fotky/), zipped by the API — R2 sends no CORS header,

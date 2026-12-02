@@ -546,7 +546,7 @@ portals' hosts) and the browser's id rules (`frontend/src/lib/portalIds.ts` send
 host to the server).
 
 **Data source (file — any uploaded document, the eleventh portal).** Since 2026-11 (spec #2491,
-ticket #2542, migration 750), a PDF exposé an admin uploads (`POST /listings/ingest/file`) is an ordinary ad:
+ticket #2542, migration 782), a PDF exposé an admin uploads (`POST /listings/ingest/file`) is an ordinary ad:
 `source = 'file'`, keyed on the file's sha256, its `source_url` the document's address in the app
 (`portal_identity.document_url`: `https://app.propscout.cz/dokument/<sha>`, opened through
 `GET /documents/{sha}`, any signed-in user, attachment / nosniff / private). An ordinary portal
@@ -3816,7 +3816,7 @@ renumber.** Navigate by area:
     stored in R2 under the private `custom-attachments/property/` prefix as uploaded (EXIF intact)
     and served back only through the API — the bucket sends no CORS header; `?w=1080` serves an
     image's display copy, made once under `thumb/w1080/`, never presigned. One module
-    (`api/attachments.py`, the building run's files too; mirrored in `frontend/src/lib/attachments.ts`)
+    (`api/attachments.py`; mirrored in `frontend/src/lib/attachments.ts`)
     admits nothing active and no HEIC, an image by its own header. R2 objects are never deleted (an
     orphan sweep is owed). **Every property-grain operator write (curation here, the
     pipeline in rule #22) carries exactly ONE account, resolved once at the route edge; reads take
