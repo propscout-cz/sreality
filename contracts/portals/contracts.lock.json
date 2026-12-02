@@ -11,6 +11,10 @@
     "sha256": "27dd0121780f46ca8c8eab33d86d7d49ce467eb1655fc84f23c01fba71b6c708",
     "version": 7
   },
+  "file": {
+    "sha256": "6f05e2e12e1897524cc537244125287692808e83803aaf004d50f843e02893a5",
+    "version": 1
+  },
   "idnes": {
     "sha256": "b556833550b3312c02ef45411ddb56dd7591c1419754b85e791d42b5d8e8727d",
     "version": 7

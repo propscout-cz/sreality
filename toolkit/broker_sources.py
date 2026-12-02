@@ -16,7 +16,8 @@ quirks (phone shape, phone normalisation, chunk materialisation). Onboarding a
 portal is therefore ONE row here, not four hand-copied statements; the first five
 sources below carried ~330 lines of near-identical SQL between them. mmreality,
 the sixth, was onboarded as a config row and never as SQL — the registry's point;
-web, the seventh (any other site, keyed on the contact itself), is one row too.
+web, the seventh (any other site, keyed on the contact itself), is one row too, and so
+is file, the eighth (an uploaded document, keyed the same way).
 
 Read by `scripts.resolve_brokers` (which executes the statements) and by
 `scraper.db` (which sources enqueue into `dirty_broker_listings`, and which
@@ -334,6 +335,13 @@ BROKER_SOURCES: tuple[BrokerSource, ...] = (
         source="web", block="broker", id_key="id", name_key="name",
         email_key="email", phone_key="phone", phone_prefix_420=True,
         firm_keys=("agency",), agency_label_key="agency",
+    ),
+    # An uploaded document (the eleventh portal): keyed on its contact like web, the parser
+    # reading the phone / e-mail the document's text states (scraper.file_parser). A
+    # document names no seller organisation the parse can read, so no firm key.
+    BrokerSource(
+        source="file", block="broker", id_key="id", name_key="name",
+        email_key="email", phone_key="phone", phone_prefix_420=True,
     ),
 )
 

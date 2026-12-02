@@ -704,6 +704,23 @@ _DEFAULTS: dict[str, PortalConfig] = {
             shared_rate_limiter=True,
         ),
     ),
+    "file": PortalConfig(
+        source="file",
+        # The eleventh portal: documents an operator uploads (scraper.file_main). Its index is
+        # the `documents` table, so ONE agenda-wide descriptor stands for the whole portal: the
+        # walk sees every live document, reaches its end, and, its descriptor having no scope,
+        # nominates the active ads it did not see (the ended documents) as orphans (rule 3).
+        supports_complete_walk=True,
+        categories=[{"agenda": "all"}],
+        split_threshold=None,
+        # No host to be polite to (R2 and our own table), so no pacing beyond the drain's own
+        # rate; shared_rate_limiter, so the drain's deadline binds inside a chunk (a large PDF's
+        # parse takes seconds).
+        limits=PortalLimits(
+            index_rate=1.0, detail_workers=2, detail_rate=2.0,
+            shared_rate_limiter=True,
+        ),
+    ),
 }
 
 

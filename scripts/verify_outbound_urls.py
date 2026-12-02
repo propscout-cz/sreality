@@ -32,7 +32,8 @@ order shuffled by the ISO week (reproducible within it), so a slow sreality neve
 crawler portals that used to queue behind every sreality code.
 
 One cell per portal of the fleet (location_data.claims_common.SOURCES) plus one `sample`
-cell, and thresholding is by CONCENTRATION, not raw rate. A 404 on a single ad is most likely
+cell (a `file` ad's stored link is its document's page in our own app, which the SPA's host
+answers 200 like any of its routes), and thresholding is by CONCENTRATION, not raw rate. A 404 on a single ad is most likely
 a delisting rule #3 has not caught up with; a URL-SHAPE defect is systematic — every ad of
 one (category_main, category_sub_cb) stratum fails together. So a portal's cell is a Problem
 when one of its strata with >= cell_min samples is more than cell_fail_share non-conforming,

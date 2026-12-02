@@ -224,7 +224,8 @@ UNGATED: dict[str, Ungated] = {
         "the definer watcher); EXECUTE revoked from public, anon and authenticated."),
     "rebuild_browse_list": Ungated(
         "function", "acl",
-        ("630_one_browse_read_model.sql", "649_web_portal.sql", "658_rebuild_browse_list_without_notice.sql"),
+        ("630_one_browse_read_model.sql", "649_web_portal.sql", "658_rebuild_browse_list_without_notice.sql",
+         "750_file_portal.sql"),
         "Reads property_merge_events only to re-patch browse_list_next; EXECUTE revoked from public, anon and "
         "authenticated (590)."),
     "location_position_mv": Ungated(

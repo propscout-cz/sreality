@@ -24,7 +24,7 @@ from scraper import street
 
 SOURCES = (
     "sreality", "bezrealitky", "bazos", "idnes", "mmreality", "remax", "ceskereality",
-    "realitymix", "maxima", "web",
+    "realitymix", "maxima", "web", "file",
 )
 
 # THE CONSUMER RULE (operator ruling 2026-09-13, rule 25). A listing is SERVED to
@@ -134,6 +134,9 @@ COORDINATE_RULES: dict[str, CoordinateRule] = {
     # Any other site: contracts/portals/web.yaml is text-only, and a JSON-LD `geo` point on a
     # page nobody has reviewed is not licensed until a contract_version bump argues for it.
     "web": CoordinateRule("none"),
+    # An uploaded document: contracts/portals/file.yaml is text-only, and a document states no
+    # point anyone could license; its words place it, or the operator's picker does.
+    "file": CoordinateRule("none"),
 }
 
 # The two substrates the ladder can be asked about. `COORDINATE_RULES` above describes the

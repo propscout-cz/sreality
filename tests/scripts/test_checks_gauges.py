@@ -502,15 +502,16 @@ _SUBJECTS = ([f"{p}/{name}" for p in sorted(SOURCES) for name in qc.LOCATION_POR
 
 
 def test_the_scorecard_emits_one_stable_subject_list_and_web_reads_not_measured() -> None:
-    """67 cells on every pass, whatever the rows hold: six per portal, four served, the registry,
-    two freshness. web has no ad past the edge, so its six read Not measured."""
+    """73 cells on every pass, whatever the rows hold: six per portal, four served, the registry,
+    two freshness. web and file have no ad past the edge, so their six read Not measured."""
     out, conn = _location()
     cells = _cells(out)
-    assert [c["subject"] for c in out["details"]["cells"]] == _SUBJECTS and len(_SUBJECTS) == 67
-    assert {cells[f"web/{n}"]["status"] for n in qc.LOCATION_PORTAL_CELLS} == {"unknown"}
+    assert [c["subject"] for c in out["details"]["cells"]] == _SUBJECTS and len(_SUBJECTS) == 73
+    for portal in ("web", "file"):
+        assert {cells[f"{portal}/{n}"]["status"] for n in qc.LOCATION_PORTAL_CELLS} == {"unknown"}
     assert cells["web/town"]["message"] == ("Not measured: no active ads first written more than "
                                             "24 h ago")
-    assert {c["status"] for s, c in cells.items() if not s.startswith("web/")} == {"ok"}
+    assert {c["status"] for s, c in cells.items() if not s.startswith(("web/", "file/"))} == {"ok"}
     assert out["status"] == "ok" and not out["details"].get("not_measured")
     empty, _ = _location(stock=[], sample=[])
     assert [c["subject"] for c in empty["details"]["cells"]] == _SUBJECTS

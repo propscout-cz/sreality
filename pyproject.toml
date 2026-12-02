@@ -34,6 +34,11 @@ dependencies = [
   # projection that may or may not have been refreshed yet. Already a dev/CI
   # dependency (workflow-docs codegen, the contract gate); this promotes it.
   "pyyaml>=6.0",
+  # The eleventh portal, `file` (scraper/file_parser.py): a PDF exposé's text layer and its
+  # embedded photos, read at drain time, and the upload route's no-text-layer refusal
+  # (api/ingest.py). The stdlib has no PDF reader; pypdf is pure Python, BSD-licensed and has
+  # no dependencies of its own (Pillow, already above, decodes the photos it hands over).
+  "pypdf>=5",
 ]
 
 [project.optional-dependencies]

@@ -247,6 +247,9 @@ def test_supervised_restarts_a_crashed_lane(monkeypatch):
 
 # --- probe pass ----------------------------------------------------------------
 
+# Every drained portal but the one whose index is our own table (`file`, `index_is_ours`).
+_PROBED = tuple(s for s in rw.REALTIME_SOURCES if s != "file")
+
 
 def test_probe_pass_filters_disabled_and_proxied(monkeypatch):
     monkeypatch.delenv("SCRAPER_PROXY_URL", raising=False)
@@ -285,7 +288,24 @@ def test_probe_pass_includes_proxied_portal_when_env_set(monkeypatch):
         rw, "_run_probe_sync", lambda s: ran.append(s) or _probe_agg())
     state = rw._new_state()
     asyncio.run(rw._probe_pass(asyncio.Event(), state))
-    assert ran == list(rw.REALTIME_SOURCES)
+    assert ran == list(_PROBED)
+
+
+def test_a_portal_whose_index_is_ours_is_never_probed(monkeypatch):
+    """`file`'s index is the documents table: only the upload adds to it, and the upload arms the
+    queue itself, so the probe has nothing to find there. It is left out, not counted as skipped,
+    and its drain still runs (REALTIME_SOURCES)."""
+    from scraper.file_main import FilePortal
+
+    assert FilePortal.index_is_ours is True and "file" in rw.REALTIME_SOURCES
+    assert not rw._probed("file") and rw._probed("web") and rw._probed("bazos")
+    monkeypatch.setenv("SCRAPER_PROXY_URL", "http://proxy.example:1080")
+    monkeypatch.setattr(rw, "_read_disabled_sources", lambda: set())
+    ran: list[str] = []
+    monkeypatch.setattr(rw, "_run_probe_sync", lambda s: ran.append(s) or _probe_agg())
+    state = rw._new_state()
+    asyncio.run(rw._probe_pass(asyncio.Event(), state))
+    assert "file" not in ran and state["lanes"]["probe"]["last"]["skipped"] == 0
 
 
 def test_probe_pass_portal_error_never_ends_the_pass(monkeypatch):
@@ -302,9 +322,9 @@ def test_probe_pass_portal_error_never_ends_the_pass(monkeypatch):
     monkeypatch.setattr(rw, "_run_probe_sync", fake_probe)
     state = rw._new_state()
     asyncio.run(rw._probe_pass(asyncio.Event(), state))
-    assert ran == list(rw.REALTIME_SOURCES)
+    assert ran == list(_PROBED)
     assert state["lanes"]["probe"]["last"]["errors"] == 1
-    assert state["lanes"]["probe"]["last"]["portals"] == len(rw.REALTIME_SOURCES) - 1
+    assert state["lanes"]["probe"]["last"]["portals"] == len(_PROBED) - 1
 
 
 def test_a_failing_portal_stays_on_the_lane_until_its_next_success(monkeypatch):
@@ -2766,7 +2786,7 @@ def test_a_second_probe_pass_while_one_is_in_flight_is_skipped_and_counted(monke
         release.set()
         abandoned.join(5)
     asyncio.run(rw._probe_pass(asyncio.Event(), state))  # the lock came back with the thread
-    assert state["lanes"]["probe"]["last"]["portals"] == len(rw.REALTIME_SOURCES)
+    assert state["lanes"]["probe"]["last"]["portals"] == len(_PROBED)
 
 
 def test_a_second_drain_pass_while_one_is_in_flight_is_skipped_and_counted(monkeypatch):
@@ -2853,7 +2873,7 @@ def test_probe_and_drain_count_a_refused_portal_and_move_on(monkeypatch):
     asyncio.run(rw._drain_pass(asyncio.Event(), state))
     probe, drain = state["lanes"]["probe"]["last"], state["lanes"]["drain"]["last"]
     assert (probe["portals"], probe["budget_refused"], probe["errors"]) == (
-        len(rw.REALTIME_SOURCES), 1, 0)
+        len(_PROBED), 1, 0)
     # A drain out of time mid-chunk (idnes, a backlog) is not a blocked portal: the
     # heartbeat keeps the two apart.
     assert (drain["sources"], drain["budget_refused"], drain["deadline_stopped"],

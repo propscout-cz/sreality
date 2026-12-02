@@ -355,6 +355,11 @@ def text_phone(*texts: str | None) -> str | None:
     return None
 
 
+def text_email(*texts: str | None) -> str | None:
+    """The first e-mail address the texts state, normalised (a document has no `mailto:`)."""
+    return _first(_email_in(text) for text in texts if text)
+
+
 def _email_in(text: str) -> str | None:
     m = _EMAIL_IN_RE.search(text)
     return norm_email(m.group(0)) if m else None

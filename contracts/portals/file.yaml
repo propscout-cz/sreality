@@ -1,0 +1,87 @@
+# file — contract v1: a document an operator uploads, one file at a time (the eleventh portal).
+# A `file` ad's page is the text its PDF carries (the drain stages it as JSON:
+# scraper/file_parser.ParsedDocument.staged), so nothing on it can be addressed by a selector,
+# a payload pointer or a URL slug: this contract is TEXT-ONLY. Every entry reads the text lane's
+# stored reading of the advert (`location_data.text_reading`) off its title + description — the
+# same five entries bazos and web declare, so the reader's rules are one set. No pin: a document
+# states no coordinate anyone could license, so `claims_common.COORDINATE_RULES['file']` is
+# `none` and a town alone resolves the ad to its obec centroid. No `regressions:`: the golden is
+# the empty gate (tests/fixtures/location_w2/golden/file@1.json) until a document earns a frozen
+# reading.
+
+portal: file
+contract_version: 1
+
+persistence:
+  # No floor: the staged body is JSON, a closed field list with no chrome in it to strip
+  # (`location_data.payload_norm` `base: none`, as on bezrealitky's GraphQL response).
+  volatile_paths:
+    detail:
+      base: none
+  version_cap: 20
+
+exclusion_zones:
+  - locator_kind: description
+    locator: {pattern: "\\bIČO?\\b|\\bDIČ\\b|obchodním rejstříku|spisová značka"}
+    reason: >
+      An exposé's footer states the agency's registered seat (street, town, IČO, the
+      commercial-register line), a full address that is never the property's. A claimed value
+      carrying the register's words is that line, not the property.
+
+extractions:
+  - id: fl.txt.town
+    locator_kind: description
+    extraction_method: llm_text
+    page_kind: detail
+    locator: {reader: text_reading, slot: town}
+    claim_type: obec_name
+    licence_class: portal
+    blur_evidence: none
+    prior: {granularity: obec}
+    subject_scope: {subject_scoped: true}
+    notes: "The town the document names for the property itself — never a place near it."
+
+  - id: fl.txt.part_of_town
+    locator_kind: description
+    extraction_method: llm_text
+    page_kind: detail
+    locator: {reader: text_reading, slot: part_of_town}
+    claim_type: cast_obce_name
+    licence_class: portal
+    blur_evidence: none
+    subject_scope: {subject_scoped: true}
+    notes: "A quarter, část obce or sídliště; the register decides which level it is."
+
+  - id: fl.txt.street
+    locator_kind: description
+    extraction_method: llm_text
+    page_kind: detail
+    locator: {reader: text_reading, slot: street}
+    claim_type: street_name
+    licence_class: portal
+    blur_evidence: none
+    subject_scope: {subject_scoped: true}
+    notes: "The property's own street, nominative; published only where it binds in the town."
+
+  - id: fl.txt.house_number_cp
+    locator_kind: description
+    extraction_method: llm_text
+    page_kind: detail
+    locator: {reader: text_reading, slot: house_number_cp,
+              fallback: [{slot: house_number_ev}]}
+    claim_type: house_number_cp
+    licence_class: portal
+    blur_evidence: none
+    subject_scope: {subject_scoped: true}
+    notes: "The č.p.; else the č.ev., claimed as 'č.ev. N' so the resolver types it."
+
+  - id: fl.txt.house_number_co
+    locator_kind: description
+    extraction_method: llm_text
+    page_kind: detail
+    locator: {reader: text_reading, slot: house_number_co}
+    claim_type: house_number_co
+    licence_class: portal
+    blur_evidence: none
+    subject_scope: {subject_scoped: true}
+    notes: "The č.o., marked or in the form 'Street N/M'."

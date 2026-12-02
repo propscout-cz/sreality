@@ -152,6 +152,8 @@ _CHURN_LIVE: dict[str, tuple[int, int, Any]] = {
     "ceskereality": (49_543, 196, 320), "idnes": (108_569, 223, 710), "maxima": (277, 2, 3),
     "mmreality": (10_578, 8, 72), "realitymix": (49_476, 83, 256), "remax": (9_475, 42, 56),
     "sreality": (108_507, 898, 2_474), "web": (12, 0, 0),
+    # The eleventh portal (#2542): a handful of uploaded documents, none re-read.
+    "file": (3, 0, 0),
 }
 
 

@@ -233,6 +233,17 @@ we do not crawl are the tenth portal `web`.
       `'on_demand'` arm of `portalPosture.ts`, the `# parser-only portal` arm in `api/routes/admin.py`, and the fake
       `'parser'` remax row in `tests/api/test_admin_portals.py`. Drop the kind (`portals.kind` itself stays, design
       §6), or keep the admin arm and rename its test case to "a portal with no baked default".
+### Phase U-FILE-PROPERTY: a property from a file (spec #2491, in progress 2026-11-17)
+
+North star: a document is an ordinary ad — the eleventh portal `file`, keyed on the file's sha256, its index the
+`documents` table, read by the one text grammar (W1a #2540), photos included (ruling 1 amended).
+- [ ] **W2 `feature/file-portal-2542`** (#2542, migration 750) — `scraper/file_{client,parser,main}.py`, the registry
+      rows, `POST /listings/ingest/file`, `GET /documents/{sha}`, `POST /documents/{sha}/end`; the walk on the job
+      runner, the probe skipping it (`index_is_ours`). Applies from the branch right before the merge, with the
+      coordinator's light.
+- [ ] **Next:** W3 #2543 (the dialog's drop zone, the phone picker, the "Soubor" chip, `/dokument/:sha`, "Inzerát
+      skončil", `advertLink`) · W4 #2544 (the building-attachments deletion) · gate #2545 · `file`'s census bless
+      after its first week #2546.
 ### Phase U-MERGE-LETTERS: merge mode as one statement of letters (live 2026-10-21 06:10Z, PR #1926 = 3e6a904d)
 - **Done (PR #1926, no migration):** Browse's merge mode marks cards with letters — a letter key marks the focused
   card (the pointer focuses the card it is over; Tab / Shift+Tab move card to card; ← → page the photos),

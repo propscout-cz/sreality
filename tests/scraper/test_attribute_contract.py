@@ -136,6 +136,23 @@ def test_every_top_level_key_the_web_parse_writes_is_read_or_ignored() -> None:
     assert set(raw) - read - set(contract.IGNORED["web"]) == set()
 
 
+def test_every_top_level_key_the_file_parse_writes_is_read_or_ignored() -> None:
+    """`file` has no census yet (its first bless is owed, #2546), so the parse's own output stands
+    in for A2, as for `web`: a document with a broker and a fact table writes every key it can."""
+    pytest.importorskip("pypdf")
+    from scraper.file_parser import parse_document
+    from scraper.image_storage import photo_url
+    from tests._pdf import expose
+
+    sha = "ab" * 32
+    raw = parse_document(expose(), sha256=sha, filename="a.pdf", document_url=f"https://x/{sha}",
+                         photo_url=photo_url).listing.raw
+    read = {key for declared in contract.CONTRACT["file"].values() for key in declared.keys}
+    assert {"broker", "facts", "floor", "image_urls", "filename", "sha256"} <= set(raw)
+    assert set(raw) - read - set(contract.IGNORED["file"]) == set()
+    assert set(contract.IGNORED["file"]) <= set(raw)
+
+
 def test_a3_no_unmapped_value(censuses: dict[str, dict]) -> None:
     """Every enum value the census records resolves in the vocabulary."""
     vocabulary.take_unmapped()

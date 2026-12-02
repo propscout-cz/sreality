@@ -668,10 +668,12 @@ _BOOTED_EPOCH: int = int(time.time())
 # the set the drain lane serves — the worker only drains portals it knows how
 # to build. `web` (pasted sites) goes FIRST: the drain lane takes sources one after
 # another with a budget each, so a paste waits only for the drain interval, never for
-# nine other portals' budgets (docs/design/new-property-from-link.md §3.2).
+# nine other portals' budgets (docs/design/new-property-from-link.md §3.2). `file` (uploaded
+# documents) goes LAST (spec #2491): a document's drain reads our own bucket, never a site, and
+# the probe skips it (`_probed`: its index is our own table).
 REALTIME_SOURCES: tuple[str, ...] = (
     "web", "bazos", "bezrealitky", "ceskereality", "idnes",
-    "maxima", "mmreality", "realitymix", "remax", "sreality",
+    "maxima", "mmreality", "realitymix", "remax", "sreality", "file",
 )
 
 # The class MAPPING lives in scraper.portal_factory, shared with the sreality
@@ -954,6 +956,12 @@ def _build_portal(source: str, config: PortalConfig) -> Any:
     return portal_factory.build_portal(source, config)
 
 
+def _probed(source: str) -> bool:
+    """False for a portal whose index is a table of ours (`index_is_ours`): only our own write adds
+    to it, and that write arms the queue itself, so a newest-first probe has nothing to find."""
+    return not getattr(portal_factory.build_portal_class(source), "index_is_ours", False)
+
+
 def _skip_for_proxy(source: str) -> bool:
     """True when the portal REQUIRES the residential proxy and the env is unset —
     a direct request would only burn a WAF 403.
@@ -1169,6 +1177,8 @@ def _probe_sync(disabled: set[str], stop_event: asyncio.Event) -> dict[str, Any]
             # is_set() is a plain attribute read, safe off the loop's thread.
             if stop_event.is_set():
                 break
+            if not _probed(source):
+                continue
             if source in disabled or _skip_for_proxy(source) or _skip_for_browser(source):
                 totals["skipped"] += 1
                 continue
