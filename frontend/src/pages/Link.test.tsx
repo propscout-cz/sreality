@@ -12,6 +12,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import * as api from '@/lib/api';
 import * as auth from '@/lib/auth';
+import * as documents from '@/lib/documents';
 import { RECENT_LINKS_KEY } from '@/lib/pastedLink';
 import type { IngestState } from '@/lib/types';
 
@@ -26,6 +27,10 @@ vi.mock('@/lib/api', async (importOriginal) => ({
 vi.mock('@/lib/auth', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@/lib/auth')>()),
   useAuth: vi.fn(),
+}));
+vi.mock('@/lib/documents', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/lib/documents')>()),
+  ingestFile: vi.fn(),
 }));
 
 const SREALITY = 'https://www.sreality.cz/detail/prodej/byt/2+kk/praha-vysocany-freyova/2861372748';
@@ -73,7 +78,9 @@ const asAdmin = (isAdmin: boolean) =>
 beforeEach(() => {
   localStorage.clear();
   asAdmin(true);
-  for (const fn of [api.ingestListing, api.ingestState, api.addPipelineCard]) vi.mocked(fn).mockReset();
+  for (const fn of [api.ingestListing, api.ingestState, api.addPipelineCard, documents.ingestFile]) {
+    vi.mocked(fn).mockReset();
+  }
   vi.mocked(api.addPipelineCard).mockResolvedValue({ property_id: 456, stage_key: 'interested', added: true });
 });
 
@@ -167,6 +174,40 @@ describe('<LinkPage>', () => {
     await waitFor(() => expect(field()).toHaveValue(SREALITY));
     await userEvent.click(screen.getByRole('button', { name: /Vložit ze schránky/ }));
     expect(await screen.findByRole('alert')).toHaveTextContent('Schránku se nepodařilo přečíst');
+  });
+
+  it('lets an admin pick a PDF: the same flow from the file, landing on its property, kept off the roll', async () => {
+    const sha = 'cd'.repeat(32);
+    vi.mocked(documents.ingestFile).mockResolvedValue(held({ source: 'file', source_id_native: sha }));
+    renderLink();
+    const input = screen.getByLabelText('PDF s inzerátem');
+    expect(input).toHaveAttribute('accept', 'application/pdf,.pdf');
+    const file = new File(['%PDF-1.7'], 'nabidka.pdf', { type: 'application/pdf' });
+    fireEvent.change(input, { target: { files: [file] } });
+    expect(await screen.findByTestId('landed')).toHaveTextContent('/property/456');
+    expect(documents.ingestFile).toHaveBeenCalledWith(file, expect.anything());
+    expect(api.ingestListing).not.toHaveBeenCalled();
+    expect(api.addPipelineCard).toHaveBeenCalledWith(456);
+    expect(localStorage.getItem(RECENT_LINKS_KEY)).toBeNull();
+  });
+
+  it('says the server sentence for a PDF it cannot read', async () => {
+    vi.mocked(documents.ingestFile).mockResolvedValue(
+      held({ state: 'refused', source: null, source_id_native: null, listing_id: null, is_active: null, property_id: null, message_cs: 'PDF nemá textovou vrstvu, zatím ho neumíme přečíst.' }),
+    );
+    renderLink();
+    fireEvent.change(screen.getByLabelText('PDF s inzerátem'), {
+      target: { files: [new File(['%PDF-1.7'], 'sken.pdf', { type: 'application/pdf' })] },
+    });
+    expect(await screen.findByRole('alert')).toHaveTextContent('PDF nemá textovou vrstvu, zatím ho neumíme přečíst.');
+    expect(screen.queryByTestId('landed')).toBeNull();
+  });
+
+  it('offers no file pick to a non-admin', () => {
+    asAdmin(false);
+    renderLink();
+    expect(screen.queryByLabelText('PDF s inzerátem')).toBeNull();
+    expect(screen.queryByRole('button', { name: /vyberte PDF/ })).toBeNull();
   });
 
   it('lists the links opened before on this device, each one tap away', async () => {

@@ -241,9 +241,13 @@ North star: a document is an ordinary ad — the eleventh portal `file`, keyed o
       rows, `POST /listings/ingest/file`, `GET /documents/{sha}`, `POST /documents/{sha}/end`; the walk on the job
       runner, the probe skipping it (`index_is_ours`). Applies from the branch right before the merge, with the
       coordinator's light.
-- [ ] **Next:** W3 #2543 (the dialog's drop zone, the phone picker, the "Soubor" chip, `/dokument/:sha`, "Inzerát
-      skončil", `advertLink`) · W4 #2544 (the building-attachments deletion) · gate #2545 · `file`'s census bless
-      after its first week #2546.
+- [ ] **W3 `feature/file-dialog-2543`** (#2543, stacked on W2, no migration) — Nová nemovitost takes a dropped or
+      picked PDF (the link flow's steps, plus "Nahrávám soubor…" / "Čtu soubor…" and both refusals); the phone Odkaz
+      tab has an admin file pick; the property page names the PDF beside its "Soubor" chip (`lib/documents`);
+      `advertLink` opens `/dokument/:sha`, which fetches the PDF with the JWT; an admin ends a live file ad with
+      "Inzerát skončil" (one call, closes in a day or two). Every new piece is lazy-loaded.
+- [ ] **Next:** W4 #2544 (the building-attachments deletion) · gate #2545 · `file`'s census bless after its first
+      week #2546.
 ### Phase U-MERGE-LETTERS: merge mode as one statement of letters (live 2026-10-21 06:10Z, PR #1926 = 3e6a904d)
 - **Done (PR #1926, no migration):** Browse's merge mode marks cards with letters — a letter key marks the focused
   card (the pointer focuses the card it is over; Tab / Shift+Tab move card to card; ← → page the photos),

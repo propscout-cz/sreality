@@ -4,7 +4,7 @@
  * summary and the property page's "we don't have that ad" state open it.
  *
  * Kept tiny on purpose: Browse and Pipeline are eager imports and the first visit
- * has ~726 B of headroom (scripts/bundle-budget.mjs), so the dialog body is its
+ * sits just under its gzip budget (scripts/bundle-budget.mjs), so the dialog body is its
  * own chunk, fetched on the first open. Admins only in v1 (ruling 2: the route
  * is `require_admin`): for anyone else the hook answers null and no trigger
  * renders. The value never changes while the dialog opens or closes, so a

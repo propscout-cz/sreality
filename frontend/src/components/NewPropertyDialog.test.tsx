@@ -17,6 +17,7 @@ import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom';
 import * as api from '@/lib/api';
 import { ApiError } from '@/lib/api';
 import * as auth from '@/lib/auth';
+import * as documents from '@/lib/documents';
 import { createMutationCache } from '@/lib/mutationCache';
 import * as toast from '@/lib/toast';
 import type { IngestState, PipelineShare } from '@/lib/types';
@@ -30,6 +31,10 @@ vi.mock('@/lib/api', async (importOriginal) => ({
   ingestListing: vi.fn(),
   ingestState: vi.fn(),
   addPipelineCard: vi.fn(),
+}));
+vi.mock('@/lib/documents', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/lib/documents')>()),
+  ingestFile: vi.fn(),
 }));
 vi.mock('@/lib/toast', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@/lib/toast')>()),
@@ -98,7 +103,14 @@ async function paste(text: string) {
 beforeEach(() => {
   vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
   vi.mocked(auth.useAuth).mockReturnValue({ isAdmin: true } as ReturnType<typeof auth.useAuth>);
-  for (const fn of [api.ingestListing, api.ingestState, api.addPipelineCard, toast.pushToast, toast.dismissToast]) {
+  for (const fn of [
+    api.ingestListing,
+    api.ingestState,
+    api.addPipelineCard,
+    documents.ingestFile,
+    toast.pushToast,
+    toast.dismissToast,
+  ]) {
     vi.mocked(fn).mockReset();
   }
   vi.mocked(toast.pushToast).mockReturnValue(7);
@@ -279,6 +291,128 @@ describe('<NewPropertyDialog> the flow', () => {
     renderDialog();
     fireEvent.paste(field(), { clipboardData: { getData: () => `Koukni ${URL_IDNES} co ty na to` } });
     expect(field()).toHaveValue(URL_IDNES);
+  });
+});
+
+/* -------------------------------------------------------------------------- */
+/* A PDF instead of a link (spec #2491)                                        */
+
+const SHA = 'ab'.repeat(32);
+const fileState = (over: Partial<IngestState>): IngestState =>
+  state({ source: 'file', source_id_native: SHA, ...over });
+const FILE_QUEUED = fileState({});
+const FILE_HELD = fileState({ state: 'held', listing_id: 123, is_active: true, property_id: 456, queue: null });
+
+const pdf = (name = 'nabidka.pdf', size?: number): File => {
+  const file = new File(['%PDF-1.7'], name, { type: 'application/pdf' });
+  if (size != null) Object.defineProperty(file, 'size', { value: size });
+  return file;
+};
+const zone = () => screen.getByTestId('pdf-drop-zone');
+
+async function drop(...files: File[]) {
+  fireEvent.drop(zone(), { dataTransfer: { files, types: ['Files'] } });
+  await tick();
+}
+
+describe('<NewPropertyDialog> a dropped or picked PDF', () => {
+  it('uploads a dropped PDF, waits while it is read and the property is born, then adds the card', async () => {
+    let answer!: (s: IngestState) => void;
+    vi.mocked(documents.ingestFile).mockReturnValue(new Promise((r) => (answer = r)));
+    vi.mocked(api.ingestState).mockResolvedValueOnce(FILE_QUEUED).mockResolvedValueOnce(FILE_HELD);
+    const { onClose } = renderDialog({ stay: true });
+
+    expect(zone()).toHaveTextContent('…nebo přetáhněte PDF');
+    const file = pdf();
+    await drop(file);
+    expect(documents.ingestFile).toHaveBeenCalledWith(file, { signal: expect.any(AbortSignal) });
+    expect(api.ingestListing).not.toHaveBeenCalled();
+    expect(screen.getByRole('status')).toHaveTextContent('Nahrávám soubor…');
+    expect(zone()).toHaveTextContent('nabidka.pdf');
+
+    answer(FILE_QUEUED);
+    await tick();
+    expect(screen.getByRole('status')).toHaveTextContent('Čtu soubor…');
+
+    /* Then the link flow's own poll, on the file ad's identity. */
+    await tick(2_000);
+    expect(api.ingestState).toHaveBeenCalledWith('file', SHA, expect.anything());
+    expect(screen.getByRole('status')).toHaveTextContent('Čtu soubor…');
+    await tick(2_000);
+    expect(api.addPipelineCard).toHaveBeenCalledWith(456);
+    expect(onClose).toHaveBeenCalledTimes(1);
+    expect(toast.pushToast).toHaveBeenCalledWith('ok', 'Přidáno do pipeline', 0, expect.objectContaining({ label: 'Otevřít' }));
+  });
+
+  it('lands on the property when it opened from Browse', async () => {
+    vi.mocked(documents.ingestFile).mockResolvedValue(FILE_HELD);
+    renderDialog();
+    await drop(pdf());
+    expect(api.addPipelineCard).toHaveBeenCalledWith(456);
+    expect(screen.getByTestId('where')).toHaveTextContent('/property/456');
+  });
+
+  it.each([
+    ['not a PDF', 'Soubor není PDF.'],
+    ['a PDF without a text layer', 'PDF nemá textovou vrstvu, zatím ho neumíme přečíst.'],
+  ])('says the server sentence for %s and writes nothing', async (_name, sentence) => {
+    vi.mocked(documents.ingestFile).mockResolvedValue(
+      state({ state: 'refused', source: null, source_id_native: null, queue: null, message_cs: sentence }),
+    );
+    renderDialog();
+    await drop(pdf('sken.pdf'));
+    expect(screen.getByRole('alert')).toHaveTextContent(sentence);
+    expect(screen.queryByRole('status')).toBeNull();
+    await tick(4_000);
+    expect(api.ingestState).not.toHaveBeenCalled();
+    expect(api.addPipelineCard).not.toHaveBeenCalled();
+    expect(toast.pushToast).not.toHaveBeenCalled();
+  });
+
+  it('refuses several files, and one over 25 MB, before any upload', async () => {
+    renderDialog();
+    await drop(pdf('a.pdf'), pdf('b.pdf'));
+    expect(screen.getByRole('alert')).toHaveTextContent('Přetáhněte jen jeden soubor.');
+    await drop(pdf('velky.pdf', 26 * 1024 * 1024));
+    expect(screen.getByRole('alert')).toHaveTextContent('Soubor je větší než 25 MB.');
+    expect(documents.ingestFile).not.toHaveBeenCalled();
+  });
+
+  it('takes a PDF from the file picker too', async () => {
+    vi.mocked(documents.ingestFile).mockResolvedValue(FILE_QUEUED);
+    vi.mocked(api.ingestState).mockResolvedValue(FILE_QUEUED);
+    renderDialog();
+    const input = screen.getByLabelText('PDF s inzerátem');
+    expect(input).toHaveAttribute('accept', 'application/pdf,.pdf');
+    const file = pdf();
+    fireEvent.change(input, { target: { files: [file] } });
+    await tick();
+    expect(documents.ingestFile).toHaveBeenCalledWith(file, expect.anything());
+    expect(screen.getByRole('status')).toHaveTextContent('Čtu soubor…');
+  });
+
+  it('lights the zone while a file is dragged over it, and ignores a dragged text', () => {
+    renderDialog();
+    const body = zone().parentElement!;
+    fireEvent.dragEnter(body, { dataTransfer: { types: ['text/plain'] } });
+    expect(screen.queryByText('Pusťte PDF — přidáme ho jako inzerát')).toBeNull();
+    fireEvent.dragEnter(body, { dataTransfer: { types: ['Files'] } });
+    expect(screen.getByText('Pusťte PDF — přidáme ho jako inzerát')).toBeInTheDocument();
+    fireEvent.dragLeave(body, { dataTransfer: { types: ['Files'] } });
+    expect(screen.queryByText('Pusťte PDF — přidáme ho jako inzerát')).toBeNull();
+  });
+
+  it('drops the file progress when a link is typed', async () => {
+    vi.mocked(documents.ingestFile).mockResolvedValue(FILE_QUEUED);
+    vi.mocked(api.ingestState).mockResolvedValue(FILE_QUEUED);
+    renderDialog();
+    await drop(pdf());
+    expect(screen.getByRole('status')).toHaveTextContent('Čtu soubor…');
+    fireEvent.change(field(), { target: { value: URL_IDNES } });
+    expect(screen.queryByRole('status')).toBeNull();
+    expect(zone()).toHaveTextContent('…nebo přetáhněte PDF');
+    await tick(10_000);
+    expect(api.ingestState).not.toHaveBeenCalled();
   });
 });
 

@@ -548,8 +548,9 @@ export const updateBuildingInputs = (
   });
 
 /* ONE file per multipart POST (the caller fans out for a multi-file pick); the server answers
- * with the row it stored. Every attachment upload, a property's or a building run's. */
-const uploadFile = <T>(
+ * with the row it stored, or its state. Every attachment upload, a property's or a building
+ * run's, and a PDF that becomes an ad (lib/documents `ingestFile`). */
+export const uploadFile = <T>(
   path: string,
   file: File,
   fields: Record<string, string | number | null | undefined> = {},
