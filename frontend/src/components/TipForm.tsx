@@ -12,7 +12,7 @@
  *
  * In the dialog's own chunk, with lib/tips: nothing here is in the first visit. */
 
-import { useEffect, useId, useRef, useState, type ReactNode } from 'react';
+import { useEffect, useId, useRef, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { useNavigate } from 'react-router-dom';
 
@@ -54,17 +54,6 @@ const PRIMARY =
   'px-4 py-2 rounded-[var(--radius-sm)] border border-[var(--color-copper)] bg-[var(--color-copper)] text-[var(--color-on-copper)] hover:bg-[var(--color-copper-2)] hover:border-[var(--color-copper-2)] transition-colors disabled:bg-[var(--color-rule-strong)] disabled:border-[var(--color-rule-strong)] disabled:text-[var(--color-ink-4)] disabled:cursor-not-allowed';
 const QUIET =
   'px-3 py-2 rounded-[var(--radius-sm)] border border-[var(--color-rule)] text-[var(--color-ink-2)] hover:border-[var(--color-rule-strong)] disabled:opacity-60';
-
-function Field({ label, htmlFor, children }: { label: string; htmlFor: string; children: ReactNode }) {
-  return (
-    <div>
-      <label htmlFor={htmlFor} className={LABEL}>
-        {label}
-      </label>
-      {children}
-    </div>
-  );
-}
 
 export default function TipForm({
   tipId,
@@ -139,8 +128,8 @@ function TipFormBody({
       Object.keys(EMPTY).map((k) => [k, fields[k as keyof TipFields]]),
     ) as unknown as TipFields;
     if (tipId == null) {
-      const { data } = await writes.create.mutateAsync(sent);
-      finish(data.card.added ? 'Přidáno do pipeline' : 'Tip uložen');
+      const created = await writes.create.mutateAsync(sent);
+      finish(created.data.card.added ? 'Přidáno do pipeline' : 'Tip uložen');
     } else {
       await writes.update.mutateAsync({ id: tipId, fields: sent });
       finish('Tip uložen');
@@ -163,7 +152,10 @@ function TipFormBody({
       }}
     >
       <div className="grid grid-cols-2 gap-3">
-        <Field label="Typ nemovitosti" htmlFor={ids.type}>
+        <div>
+          <label htmlFor={ids.type} className={LABEL}>
+            Typ nemovitosti
+          </label>
           <select
             id={ids.type}
             required
@@ -179,8 +171,11 @@ function TipFormBody({
               </option>
             ))}
           </select>
-        </Field>
-        <Field label="Prodej / pronájem" htmlFor={ids.deal}>
+        </div>
+        <div>
+          <label htmlFor={ids.deal} className={LABEL}>
+            Prodej / pronájem
+          </label>
           <select
             id={ids.deal}
             value={fields.category_type ?? ''}
@@ -195,7 +190,7 @@ function TipFormBody({
               </option>
             ))}
           </select>
-        </Field>
+        </div>
       </div>
       {/* The app's one typed-number box (components/controls); its label is its accessible name. */}
       <div>
@@ -226,7 +221,10 @@ function TipFormBody({
         disabled={busy}
         onChange={(place_text, place_level, place_code) => set({ place_text, place_level, place_code })}
       />
-      <Field label="Poznámka" htmlFor={ids.note}>
+      <div>
+        <label htmlFor={ids.note} className={LABEL}>
+          Poznámka
+        </label>
         <textarea
           id={ids.note}
           rows={3}
@@ -235,7 +233,7 @@ function TipFormBody({
           disabled={busy}
           className={INPUT}
         />
-      </Field>
+      </div>
       {error && <ErrorBanner flush title="Tip se nepodařilo uložit." message={error.message} />}
       <div className="flex items-center gap-2 pt-1">
         <button type="submit" disabled={!fields.category_main || busy} className={PRIMARY}>
@@ -297,7 +295,10 @@ function BrokerField({
   const matches = open ? searchQ.data ?? [] : [];
   return (
     <div className="relative">
-      <Field label="Makléř" htmlFor={id}>
+      <div>
+        <label htmlFor={id} className={LABEL}>
+          Makléř
+        </label>
         <input
           id={id}
           autoComplete="off"
@@ -312,7 +313,7 @@ function BrokerField({
           placeholder="Hledat makléře, nebo napsat jméno"
           className={INPUT}
         />
-      </Field>
+      </div>
       {matches.length > 0 && (
         <ul
           role="listbox"
@@ -376,7 +377,10 @@ function PlaceField({
         if (!box.current?.contains(e.relatedTarget as Node | null)) setOpen(false);
       }}
     >
-      <Field label="Místo" htmlFor={id}>
+      <div>
+        <label htmlFor={id} className={LABEL}>
+          Místo
+        </label>
         <input
           id={id}
           autoComplete="off"
@@ -391,7 +395,7 @@ function PlaceField({
           placeholder="Obec, část obce, ulice… nebo vlastní text"
           className={INPUT}
         />
-      </Field>
+      </div>
       {open && (
         <SuggestPanel
           isLoading={suggest.isLoading}
