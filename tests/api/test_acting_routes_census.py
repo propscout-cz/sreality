@@ -1,12 +1,12 @@
 """THE ACTING-ROUTES CENSUS — a route that acts for another account writes curation only.
 
-Migration 641 lets a pipeline share's recipient ACT AS the owner on eleven curation tables
+Migration 641 lets a pipeline share's recipient ACT AS the owner on twelve curation tables (eleven, plus the tips of migration 783)
 (docs/design/pipeline-sharing.md §3.2). A tenant write route declares which account it writes:
 `tenant_pool.require_acting_account_id` (the caller's own, or under X-Act-As the owner) or
 `tenant_pool.require_account_id` (always the caller's own; 403 under the header). This walks the
 live app and, for every route declaring either, reads the SQL its handler can reach and checks:
 
-  * an ACTING route writes (INSERT / UPDATE / DELETE) only the eleven curation tables;
+  * an ACTING route writes (INSERT / UPDATE / DELETE) only the twelve curation tables;
   * an OWN-ACCOUNT route writes none of them, except where `_OWN_ACCOUNT_CURATION_WRITES` says why;
   * an RLS-ONLY tenant route (neither dependency) acts whenever the header is present, so one that
     writes curation must write nothing else, and one that reaches the SERVICE ROLE must declare
@@ -44,6 +44,8 @@ CURATION = frozenset({
     "collections", "tags", "property_notes", "collection_properties", "property_tags",
     "property_attachments", "property_artifact_links", "property_dismissals",
     "property_pipeline", "pipeline_stages", "property_pipeline_events",
+    # Migration 783: a tip, written with its card.
+    "property_tips",
 })
 
 # Own-account routes that write curation anyway, each with the reason it must NOT act.
@@ -214,14 +216,14 @@ def _rls_only() -> dict[str, tuple[set[str], bool]]:
     return out
 
 
-def test_an_acting_route_writes_only_the_eleven_curation_tables() -> None:
+def test_an_acting_route_writes_only_the_twelve_curation_tables() -> None:
     acting, _own = _by_dependency()
     offenders = sorted(
         f"  {key} writes {sorted(tables - CURATION)}"
         for key, tables in acting.items() if tables - CURATION
     )
     assert not offenders, (
-        "route(s) declaring require_acting_account_id write outside the eleven curation tables "
+        "route(s) declaring require_acting_account_id write outside the twelve curation tables "
         "— a delegate would write there AS THE OWNER. Declare require_account_id instead:\n"
         + "\n".join(offenders)
     )

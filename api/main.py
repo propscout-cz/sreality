@@ -24,6 +24,7 @@ from api import ingest as ingest_module
 from api import dismissals as dismissals_module
 from api import pipeline as pipeline_module
 from api import shares as shares_module
+from api import tips as tips_module
 from api import price_stats as price_stats_module
 from api import dependencies as deps
 from api import sreality_price_map
@@ -1488,6 +1489,34 @@ def delete_pipeline_card(
     account_id: uuid.UUID = Depends(tenant_pool.require_acting_account_id),
 ) -> dict[str, Any]:
     return pipeline_module.remove_card(conn, property_id, account_id=account_id)
+
+
+# --- tips (migration 783, #2722): a private card for a property that has no ad yet ---------------
+# Creating one births its property, writes the tip and adds the card in one transaction (api/tips.py);
+# edit and delete are scoped by the table's policy, like a note's.
+
+@app.post("/pipeline/tips")
+def post_pipeline_tip(
+    body: s.CreateTipIn,
+    conn: tenant_pool.TenantConn,
+    account_id: uuid.UUID = Depends(tenant_pool.require_acting_account_id),
+) -> dict[str, Any]:
+    return tips_module.create_tip(conn, body, account_id=account_id)
+
+
+@app.get("/pipeline/tips/{tip_id}")
+def get_pipeline_tip(tip_id: int, conn: tenant_pool.TenantConn) -> dict[str, Any]:
+    return tips_module.get_tip(conn, tip_id)
+
+
+@app.patch("/pipeline/tips/{tip_id}")
+def patch_pipeline_tip(tip_id: int, body: s.UpdateTipIn, conn: tenant_pool.TenantConn) -> dict[str, Any]:
+    return tips_module.update_tip(conn, tip_id, body)
+
+
+@app.delete("/pipeline/tips/{tip_id}")
+def delete_pipeline_tip(tip_id: int, conn: tenant_pool.TenantConn) -> dict[str, Any]:
+    return tips_module.delete_tip(conn, tip_id)
 
 
 # --- pipeline sharing (migration 641) ----------------------------------------

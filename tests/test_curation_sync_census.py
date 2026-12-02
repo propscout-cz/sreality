@@ -35,7 +35,7 @@
 #       DEFINER_AUDIENCE_FILTERS verbatim (the caller's accounts as `me`; a share to one of them as recipient, from none
 #       of them, none while acting: the whole WHERE)
 #   (j) rail_j  test_one_trigger_count: THRESHOLDS["CURATION_CLOCK_TRIGGERS"] == len(CLOCKED_TABLES) == the NEWEST
-#       $post$ trigger count (696's 12, 715's 14)
+#       $post$ trigger count (696's 12, 715's 14, 783's 15)
 #   (k) rail_k  test_no_family_is_a_suffix_of_another: the dedupe GUC holds `<family>:<account>;` entries and finds
 #       one with strpos, so a family that ends another (`ags` inside `tags`) would read as already bumped
 #
@@ -773,9 +773,9 @@ def test_the_audience_rail_reads_the_last_definition_and_bites_on_a_bare_definer
 def test_the_count_rail_bites_on_a_threshold_that_drifts() -> None:
     migrations = _migrations()
     post_text = trigger_count_text(migrations)
-    assert ") <> 14 then" in post_text and post_text != _clock_migration(migrations)[1], "715's count, not 696's"
-    assert rail_j({**THRESHOLDS, "CURATION_CLOCK_TRIGGERS": 13}, post_text, CLOCKED_TABLES)
-    assert rail_j(THRESHOLDS, post_text.replace(") <> 14 then", ") <> 15 then"), CLOCKED_TABLES)
+    assert ") <> 15 then" in post_text and post_text != _clock_migration(migrations)[1], "783's count, not 696's"
+    assert rail_j({**THRESHOLDS, "CURATION_CLOCK_TRIGGERS": 14}, post_text, CLOCKED_TABLES)
+    assert rail_j(THRESHOLDS, post_text.replace(") <> 15 then", ") <> 16 then"), CLOCKED_TABLES)
     assert rail_j(THRESHOLDS, _clock_migration(migrations)[1], CLOCKED_TABLES), "696's own count no longer fits"
 
 

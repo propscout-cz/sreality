@@ -8,7 +8,7 @@
  * and the broker block are gone, because those are decorations and arrive
  * through lib/hydration instead. */
 
-import type { PipelineBoardCard } from '@/lib/types';
+import type { PipelineBoardCard, PipelineTip } from '@/lib/types';
 
 /* One row of pipeline_board_public — the pipeline fields plus every property
  * display field the board can filter, sort, place or link on, already joined
@@ -40,7 +40,9 @@ export const PIPELINE_BOARD_COLS =
   'category_type, price_per_m2, price_per_m2_basis, ' +
   /* The card's delegated stamp (migration 641): who last moved it acting as
    * the owner, and when. The account is labelled by the stamp helper. */
-  'edited_by_account_id, edited_at';
+  'edited_by_account_id, edited_at, ' +
+  /* The newest tip on the card's property (migration 783), or null. */
+  'tip';
 
 export interface PipelineBoardRow {
   property_id: number;
@@ -74,12 +76,17 @@ export interface PipelineBoardRow {
   price_per_m2_basis: string | null;
   edited_by_account_id: string | null;
   edited_at: string | null;
+  tip?: PipelineTip | null;
 }
 
 export function composePipelineCards(
   rows: readonly PipelineBoardRow[],
 ): PipelineBoardCard[] {
-  return rows.map((r) => ({
+  return rows.map((r) => {
+    /* A tip stands in for the ad its property does not have yet; once an ad
+     * arrives (a merge, migration 783) the card is the ad's again. */
+    const tip = r.listing_id == null ? r.tip ?? null : null;
+    return {
     property_id: r.property_id,
     stage_id: r.stage_id,
     board_position: r.board_position,
@@ -89,12 +96,12 @@ export function composePipelineCards(
     source: r.source,
     source_id_native: r.source_id_native,
     listing_id: r.listing_id,
-    category_main: r.category_main,
+    category_main: r.category_main ?? tip?.category_main ?? null,
     display_label: r.display_label,
     disposition: r.disposition,
     subtype: r.subtype,
     area_m2: r.area_m2,
-    price_czk: r.price_czk,
+    price_czk: r.price_czk ?? tip?.price_czk ?? null,
     mf_gross_yield_pct: r.mf_gross_yield_pct,
     total_price_change_pct:
       r.total_price_change_pct == null ? null : Number(r.total_price_change_pct),
@@ -107,10 +114,12 @@ export function composePipelineCards(
     ulice_id: r.ulice_id,
     obec: r.obec,
     is_active: r.is_active ?? true,
-    category_type: r.category_type,
+    category_type: r.category_type ?? tip?.category_type ?? null,
     price_per_m2: r.price_per_m2,
     price_per_m2_basis: r.price_per_m2_basis,
     edited_by_account_id: r.edited_by_account_id ?? null,
     edited_at: r.edited_at ?? null,
-  }));
+    tip,
+  };
+  });
 }

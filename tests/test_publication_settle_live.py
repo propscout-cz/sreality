@@ -106,6 +106,14 @@ def test_a_stored_photo_an_engine_read_and_no_hold_settle_a_fresh_property(cur: 
     assert _settled(cur, pid) == {pid: True}
 
 
+def test_a_property_with_no_ad_is_never_stamped(cur: Any) -> None:
+    """A tip's property (migration 783) has no ad: there is nothing to serve, and a stamp would pass
+    to the ad it later merges with (`_CARRY_SETTLED_SQL`) before the engine read that ad."""
+    bare, ready = _fresh(cur, hours_ago=12), _ready(cur)
+    _settle(cur)
+    assert _settled(cur, bare, ready) == {bare: False, ready: True}
+
+
 def test_a_property_without_photos_at_the_source_waits_for_none(cur: Any) -> None:
     pid = _fresh(cur)
     _ad(cur, pid, photo=None)

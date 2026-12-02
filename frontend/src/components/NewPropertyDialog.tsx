@@ -6,6 +6,11 @@
  * refusal sentence, or the inline failure block. The phone's Odkaz tab renders the
  * same progress line under its own field.
  *
+ * The third way in (#2722): "Přidat tip" swaps the body for the tip form
+ * (components/TipForm), for a property that has no ad yet. Opened with
+ * `prefill.tip`, the dialog shows that tip's form straight away, to edit or
+ * delete it.
+ *
  * Opened from a shared board, the dialog acts through that board's share, so the
  * card lands on the board the operator was looking at. Closing cancels the poll;
  * only the card write itself (a second at most) holds the dialog open. */
@@ -22,6 +27,7 @@ import {
 } from '@/components/listing-detail/NoteAttachments';
 import { FileIcon } from '@/components/icons';
 import Spinner from '@/components/Spinner';
+import TipForm from '@/components/TipForm';
 import type { NewPropertyPrefill } from '@/components/NewPropertyProvider';
 import { ActingAs } from '@/lib/acting';
 import { ApiError } from '@/lib/api';
@@ -53,9 +59,12 @@ function NewPropertyModal({ prefill, onClose }: { prefill: NewPropertyPrefill; o
   const [text, setText] = useState(prefill.url ?? '');
   /* The file the last drop or pick named, shown in the zone while its run lasts. */
   const [fileName, setFileName] = useState<string | null>(null);
+  /* The third way in: a tip, a property with no ad yet (#2722). Editing one opens straight on it. */
+  const [tipMode, setTipMode] = useState(prefill.tip != null);
+  const [tipBusy, setTipBusy] = useState(false);
   const flow = useNewPropertyFlow({ stay: prefill.stay === true, onDone: onClose });
   const busy = isBusy(flow.step);
-  const adding = flow.step.kind === 'adding';
+  const adding = flow.step.kind === 'adding' || tipBusy;
 
   const requestClose = useCallback(() => {
     if (!adding) onClose();
@@ -74,6 +83,40 @@ function NewPropertyModal({ prefill, onClose }: { prefill: NewPropertyPrefill; o
   };
   const drop = useFileDrop(addFiles);
   useStrayFileDropGuard();
+
+  if (tipMode) {
+    return (
+      <Dialog open onClose={requestClose} labelledBy={titleId} className="w-full max-w-lg">
+        <header className="flex items-baseline justify-between gap-4 px-6 pt-5 pb-3">
+          <h2
+            id={titleId}
+            className="text-[1.35rem] leading-tight"
+            style={{ fontFamily: 'var(--font-display)', fontWeight: 600 }}
+          >
+            {prefill.tip != null ? 'Tip' : 'Nová nemovitost · tip'}
+          </h2>
+          <DialogClose onClick={requestClose} disabled={adding} label="Zavřít" className="-mr-1" />
+        </header>
+        <div className="px-6 pb-6 text-sm">
+          {prefill.tip == null && (
+            <p className="mb-3 text-[0.75rem] leading-relaxed text-[var(--color-ink-3)]">
+              Nemovitost, která ještě nemá inzerát. Uvidíte ji jen vy a ti, s nimiž sdílíte pipeline; do Procházení,
+              mapy ani statistik se nedostane.{' '}
+              <button
+                type="button"
+                onClick={() => setTipMode(false)}
+                disabled={adding}
+                className="text-[var(--color-copper)] hover:underline underline-offset-2"
+              >
+                Zpět na odkaz nebo PDF
+              </button>
+            </p>
+          )}
+          <TipForm tipId={prefill.tip} stay={prefill.stay === true} onDone={onClose} onBusy={setTipBusy} />
+        </div>
+      </Dialog>
+    );
+  }
 
   /* A different link: the old link's or file's progress no longer applies. */
   const editLink = (next: string) => {
@@ -176,6 +219,18 @@ function NewPropertyModal({ prefill, onClose }: { prefill: NewPropertyPrefill; o
           Inzerát, který máme, přidáme do pipeline hned. Nový nejdřív stáhneme z portálu nebo přečteme z PDF —
           obvykle do minuty.
         </p>
+        {/* The third way in (#2722): no ad yet, only what a broker said. */}
+        <button
+          type="button"
+          onClick={() => {
+            if (flow.step.kind !== 'idle') flow.cancel();
+            setTipMode(true);
+          }}
+          disabled={busy}
+          className="mt-3 text-[0.8rem] text-[var(--color-copper)] hover:underline underline-offset-2 disabled:text-[var(--color-ink-4)] disabled:no-underline"
+        >
+          Inzerát ještě není? Přidat tip
+        </button>
       </div>
     </Dialog>
   );

@@ -653,6 +653,18 @@ export interface PipelineShares {
 
 /* A board card = the property_pipeline row joined to its property's display
  * fields (from properties_public) for rendering on the kanban. */
+/* A tip (migration 783, #2722): the account's private note of a property coming
+ * to market before any ad exists. What the board's `tip` column carries. */
+export interface PipelineTip {
+  id: number;
+  category_main: string;
+  category_type: string | null;
+  price_czk: number | null;
+  broker_id: number | null;
+  broker_name: string | null;
+  place_text: string | null;
+}
+
 export interface PipelineBoardCard {
   property_id: number;
   stage_id: number;
@@ -726,6 +738,9 @@ export interface PipelineBoardCard {
    * when none, or when the owner changed it since. */
   edited_by_account_id?: string | null;
   edited_at?: string | null;
+  /* A tip (migration 783): set only while the card's property has no ad yet,
+   * so the card shows the tip in place of the ad it does not have. */
+  tip?: PipelineTip | null;
   /* No image_url and no broker here on purpose. Both are DECORATIONS: they are
    * fetched by lib/hydration keyed on `listing_id` and reach the card through
    * CardHydrationProvider, so nothing on the board's critical path waits for

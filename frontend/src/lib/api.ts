@@ -329,6 +329,10 @@ export const apiPut = <T>(
 export const apiDelete = <T>(path: string, signal?: AbortSignal): Promise<T> =>
   request<T>(path, { method: 'DELETE', signal });
 
+/* Any verb, with `actAs`, for a lazy module's own wrappers (lib/tips), so those
+ * wrappers ship in that module's chunk rather than in the first visit. */
+export { request as apiRequest };
+
 /* GET for bytes (an image an <img> cannot fetch itself, since it sends no JWT). */
 export const apiGetBlob = (
   path: string,

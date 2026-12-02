@@ -246,6 +246,15 @@ North star: a document is an ordinary ad — the eleventh portal `file`, keyed o
       tab has an admin file pick; the property page names the PDF beside its "Soubor" chip (`lib/documents`);
       `advertLink` opens `/dokument/:sha`, which fetches the PDF with the JWT; an admin ends a live file ad with
       "Inzerát skončil" (one call, closes in a day or two). Every new piece is lazy-loaded.
+- [ ] **W5 `feature/pipeline-tip-2722`** (#2722, migration 783, stacked on W3): a tip, a private board card for a
+      property that has no ad yet (operator ruling 2026-12-02). "Nová nemovitost" gains a third way in, "Přidat tip".
+      Only the type is required; deal, price, broker (search or typed), place (suggest or typed) and a note are
+      optional. One route births the ad-less property (`birth_tip_property()`, rule 15's second birth path), writes
+      the tip and adds the card, all in one transaction. The card reads "Tip" and its label opens the tip to edit or
+      delete it. Nothing serves the property and no Health cell counts it; a merge with the ad's property keeps the
+      tip and the card. The board's Sdílení block moved to a lazy chunk to make room in the first visit.
+      Apply migration 783 just before the merge: between the apply and the deploy, Health's curation-sync trigger
+      cell expects 14 and reads 15.
 - [ ] **Next:** W4 #2544 (the building-attachments deletion) · gate #2545 · `file`'s census bless after its first
       week #2546.
 ### Phase U-MERGE-LETTERS: merge mode as one statement of letters (live 2026-10-21 06:10Z, PR #1926 = 3e6a904d)

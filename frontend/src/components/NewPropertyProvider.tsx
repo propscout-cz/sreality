@@ -26,6 +26,8 @@ export interface NewPropertyPrefill {
   stay?: boolean;
   /* The board the card lands on: the share the opener acts through (lib/acting). */
   acting?: PipelineShare | null;
+  /* Open on this tip's form, to edit or delete it (migration 783). */
+  tip?: number;
 }
 
 interface NewPropertyCtx {
