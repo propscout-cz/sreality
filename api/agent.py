@@ -41,7 +41,6 @@ from toolkit import (
     find_comparables_along_axis,
     find_comparables_relaxed,
     find_distribution_outliers,
-    read_floor_plan,
     summarize_listing,
     verify_listing_freshness,
 )
@@ -428,30 +427,6 @@ def _build_tool_registry() -> dict[str, _ToolDef]:
             },
             handler=_handle_compare_listing_images,
         ),
-        "read_floor_plan": _ToolDef(
-            name="read_floor_plan",
-            description=(
-                "Read one operator-supplied attachment (floor plan, "
-                "drawing, or photo) for the current building_run via "
-                "Claude vision. Returns structured headline + room list "
-                "+ layout description so the agent can reason about "
-                "unit boundaries the listing didn't disclose. Only "
-                "valid in a building flow — apartment estimations have "
-                "no attachments. Cached per (attachment_id, model); "
-                "repeat calls within a session are free. The available "
-                "attachment_ids are listed in the initial user message "
-                "under <custom_attachments>."
-            ),
-            input_schema={
-                "type": "object",
-                "properties": {
-                    "attachment_id": {"type": "integer"},
-                    "force_refresh": {"type": "boolean"},
-                },
-                "required": ["attachment_id"],
-            },
-            handler=_handle_read_floor_plan,
-        ),
         "record_estimate": _ToolDef(
             name="record_estimate",
             description=(
@@ -571,10 +546,6 @@ class _LoopState:
     # selection round can attribute "why the agent chose these
     # filters this round" to the immediately preceding reasoning turn.
     last_reasoning: str = ""
-    # Building-flow context: set when the agent is invoked as part of
-    # a per-unit child estimation off a building_runs row. Scopes
-    # read_floor_plan to attachments that belong to this run.
-    building_run_id: int | None = None
     # The estimation_runs.id currently driving the loop; passed through
     # to vision tools so their llm_calls rows attribute correctly.
     estimation_run_id: int | None = None
@@ -601,8 +572,6 @@ def run_agent_estimation(
     estimation_run_id: int,
     special_instructions: str | None = None,
     contextual_text: str | None = None,
-    building_run_id: int | None = None,
-    attachments: list[dict[str, Any]] | None = None,
     subject_condition: dict[str, Any] | None = None,
 ) -> AgentResult:
     """Drive the agent loop. Returns AgentResult with `metadata.stop_reason`.
@@ -620,7 +589,6 @@ def run_agent_estimation(
         llm_client=llm_client,
         target=target,
         base_filters=filters,
-        building_run_id=building_run_id,
         estimation_run_id=estimation_run_id,
         filter_defaults=load_filter_defaults(conn),
     )
@@ -663,7 +631,6 @@ def run_agent_estimation(
             target, filters, purchase_price_czk,
             special_instructions=special_instructions,
             contextual_text=contextual_text,
-            attachments=attachments,
             subject_condition=subject_condition,
         ))])
     ]
@@ -1265,32 +1232,6 @@ def _handle_summarize_listing(
     )
 
 
-def _handle_read_floor_plan(
-    args: dict[str, Any], state: _LoopState,
-) -> dict[str, Any]:
-    if state.building_run_id is None:
-        raise ValueError(
-            "read_floor_plan is only valid in a building flow; this "
-            "estimation has no building_run_id set"
-        )
-    attachment_id = int(args["attachment_id"])
-    from api.attachments import fetch_building_attachment
-    row = fetch_building_attachment(state.conn, attachment_id)
-    if row is None:
-        raise ValueError(f"attachment_id={attachment_id} not found")
-    if row["building_run_id"] != state.building_run_id:
-        raise ValueError(
-            f"attachment_id={attachment_id} does not belong to the "
-            f"current building_run"
-        )
-    return read_floor_plan(
-        state.conn, state.llm_client,
-        attachment_id=attachment_id,
-        force_refresh=bool(args.get("force_refresh", False)),
-        estimation_run_id=state.estimation_run_id,
-    )
-
-
 def _handle_compare_listing_images(
     args: dict[str, Any], state: _LoopState,
 ) -> dict[str, Any]:
@@ -1452,17 +1393,6 @@ def _tool_summary(name: str, result: dict[str, Any]) -> dict[str, Any]:
             "sreality_id_a": data.get("sreality_id_a"),
             "sreality_id_b": data.get("sreality_id_b"),
             "overall_similarity": comp.get("overall_similarity"),
-            "cache_hit": data.get("cache_hit"),
-        }
-    if name == "read_floor_plan":
-        return {
-            "attachment_id": data.get("attachment_id"),
-            "filename": data.get("filename"),
-            "image_kind": data.get("image_kind"),
-            "headline": data.get("headline"),
-            "n_rooms": len(data.get("rooms") or []),
-            "total_area_m2": data.get("total_area_m2"),
-            "confidence": data.get("confidence"),
             "cache_hit": data.get("cache_hit"),
         }
     return {"keys": list(data.keys())[:6]}
@@ -1739,7 +1669,6 @@ def _initial_user_message(
     *,
     special_instructions: str | None = None,
     contextual_text: str | None = None,
-    attachments: list[dict[str, Any]] | None = None,
     subject_condition: dict[str, Any] | None = None,
 ) -> str:
     cond = subject_condition or {}
@@ -1788,20 +1717,6 @@ def _initial_user_message(
             "\n\n<contextual_text>\n"
             + contextual_text.strip()
             + "\n</contextual_text>"
-        )
-    if attachments:
-        listing = "\n".join(
-            f"- id={a['id']} filename={a.get('filename')!r} "
-            f"mime={a.get('mime_type')}"
-            for a in attachments
-        )
-        body += (
-            "\n\n<custom_attachments>\n"
-            "Operator-supplied images on this building_run. Call "
-            "read_floor_plan(attachment_id=...) on any that look "
-            "relevant to the layout BEFORE other tools.\n"
-            + listing
-            + "\n</custom_attachments>"
         )
     return body
 

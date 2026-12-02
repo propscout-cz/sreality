@@ -3775,7 +3775,7 @@ renumber.** Navigate by area:
     stored in R2 under the private `custom-attachments/property/` prefix as uploaded (EXIF intact)
     and served back only through the API — the bucket sends no CORS header; `?w=1080` serves an
     image's display copy, made once under `thumb/w1080/`, never presigned. One module
-    (`api/attachments.py`, the building run's files too; mirrored in `frontend/src/lib/attachments.ts`)
+    (`api/attachments.py`; mirrored in `frontend/src/lib/attachments.ts`)
     admits nothing active and no HEIC, an image by its own header. R2 objects are never deleted (an
     orphan sweep is owed). **Every property-grain operator write (curation here, the
     pipeline in rule #22) carries exactly ONE account, resolved once at the route edge; reads take

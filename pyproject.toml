@@ -64,7 +64,7 @@ api = [
   # `google-generativeai` is deprecated; google-genai is the current SDK.
   "google-genai>=0.3",
   # Required by FastAPI's UploadFile / File() — used by the
-  # /buildings/{id}/attachments endpoint for operator-supplied images.
+  # /properties/{id}/attachments endpoint for a user's files.
   "python-multipart>=0.0.9",
   # Verify Supabase Auth user JWTs (api/dependencies.py verify_jwt). Stdlib has
   # no JWT primitive; PyJWT is the minimal, standard choice. The [crypto] extra
