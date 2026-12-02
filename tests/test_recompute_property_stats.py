@@ -641,7 +641,8 @@ def test_the_settle_statement_reads_the_engine_and_locks_only_what_it_stamps():
 
     flat = " ".join(rps._SETTLE_SQL.split())
     # A property with no ad is never stamped (a tip's, migration 783): nothing to serve.
-    assert ("WHERE p.settled_at IS NULL AND EXISTS (SELECT 1 FROM listings l WHERE l.property_id = p.id) "
+    assert ("WHERE p.settled_at IS NULL AND (EXISTS (SELECT 1 FROM listings l WHERE l.property_id = p.id) "
+            "OR NOT EXISTS (SELECT 1 FROM property_tips t WHERE t.property_id = p.id)) "
             "AND NOT EXISTS") in flat and "LIMIT" not in flat
     assert "p.status" not in flat and "first_seen_at >=" not in flat
     assert (f"AND ((p.first_seen_at <= now() - {CAP_SQL} AND NOT EXISTS (SELECT 1 FROM listings l JOIN autodedup.rt_fp f "

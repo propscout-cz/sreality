@@ -3912,7 +3912,7 @@ renumber.** Navigate by area:
     naming no live share yields an EMPTY identity (fail closed). Every other table — billing,
     estimations, watchdog, presets, notifications, dashboards, the share tables — stays the caller's own. A
     tenant write route declares which account it writes: `tenant_pool.require_acting_account_id`
-    (the eleven tables only, pinned by `tests/api/test_acting_routes_census.py`) or
+    (the twelve tables only, pinned by `tests/api/test_acting_routes_census.py`, which reads a route's own SQL: a write made inside a database function, the tip's `birth_tip_property()`, is outside its sight) or
     `require_account_id` (always the caller's own; 403 under the header — watchdog, presets, the stats
     board, every share-create route: sharing itself; a delegate may not set the owner's collection
     monitoring either). Every write made while acting is stamped in `delegated_edits` (actor user

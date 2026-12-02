@@ -652,9 +652,10 @@ def _drain_dirty(
 # fresh ones and those waiting for the engine. ONE query judges and locks: the row lock lands only
 # on the rows it stamps, never on every candidate; a property a merge, a split or a drain slice's
 # changed rollup holds is skipped (SKIP LOCKED) and taken next pass; the engine's tables are read,
-# never locked. Stamped once: no later change takes it back. A property with no ad is never stamped:
-# there is nothing to serve, and a merge would hand its stamp to an ad the engine has not read yet
-# (`property_identity._CARRY_SETTLED_SQL`; a tip's property, migration 783).
+# never locked. Stamped once: no later change takes it back. A tip's property (migration 783) is not
+# stamped while it has no ad: there is nothing to serve, and a merge would hand its stamp to an ad the
+# engine has not read yet (`property_identity._CARRY_SETTLED_SQL`). Every other ad-less property (one a
+# merge retired before its stamp) is stamped as before, so it leaves `properties_unsettled_idx`.
 _UNREAD_SQL = """NOT EXISTS (SELECT 1 FROM autodedup.rt_fp f
                                             WHERE f.generation = %(generation)s
                                               AND f.listing_id = l.id)"""
@@ -662,7 +663,8 @@ _SETTLE_SQL = f"""
     WITH settled AS (
       SELECT p.id FROM properties p
       WHERE p.settled_at IS NULL
-        AND EXISTS (SELECT 1 FROM listings l WHERE l.property_id = p.id)
+        AND (EXISTS (SELECT 1 FROM listings l WHERE l.property_id = p.id)
+             OR NOT EXISTS (SELECT 1 FROM property_tips t WHERE t.property_id = p.id))
         AND NOT EXISTS (SELECT 1 FROM listings l
                          WHERE l.property_id = p.id
                            AND {_UNREAD_SQL}

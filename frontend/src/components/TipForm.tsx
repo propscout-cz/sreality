@@ -74,6 +74,9 @@ export default function TipForm({
     queryKey: actingKey(actAs, ['tips', tipId]),
     queryFn: () => fetchTip(tipId as number, actAs).then((r) => r.data),
     enabled: tipId != null,
+    /* The form writes back every field it shows, so it never starts from a cached read. */
+    staleTime: 0,
+    gcTime: 0,
   });
   if (tipId != null && !tipQ.data) {
     if (tipQ.error) {

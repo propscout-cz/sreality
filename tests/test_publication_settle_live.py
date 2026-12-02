@@ -106,12 +106,14 @@ def test_a_stored_photo_an_engine_read_and_no_hold_settle_a_fresh_property(cur: 
     assert _settled(cur, pid) == {pid: True}
 
 
-def test_a_property_with_no_ad_is_never_stamped(cur: Any) -> None:
-    """A tip's property (migration 783) has no ad: there is nothing to serve, and a stamp would pass
-    to the ad it later merges with (`_CARRY_SETTLED_SQL`) before the engine read that ad."""
-    bare, ready = _fresh(cur, hours_ago=12), _ready(cur)
+def test_a_property_a_merge_retired_before_its_stamp_is_still_stamped(cur: Any) -> None:
+    """Only a TIP's property waits for an ad (tests/test_783_property_tips_live.py pins that half). Any other
+    property with no ad, as one whose ads a merge took while it was unpublished, is stamped like every
+    candidate, or the stamper's index (`properties_unsettled_idx`) would grow with every re-list."""
+    retired, ready = _fresh(cur, hours_ago=12), _ready(cur)
+    cur.execute("UPDATE properties SET status = 'merged_away' WHERE id = %s", (retired,))
     _settle(cur)
-    assert _settled(cur, bare, ready) == {bare: False, ready: True}
+    assert _settled(cur, retired, ready) == {retired: True, ready: True}
 
 
 def test_a_property_without_photos_at_the_source_waits_for_none(cur: Any) -> None:

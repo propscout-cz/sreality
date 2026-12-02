@@ -274,3 +274,13 @@ def test_the_owner_edits_and_deletes_the_tip_and_the_property_and_card_stay(w: W
     assert w.one("SELECT stage_id FROM property_pipeline WHERE account_id = %s AND property_id = %s",
                  w.people["a_acc"], tip["property_id"]) == _entry(w)
     assert me.delete(f"/pipeline/tips/{tip['id']}").status_code == 404
+
+
+def test_removing_the_card_takes_the_tip_with_it_and_leaves_the_property(w: World) -> None:
+    """A tip is reached only through its card: with the card gone it would be a row nobody can open."""
+    tip = w.tip({"category_main": "byt"})
+    me = w.client(w.people["a"])
+    response = me.delete(f"/pipeline/cards/{tip['property_id']}")
+    assert response.status_code == 200, response.text
+    assert w.one("SELECT count(*) FROM property_tips WHERE id = %s", tip["id"]) == 0
+    assert w.one("SELECT status FROM properties WHERE id = %s", tip["property_id"]) == "active"
