@@ -107,7 +107,7 @@ def test_listing_photo_whitelist_accepts_what_the_writer_mints():
 @pytest.mark.parametrize(
     "key",
     [
-        "custom-attachments/building/1/a.jpg",    # the private uploads sharing the bucket
+        "custom-attachments/property/1/a.jpg",    # the private uploads sharing the bucket
         "thumb/w1080/img/1/2.webp",               # copies are reached through ?w=, never directly
         "backups/x/2026-10-25/a.jpg",
         "img/custom-attachments/1.jpg",           # the namespace is not a free prefix
