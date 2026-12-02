@@ -103,12 +103,12 @@ def test_public_even_when_auth_is_strict(client, monkeypatch):
 @pytest.mark.parametrize(
     "key",
     [
-        "custom-attachments/building/1/abc.pdf",  # operator-private uploads
+        "custom-attachments/property/1/abc.pdf",  # operator-private uploads
         "2872083276/0001.png",                    # wrong extension
         "../etc/passwd",                          # traversal
         "2872083276",                             # no sequence
         "foo/0001.jpg",                           # non-numeric id
-        "img/custom-attachments/building/1.jpg",  # the namespace is not a free prefix
+        "img/custom-attachments/property/1.jpg",  # the namespace is not a free prefix
         "thumb/w1080/img/1/2.webp",               # a copy only through ?w=
     ],
 )
@@ -211,7 +211,7 @@ def test_any_other_width_is_404(client, fake_r2, w):
 
 
 def test_copy_route_still_refuses_private_keys(client):
-    res = client.get("/images/custom-attachments/building/1/abc.pdf?w=1080", follow_redirects=False)
+    res = client.get("/images/custom-attachments/property/1/abc.pdf?w=1080", follow_redirects=False)
     assert res.status_code == 404
 
 

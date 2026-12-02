@@ -30,7 +30,6 @@ from api import sreality_price_map
 from api import tenant_pool
 from api import schemas as s
 from api.building_runs import (
-    assert_editable_for_attachments,
     confirm_units,
     create_building_run,
     get_building_run,
@@ -989,62 +988,6 @@ def patch_building_inputs(
     _: dict = Depends(deps.require_admin),
 ) -> dict[str, Any]:
     return update_building_inputs(conn, building_id, body)
-
-
-@app.post("/buildings/{building_id}/attachments")
-def post_building_attachment(
-    building_id: int,
-    file: UploadFile = File(...),
-    source: str = "ui",
-    conn: Any = Depends(deps.get_db_conn),
-    _: dict = Depends(deps.require_admin),
-) -> dict[str, Any]:
-    row = assert_editable_for_attachments(conn, building_id)
-    uploaded_by = source if source in ("ui", "api", "clickup") else None
-    return attachments_module.insert_building_attachment(
-        conn,
-        building_run_id=row["id"],
-        file=file,
-        uploaded_by=uploaded_by,
-    )
-
-
-@app.get("/buildings/{building_id}/attachments")
-def list_building_attachments(
-    building_id: int,
-    conn: Any = Depends(deps.get_db_conn),
-    _: dict = Depends(deps.require_admin),
-) -> dict[str, Any]:
-    # 404 if the parent doesn't exist; otherwise return rows (may be empty).
-    if get_building_run(conn, building_id) is None:
-        raise HTTPException(status_code=404, detail="building run not found")
-    return {"data": attachments_module.list_building_attachments(conn, building_id)}
-
-
-@app.delete("/buildings/{building_id}/attachments/{attachment_id}")
-def delete_building_attachment(
-    building_id: int,
-    attachment_id: int,
-    conn: Any = Depends(deps.get_db_conn),
-    _: dict = Depends(deps.require_admin),
-) -> dict[str, Any]:
-    assert_editable_for_attachments(conn, building_id)
-    attachments_module.delete_building_attachment(conn, building_id, attachment_id)
-    return {"ok": True}
-
-
-@app.get("/buildings/{building_id}/attachments/{attachment_id}/raw")
-def get_building_attachment_raw(
-    building_id: int,
-    attachment_id: int,
-    conn: Any = Depends(deps.get_db_conn),
-    _: dict = Depends(deps.require_admin),
-) -> Response:
-    """The preview proxy (the bucket is private): cached hard, as every attachment's bytes are,
-    because a row never changes them (without it each `AttachmentCard` mount re-pulled up to 25 MB
-    over two hops)."""
-    return attachments_module.file_response(*attachments_module.building_attachment_bytes(
-        conn, attachment_id, building_run_id=building_id))
 
 
 # --- curation -------------------------------------------------------------
