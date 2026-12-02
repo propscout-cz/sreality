@@ -9,7 +9,8 @@
  * The third way in (#2722): "Přidat tip" swaps the body for the tip form
  * (components/TipForm), for a property that has no ad yet. Opened with
  * `prefill.tip`, the dialog shows that tip's form straight away, to edit or
- * delete it.
+ * delete it. The link and the PDF stay admins-only (ruling 2); any other
+ * signed-in user gets the tip form alone (operator ruling 2026-12-02).
  *
  * Opened from a shared board, the dialog acts through that board's share, so the
  * card lands on the board the operator was looking at. Closing cancels the poll;
@@ -31,6 +32,7 @@ import TipForm from '@/components/TipForm';
 import type { NewPropertyPrefill } from '@/components/NewPropertyProvider';
 import { ActingAs } from '@/lib/acting';
 import { ApiError } from '@/lib/api';
+import { useAuth } from '@/lib/auth';
 import { firstUrl } from '@/lib/pastedLink';
 import { STEP_LABEL, isBusy, useNewPropertyFlow, type NewPropertyStep } from '@/lib/useNewPropertyFlow';
 
@@ -59,8 +61,11 @@ function NewPropertyModal({ prefill, onClose }: { prefill: NewPropertyPrefill; o
   const [text, setText] = useState(prefill.url ?? '');
   /* The file the last drop or pick named, shown in the zone while its run lasts. */
   const [fileName, setFileName] = useState<string | null>(null);
-  /* The third way in: a tip, a property with no ad yet (#2722). Editing one opens straight on it. */
-  const [tipMode, setTipMode] = useState(prefill.tip != null);
+  /* The third way in: a tip, a property with no ad yet (#2722). Editing one opens straight on it,
+     and it is a non-admin's only way in. */
+  const { isAdmin } = useAuth();
+  const [tipChosen, setTipMode] = useState(prefill.tip != null);
+  const tipMode = tipChosen || !isAdmin;
   const [tipBusy, setTipBusy] = useState(false);
   const flow = useNewPropertyFlow({ stay: prefill.stay === true, onDone: onClose });
   const busy = isBusy(flow.step);
@@ -101,15 +106,20 @@ function NewPropertyModal({ prefill, onClose }: { prefill: NewPropertyPrefill; o
           {prefill.tip == null && (
             <p className="mb-3 text-[0.75rem] leading-relaxed text-[var(--color-ink-3)]">
               Nemovitost, která ještě nemá inzerát. Uvidíte ji jen vy a ti, s nimiž sdílíte pipeline; do Procházení,
-              mapy ani statistik se nedostane.{' '}
-              <button
-                type="button"
-                onClick={() => setTipMode(false)}
-                disabled={adding}
-                className="text-[var(--color-copper)] hover:underline underline-offset-2"
-              >
-                Zpět na odkaz nebo PDF
-              </button>
+              mapy ani statistik se nedostane.
+              {isAdmin && (
+                <>
+                  {' '}
+                  <button
+                    type="button"
+                    onClick={() => setTipMode(false)}
+                    disabled={adding}
+                    className="text-[var(--color-copper)] hover:underline underline-offset-2"
+                  >
+                    Zpět na odkaz nebo PDF
+                  </button>
+                </>
+              )}
             </p>
           )}
           <TipForm tipId={prefill.tip} stay={prefill.stay === true} onDone={onClose} onBusy={setTipBusy} />

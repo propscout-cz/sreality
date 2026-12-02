@@ -1,6 +1,6 @@
 """Tips (migration 783, #2722) on the replayed schema, through the real routes logged in as the real `tenant_pool`
 role (the birth refuses any other login): a tip with only its type births a bare property, the tip and a card at
-the entry stage in one transaction; another account reads nothing of it; a board share reads it on the board under
+the entry stage in one transaction; an account at its cap is refused before any birth; another account reads nothing of it; a board share reads it on the board under
 the share rules; the property is never served, never stamped, untouched by the maintenance pass and counted by no
 Health cell; a merge into an ad's property keeps the tip and the card on the ad's property; edit and delete touch
 the tip alone. Runs in CI's migrations lane; every row it commits is deleted on exit."""
@@ -21,6 +21,7 @@ from fastapi.testclient import TestClient  # noqa: E402
 
 from api import dependencies as deps  # noqa: E402
 from api import main as api_main  # noqa: E402
+from api import tips  # noqa: E402
 from tests import test_agent_proposals_live as proposals_live  # noqa: E402
 from tests._live_property import OP, REQUIRED_DB, _advert, _recompute  # noqa: E402
 from tests._tenant_scope import scoped  # noqa: E402
@@ -144,6 +145,20 @@ def test_a_bad_body_births_nothing(w: World) -> None:
     assert me.post("/pipeline/tips", json={"category_main": "byt", "broker_id": -1}).status_code == 422
     assert w.one("SELECT count(*) FROM properties WHERE id > %s AND NOT EXISTS "
                  "(SELECT 1 FROM listings l WHERE l.property_id = properties.id) AND source_count = 0", before) == 0
+
+
+def test_an_account_at_its_cap_is_refused_and_nothing_is_born(w: World, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(tips, "TIPS_PER_ACCOUNT", 2)
+    w.tip({"category_main": "byt"})
+    w.tip({"category_main": "dum"})
+    before = w.svc.execute("SELECT max(id), count(*) FROM properties").fetchone()
+    response = w.client(w.people["a"]).post("/pipeline/tips", json={"category_main": "byt"})
+    assert response.status_code == 409
+    assert response.json()["detail"] == "Máte 2 tipů, víc jich uložit nejde. Smažte ty, které už nepotřebujete."
+    assert w.svc.execute("SELECT max(id), count(*) FROM properties").fetchone() == before
+    assert w.one("SELECT count(*) FROM property_tips WHERE account_id = %s", w.people["a_acc"]) == 2
+    # The cap is per account: another account still adds its own.
+    w.tip({"category_main": "byt"}, key="b")
 
 
 def test_the_birth_refuses_every_login_but_the_pool(w: World) -> None:

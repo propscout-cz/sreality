@@ -26,6 +26,9 @@ from api import schemas as s
 # Rule 15's second birth path; tests/test_recompute_property_stats.py pins this module as its only caller.
 TIP_BIRTH_SQL = "SELECT birth_tip_property()"
 
+# An abuse rail, not a plan limit: any signed-in user may keep tips, and each one births a property for good (rule 3).
+TIPS_PER_ACCOUNT = 500
+
 _FIELDS = ("category_main", "category_type", "price_czk", "broker_id", "broker_name",
            "place_text", "place_level", "place_code", "note")
 _RETURNING = f"RETURNING id, property_id, {', '.join(_FIELDS)}, created_at, updated_at"
@@ -47,6 +50,11 @@ def create_tip(
     try:
         with conn.transaction():
             with conn.cursor() as cur:
+                # Counted before the birth, so a refusal births nothing.
+                cur.execute("SELECT count(*) FROM property_tips WHERE account_id = %s", (account_id,))
+                if cur.fetchone()[0] >= TIPS_PER_ACCOUNT:
+                    raise HTTPException(409, f"Máte {TIPS_PER_ACCOUNT} tipů, víc jich uložit nejde. "
+                                             "Smažte ty, které už nepotřebujete.")
                 cur.execute(TIP_BIRTH_SQL)
                 property_id = int(cur.fetchone()[0])
                 cur.execute(_INSERT_SQL, {**body.model_dump(include=set(_FIELDS)),

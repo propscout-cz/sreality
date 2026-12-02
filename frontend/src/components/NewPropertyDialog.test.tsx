@@ -4,7 +4,8 @@
  * already on the board says so with its stage; an API failure stays inline and
  * never reaches the global toast; the poll survives a transient error, has no
  * cap, and stops on unmount or a changed link; the card lands on the board the
- * dialog was opened from. The provider: admins only, prefilled, lazy, closable.
+ * dialog was opened from. The provider: prefilled, lazy, closable, and open to
+ * a non-admin too, who gets the tip form alone.
  *
  * Polling runs on fake setTimeout (the 2 s beat), advanced explicitly; the
  * provider's own tests stay on real timers for the lazy chunk. */
@@ -468,10 +469,13 @@ describe('<NewPropertyProvider>', () => {
     expectDialogContract({ open: () => fireEvent.click(trigger), trigger });
   });
 
-  it('offers no trigger to a non-admin: the route is admins-only in v1', () => {
+  it('offers a non-admin the trigger too, opening on the tip form alone (the link and the PDF are admins-only)', async () => {
     vi.mocked(auth.useAuth).mockReturnValue({ isAdmin: false } as ReturnType<typeof auth.useAuth>);
     renderProvider();
-    expect(screen.getByText('no trigger')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Open' }));
+    expect(await screen.findByRole('dialog', { name: 'Nová nemovitost · tip' })).toBeInTheDocument();
+    expect(screen.getByLabelText('Typ nemovitosti')).toBeInTheDocument();
+    expect(screen.queryByLabelText('Odkaz na inzerát')).toBeNull();
   });
 
   it('offers no trigger outside the provider', () => {

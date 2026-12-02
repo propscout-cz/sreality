@@ -5,14 +5,14 @@
  *
  * Kept tiny on purpose: Browse and Pipeline are eager imports and the first visit
  * sits just under its gzip budget (scripts/bundle-budget.mjs), so the dialog body is its
- * own chunk, fetched on the first open. Admins only in v1 (ruling 2: the route
- * is `require_admin`): for anyone else the hook answers null and no trigger
- * renders. The value never changes while the dialog opens or closes, so a
- * trigger inside Browse is not re-rendered by it. */
+ * own chunk, fetched on the first open. Every signed-in user gets a trigger: the
+ * dialog itself offers a non-admin the tip alone (#2722, operator ruling
+ * 2026-12-02), since the link and the PDF stay admins-only (ruling 2: their
+ * routes are `require_admin`). The value never changes while the dialog opens
+ * or closes, so a trigger inside Browse is not re-rendered by it. */
 
 import { Suspense, createContext, useContext, useMemo, useState, type ReactNode } from 'react';
 
-import { useAuth } from '@/lib/auth';
 import { lazyChunk } from '@/lib/lazyChunk';
 import { useCloseOnNavigation } from '@/lib/useCloseOnNavigation';
 import type { PipelineShare } from '@/lib/types';
@@ -36,14 +36,13 @@ interface NewPropertyCtx {
 
 const ctx = createContext<NewPropertyCtx | null>(null);
 
-/* Null outside the provider and for a non-admin: the caller renders no trigger. */
+/* Null outside the provider: the caller renders no trigger. */
 export const useNewPropertyDialog = (): NewPropertyCtx | null => useContext(ctx);
 
 export function NewPropertyProvider({ children }: { children: ReactNode }) {
-  const { isAdmin } = useAuth();
   const [prefill, setPrefill] = useState<NewPropertyPrefill | null>(null);
   useCloseOnNavigation(() => setPrefill(null));
-  const value = useMemo(() => (isAdmin ? { open: (p?: NewPropertyPrefill) => setPrefill(p ?? {}) } : null), [isAdmin]);
+  const value = useMemo(() => ({ open: (p?: NewPropertyPrefill) => setPrefill(p ?? {}) }), []);
   return (
     <ctx.Provider value={value}>
       {children}

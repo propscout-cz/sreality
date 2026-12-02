@@ -25,6 +25,7 @@ import type {
 import Pipeline, { boardCollision, planMove } from './Pipeline';
 import type { Collection, PipelineBoardCard, PipelineStage, PropertySource, Tag } from '@/lib/types';
 import * as api from '@/lib/api';
+import * as auth from '@/lib/auth';
 import * as queries from '@/lib/queries';
 import { pipelineKeys, type CityIndexDefinition, type CuratedCity } from '@/lib/queries';
 import { PIPELINE_CLOSED_LANE_WIDTH } from '@/lib/pipelineCardSize';
@@ -71,7 +72,7 @@ vi.mock('@/lib/api', async (importOriginal) => {
   };
 });
 
-/* Only the "Nová nemovitost" provider asks who is signed in (admins only, v1). */
+/* Only the "Nová nemovitost" dialog asks who is signed in: an admin gets the link, the PDF and the tip, anyone else the tip alone. */
 vi.mock('@/lib/auth', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@/lib/auth')>()),
   useAuth: vi.fn(() => ({ isAdmin: true })),
@@ -1796,5 +1797,30 @@ describe('<Pipeline> Nová nemovitost', () => {
     renderWithDialog();
     expect(await screen.findByRole('link', { name: 'Řevnice' })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Tip' })).toBeDisabled();
+  });
+
+  describe('signed in as a non-admin', () => {
+    beforeEach(() => vi.mocked(auth.useAuth).mockReturnValue({ isAdmin: false } as ReturnType<typeof auth.useAuth>));
+    afterEach(() => vi.mocked(auth.useAuth).mockReturnValue({ isAdmin: true } as ReturnType<typeof auth.useAuth>));
+
+    it('offers the header button, which opens the tip form alone', async () => {
+      renderWithDialog();
+      fireEvent.click(await screen.findByRole('button', { name: 'Nová nemovitost' }));
+      const dialog = await screen.findByRole('dialog', { name: 'Nová nemovitost · tip' });
+      expect(within(dialog).getByLabelText('Typ nemovitosti')).toBeInTheDocument();
+      expect(within(dialog).queryByLabelText('Odkaz na inzerát')).toBeNull();
+    });
+
+    it('opens their own tip from its label, to edit it', async () => {
+      vi.mocked(queries.fetchPipelineBoard).mockResolvedValue([CARD_TIP]);
+      vi.mocked(api.apiRequest).mockResolvedValue({ data: { ...CARD_TIP.tip, property_id: 501, place_level: null,
+                                                           place_code: null, note: null } });
+      renderWithDialog();
+      const label = await screen.findByRole('button', { name: 'Tip' });
+      expect(label).toBeEnabled();
+      fireEvent.click(label);
+      expect(await screen.findByRole('dialog', { name: 'Tip' })).toBeInTheDocument();
+      await waitFor(() => expect(api.apiRequest).toHaveBeenCalledWith('/pipeline/tips/9', { actAs: null }));
+    });
   });
 });

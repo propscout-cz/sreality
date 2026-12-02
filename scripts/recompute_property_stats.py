@@ -655,7 +655,10 @@ def _drain_dirty(
 # never locked. Stamped once: no later change takes it back. A tip's property (migration 783) is not
 # stamped while it has no ad: there is nothing to serve, and a merge would hand its stamp to an ad the
 # engine has not read yet (`property_identity._CARRY_SETTLED_SQL`). Every other ad-less property (one a
-# merge retired before its stamp) is stamped as before, so it leaves `properties_unsettled_idx`.
+# merge retired before its stamp) is stamped as before, so it leaves `properties_unsettled_idx`. So is a
+# tip's property once its tip is gone (deleted, or removed with its card): an OPERATOR merge of that
+# leftover with a fresh unpublished property would carry the stamp over. The engine never merges it (no
+# ad to cluster) and no screen shows the leftover, so it is left as is.
 _UNREAD_SQL = """NOT EXISTS (SELECT 1 FROM autodedup.rt_fp f
                                             WHERE f.generation = %(generation)s
                                               AND f.listing_id = l.id)"""

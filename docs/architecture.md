@@ -2538,10 +2538,12 @@ renumber.** Navigate by area:
     `dirty_properties` (rule #20).
     **The second and last way is a tip's property (operator ruling 2026-12-02, spec #2491,
     ticket #2722, migration 783).** A broker often mentions a property before any ad exists, and
-    the operator wants it on the board at once. So `POST /pipeline/tips` (`api/tips.py`) does three
-    things in one tenant transaction: it calls `birth_tip_property()`, writes the `property_tips`
-    row, and adds the card at the entry stage through `api.pipeline.add_card` itself. Why each
-    part is shaped the way it is:
+    the user wants it on the board at once. Any signed-in user may keep tips, not only admins.
+    `POST /pipeline/tips` (`api/tips.py`) does four things in one tenant transaction: it counts
+    the account's tips and refuses with a 409 at `TIPS_PER_ACCOUNT` (500, an abuse limit), calls
+    `birth_tip_property()`, writes the `property_tips` row, and adds the card at the entry stage
+    through `api.pipeline.add_card` itself. The count comes first, so a refusal creates nothing.
+    Why each part is shaped the way it is:
     - *Why a function, and why only the pool may call it.* The tenant role `authenticated` cannot
       insert into `properties`, and PostgREST exposes every function that role may run. So the
       function is SECURITY DEFINER and refuses any login but `tenant_pool` (712's gate): a browser
@@ -2550,8 +2552,8 @@ renumber.** Navigate by area:
       no-ads reset leaves (`is_active=false`, `source_count=0`, no sources, no pointers). So the
       sweep writes nothing to it, and no Health cell counts it as a live property missing from
       Browse. Nothing serves it: every surface places a property by its location ad, and it has none.
-    - *Why it is never published.* `_SETTLE_SQL` stamps only a property that has an ad. Otherwise
-      a merge would hand an early stamp to the ad's property (`_CARRY_SETTLED_SQL`).
+    - *Why it is never published.* `_SETTLE_SQL` does not stamp a tip's property while it has no
+      ad. Otherwise a merge would hand an early stamp to the ad's property (`_CARRY_SETTLED_SQL`).
     - *Why the ad's property survives a merge.* `_LOCK_SET_SQL` treats the first sighting of a
       property with no ad as unknown, and `survivor_of` puts unknown last. So merging a tip's
       property with the ad's property keeps the ad's history, and the tip and its card move across

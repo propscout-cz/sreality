@@ -4,7 +4,9 @@
  * place sends its register unit and a picked broker its id; typed text sends the
  * text alone. Opened off the board, the dialog lands on the board. Opened on a
  * tip, the form reads it, saves it whole and deletes it only after a confirm.
- * Opened from a shared board, every write acts through that share. */
+ * Opened from a shared board, every write acts through that share. An admin
+ * sees all three ways in; anyone else gets the tip form alone, and adds and
+ * edits tips the same way. An account at its cap reads the server's sentence. */
 
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
@@ -12,6 +14,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom';
 
 import * as api from '@/lib/api';
+import * as auth from '@/lib/auth';
 import * as brokers from '@/lib/brokers';
 import { createMutationCache } from '@/lib/mutationCache';
 import * as places from '@/lib/places';
@@ -24,6 +27,10 @@ import type { NewPropertyPrefill } from './NewPropertyProvider';
 vi.mock('@/lib/api', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@/lib/api')>()),
   apiRequest: vi.fn(),
+}));
+vi.mock('@/lib/auth', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/lib/auth')>()),
+  useAuth: vi.fn(),
 }));
 vi.mock('@/lib/brokers', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@/lib/brokers')>()),
@@ -93,7 +100,11 @@ const chooseType = (value: string) => fireEvent.change(screen.getByLabelText('Ty
 const submit = () => fireEvent.click(screen.getByRole('button', { name: 'Přidat tip' }));
 const lastCall = () => vi.mocked(api.apiRequest).mock.calls.at(-1);
 
+const signInAs = (isAdmin: boolean) =>
+  vi.mocked(auth.useAuth).mockReturnValue({ isAdmin } as ReturnType<typeof auth.useAuth>);
+
 beforeEach(() => {
+  signInAs(true);
   vi.mocked(api.apiRequest).mockReset();
   vi.mocked(toast.pushToast).mockClear();
   vi.mocked(places.fetchPlaces).mockReset();
@@ -262,6 +273,57 @@ describe('<NewPropertyDialog> editing a tip', () => {
     vi.mocked(api.apiRequest).mockRejectedValueOnce(new api.ApiError('broker not found', 422, null));
     fireEvent.click(screen.getByRole('button', { name: 'Uložit' }));
     expect(await screen.findByText('broker not found')).toBeInTheDocument();
+    expect(onClose).not.toHaveBeenCalled();
+  });
+});
+
+describe('<NewPropertyDialog> who may use which way in', () => {
+  const FULL = 'Máte 500 tipů, víc jich uložit nejde. Smažte ty, které už nepotřebujete.';
+
+  it('shows an admin all three ways in: the link, the PDF and the tip', () => {
+    renderDialog({ stay: true });
+    expect(screen.getByRole('dialog')).toHaveAccessibleName('Nová nemovitost');
+    expect(screen.getByLabelText('Odkaz na inzerát')).toBeInTheDocument();
+    expect(screen.getByTestId('pdf-drop-zone')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Inzerát ještě není? Přidat tip' })).toBeInTheDocument();
+  });
+
+  it('opens on the tip form alone for anyone else, with no way to the link or the PDF, and adds a tip', async () => {
+    signInAs(false);
+    const { onClose } = renderDialog({ stay: true });
+    expect(screen.getByRole('dialog')).toHaveAccessibleName('Nová nemovitost · tip');
+    expect(screen.queryByLabelText('Odkaz na inzerát')).toBeNull();
+    expect(screen.queryByTestId('pdf-drop-zone')).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Zpět na odkaz nebo PDF' })).toBeNull();
+
+    chooseType('byt');
+    submit();
+
+    await waitFor(() => expect(onClose).toHaveBeenCalled());
+    expect(lastCall()).toEqual([
+      '/pipeline/tips',
+      { method: 'POST', json: { category_main: 'byt', ...NOTHING_ELSE }, actAs: null },
+    ]);
+  });
+
+  it('lets anyone else edit their tip too', async () => {
+    signInAs(false);
+    const { onClose } = renderDialog({ stay: true, tip: 9 });
+    expect(screen.getByRole('dialog')).toHaveAccessibleName('Tip');
+    fireEvent.change(await screen.findByDisplayValue('Volal v pondělí'), { target: { value: 'Volala v úterý' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Uložit' }));
+    await waitFor(() => expect(onClose).toHaveBeenCalled());
+    expect(lastCall()?.[1]).toMatchObject({ method: 'PATCH', json: { note: 'Volala v úterý' } });
+  });
+
+  it('shows the server sentence when the account already holds its 500 tips, and stays open', async () => {
+    signInAs(false);
+    vi.mocked(api.apiRequest).mockRejectedValueOnce(new api.ApiError(FULL, 409, { detail: FULL }));
+    const { onClose } = renderDialog({ stay: true });
+    chooseType('byt');
+    submit();
+    expect(await screen.findByText(FULL)).toBeInTheDocument();
+    expect(screen.getByText('Tip se nepodařilo uložit.')).toBeInTheDocument();
     expect(onClose).not.toHaveBeenCalled();
   });
 });
