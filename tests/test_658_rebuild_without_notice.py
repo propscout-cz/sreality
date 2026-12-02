@@ -29,7 +29,7 @@ def test_the_body_is_649s_less_the_one_statement() -> None:
     assert _statement(S649).count(DEAD) == 1
     assert _statement(SQL) == _statement(S649).replace(DEAD, "", 1)
     assert "drop table if exists browse_list_next" not in _statement(SQL)
-    # A later restatement (750: the eleventh portal's index) builds on this body, so the drop stays gone.
+    # A later restatement (782: the eleventh portal's index) builds on this body, so the drop stays gone.
     assert "drop table if exists browse_list_next" not in _statement(
         latest_definition("rebuild_browse_list").read_text(encoding="utf-8"))
 

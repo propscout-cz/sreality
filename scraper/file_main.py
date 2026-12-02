@@ -8,7 +8,7 @@ R2 `documents/<sha256>.pdf`, upserts its `documents` row and queues the sha256 o
 `listing_detail_queue` (source='file'); the worker's drain reads the document, parses it,
 stores its photos once and writes the ad through `listing_write.write_listings` like any other.
 
-**The index is the `documents` table** (migration 750): one row per uploaded file, `ended_at`
+**The index is the `documents` table** (migration 782): one row per uploaded file, `ended_at`
 set when the operator ends the offer (`POST /documents/{sha}/end`). So rule 3 runs verbatim:
 
   * `walk_category` lists the documents with `ended_at IS NULL` — every one a sighting, handed

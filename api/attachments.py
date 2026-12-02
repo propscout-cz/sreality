@@ -1,9 +1,8 @@
-"""One attachment store: the files a user adds to a property (migration 660), and a building run's.
+"""One attachment store: the files a user adds to a property (migration 660).
 
 A property's files run on the caller's tenant connection, so RLS scopes every read and write; a row's
 account is the acting account the route resolved, its property the merge survivor, its note optional
-(the note must be the property's and the caller's to change). A building run's files keep their own
-table and service-role routes, under the same upload rules. The bytes go to R2 under the private
+(the note must be the property's and the caller's to change). The bytes go to R2 under the private
 `custom-attachments/` prefix and come back only through the API: the bucket is private and sends no
 CORS header. An original is stored as uploaded (EXIF intact); an image's display copy is made on its
 first request under `thumb/w1080/` and served the same way, never presigned. A delete removes the row
@@ -60,10 +59,8 @@ BY_EXTENSION: dict[str, str] = {ext: mime for mime, ext in ALLOWED.items()} | {
 # What an image's header says it is (Pillow's format name); only these are drawn and copied.
 _IMAGE_FORMATS = {"JPEG": "image/jpeg", "MPO": "image/jpeg", "PNG": "image/png",
                   "WEBP": "image/webp", "GIF": "image/gif"}
-# The building flow's vision model reads these.
-BUILDING_TYPES = frozenset({"image/jpeg", "image/png", "image/webp"})
 MAX_BYTES = 25 * 1024 * 1024
-MAX_FILES_PER_NOTE = 20  # a note's, and a building run's
+MAX_FILES_PER_NOTE = 20
 # A property's files with no note are capped too, so no page can fill the bucket.
 MAX_FILES_WITHOUT_NOTE = 100
 # Making a display copy decodes a whole photo; the API is one process.
@@ -76,10 +73,6 @@ _PROJECTION = (
     "CASE WHEN account_id IN (SELECT acting_account_ids()) THEN NULL "
     f"ELSE {party_label('account_id')} END AS owner_email"
 )
-_BUILDING_PROJECTION = (
-    "id, building_run_id, storage_key, filename, mime_type, byte_size, width_px, height_px, "
-    "sha256_hex, uploaded_by, created_at"
-)
 
 _client: image_storage.R2Client | None = None
 
@@ -89,7 +82,6 @@ class Upload(NamedTuple):
     filename: str
     mime: str
     sha256: str
-    size: tuple[int, int] | None  # an image's (width, height)
 
 
 def storage() -> image_storage.R2Client:
@@ -148,8 +140,7 @@ def read_upload(file: UploadFile, allowed: Collection[str] = ALLOWED) -> Upload:
     mime = image[0] if image else resolve_mime(filename, file.content_type)
     if mime is None or mime not in allowed or (image is None and mime.startswith("image/")):
         raise HTTPException(415, f"this file type cannot be attached: {filename}")
-    return Upload(data, filename, mime, file_sha256(data),
-                  (image[1], image[2]) if image else None)
+    return Upload(data, filename, mime, file_sha256(data))
 
 
 def file_response(data: bytes, mime: str, filename: str) -> Response:
@@ -314,85 +305,3 @@ def _to_attachment(row: tuple[Any, ...]) -> dict[str, Any]:
         "owner_email": row[7],
     }
 
-
-# --- a building run's files (service role; the caller has checked the run is editable) -----
-
-
-def insert_building_attachment(
-    conn: "psycopg.Connection", *, building_run_id: int, file: UploadFile,
-    uploaded_by: str | None = None,
-) -> dict[str, Any]:
-    upload = read_upload(file, BUILDING_TYPES)
-    client = storage()
-    with conn.cursor() as cur:
-        cur.execute("SELECT count(*), count(*) FILTER (WHERE sha256_hex = %s) "
-                    "FROM building_run_attachments WHERE building_run_id = %s",
-                    (upload.sha256, building_run_id))
-        total, same = cur.fetchone()
-    if same:
-        raise HTTPException(409, f"{upload.filename} is already attached to this building")
-    if total >= MAX_FILES_PER_NOTE:
-        raise HTTPException(409, f"a building holds at most {MAX_FILES_PER_NOTE} files")
-    key = f"custom-attachments/building/{building_run_id}/{uuid.uuid4().hex}{ALLOWED[upload.mime]}"
-    client.upload_bytes(key, upload.data, upload.mime)
-    width, height = upload.size or (None, None)
-    with conn.cursor() as cur:
-        cur.execute(
-            "INSERT INTO building_run_attachments (building_run_id, storage_key, filename, "
-            "  mime_type, byte_size, width_px, height_px, sha256_hex, uploaded_by) "
-            f"VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s) RETURNING {_BUILDING_PROJECTION}",
-            (building_run_id, key, upload.filename, upload.mime, len(upload.data), width, height,
-             upload.sha256, uploaded_by),
-        )
-        row = cur.fetchone()
-        conn.commit()
-    return _building_row(row)
-
-
-def list_building_attachments(
-    conn: "psycopg.Connection", building_run_id: int,
-) -> list[dict[str, Any]]:
-    with conn.cursor() as cur:
-        cur.execute(f"SELECT {_BUILDING_PROJECTION} FROM building_run_attachments "
-                    "WHERE building_run_id = %s ORDER BY created_at, id", (building_run_id,))
-        return [_building_row(r) for r in cur.fetchall()]
-
-
-def fetch_building_attachment(
-    conn: "psycopg.Connection", attachment_id: int,
-) -> dict[str, Any] | None:
-    with conn.cursor() as cur:
-        cur.execute(f"SELECT {_BUILDING_PROJECTION} FROM building_run_attachments WHERE id = %s",
-                    (attachment_id,))
-        row = cur.fetchone()
-    return _building_row(row) if row else None
-
-
-def delete_building_attachment(
-    conn: "psycopg.Connection", building_run_id: int, attachment_id: int,
-) -> None:
-    """Removes the row; the R2 object stays, as for a property's files."""
-    with conn.cursor() as cur:
-        cur.execute("DELETE FROM building_run_attachments WHERE id = %s AND building_run_id = %s",
-                    (attachment_id, building_run_id))
-        if cur.rowcount == 0:
-            raise HTTPException(404, "attachment not found")
-        conn.commit()
-
-
-def building_attachment_bytes(
-    conn: "psycopg.Connection", attachment_id: int, building_run_id: int | None = None,
-) -> tuple[bytes, str, str]:
-    """(bytes, MIME type, file name) for read_floor_plan and the preview proxy, which names its
-    run (another run's attachment is a 404)."""
-    row = fetch_building_attachment(conn, attachment_id)
-    if row is None or building_run_id not in (None, row["building_run_id"]):
-        raise HTTPException(404, "attachment not found")
-    return storage().download_bytes(row["storage_key"]), row["mime_type"], row["filename"]
-
-
-def _building_row(row: Any) -> dict[str, Any]:
-    keys = [k.strip() for k in _BUILDING_PROJECTION.split(",")]
-    out = dict(zip(keys, row))
-    out["created_at"] = out["created_at"].isoformat() if out["created_at"] is not None else None
-    return out

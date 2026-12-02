@@ -63,7 +63,6 @@ const FEATURE_LABELS: Record<string, string> = {
   refine_skill: 'Skill refiner',
   compare_listing_images: 'Image compare (estimation)',
   extract_building_units: 'Building extraction',
-  read_floor_plan: 'Floor-plan reader',
   [OTHER_KEY]: 'Other',
 };
 

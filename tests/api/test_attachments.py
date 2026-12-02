@@ -312,4 +312,3 @@ def test_the_allowlist_holds_nothing_active_and_no_heic():
     assert not {"text/html", "image/svg+xml", "application/javascript", "text/xml",
                 "image/heic"} & set(at.ALLOWED)
     assert all(ext.startswith(".") for ext in at.BY_EXTENSION)
-    assert at.BUILDING_TYPES <= set(at.ALLOWED)

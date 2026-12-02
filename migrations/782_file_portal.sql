@@ -1,4 +1,4 @@
--- 750_file_portal.sql -- A PROPERTY FROM A FILE, W2 (spec #2491, ticket #2542): the eleventh portal, `file` --
+-- 782_file_portal.sql -- A PROPERTY FROM A FILE, W2 (spec #2491, ticket #2542): the eleventh portal, `file` --
 -- a document an operator uploads (a PDF exposé), one file at a time. ADDITIVE: one table, one row, two nullable
 -- columns and two bodies restated with one line each; nothing is dropped, renamed or rewritten.
 --
@@ -69,13 +69,13 @@ set statement_timeout = '120s';
 do $pre$
 begin
   if md5(pg_get_viewdef('public.browse_projection'::regclass)) not in ('326b352a06c7cd81bd6210aeeee92552', '1d3d4414470e5c97c32f5b3bfaec00de') then
-    raise exception '750 refused: browse_projection is not 748''s body nor this file''s (md5 %)',
+    raise exception '782 refused: browse_projection is not 748''s body nor this file''s (md5 %)',
       md5(pg_get_viewdef('public.browse_projection'::regclass));
   end if;
   if coalesce((select string_agg(md5(p.prosrc), ',') from pg_proc p
                  where p.pronamespace = 'public'::regnamespace and p.proname = 'rebuild_browse_list'), '')
        not in ('5eadd1b0e2e9ff48654ac1d8e892a0cf', 'af01af041c70c33b8ab3be3a773cd87e') then
-    raise exception '750 refused: rebuild_browse_list() is not 658''s body nor this file''s, or has two overloads';
+    raise exception '782 refused: rebuild_browse_list() is not 658''s body nor this file''s, or has two overloads';
   end if;
 end
 $pre$;
@@ -96,7 +96,7 @@ create table if not exists public.documents (
   ended_at               timestamptz
 );
 
-comment on table public.documents is 'Migration 750: the file portal''s index -- one row per document an operator uploaded (POST /listings/ingest/file), keyed on its sha256 (the file ad''s source_id_native). ended_at set = the operator ended the offer: the walk no longer sees it, the drain''s gone verdict closes the ad (rule 3). Written by the API on the service role only.';
+comment on table public.documents is 'Migration 782: the file portal''s index -- one row per document an operator uploaded (POST /listings/ingest/file), keyed on its sha256 (the file ad''s source_id_native). ended_at set = the operator ended the offer: the walk no longer sees it, the drain''s gone verdict closes the ad (rule 3). Written by the API on the service role only.';
 comment on column public.documents.storage_key is 'The private R2 key of the bytes (documents/<sha256>.pdf); served only through GET /documents/{sha}, never presigned.';
 comment on column public.documents.ended_at is 'When the operator ended the offer (POST /documents/{sha}/end); NULL = live. A re-upload of the same bytes clears it.';
 
@@ -120,13 +120,13 @@ insert into public.portals
    split_threshold, operational_limits, operational_limits_updated_by)
 values
   ('file', 'Soubor', 'scraper', null, 55, true, true, null,
-   null, '{"detail_workers": 2, "detail_rate": 2.0, "shared_rate_limiter": true}'::jsonb, 'migration_750_file_portal')
+   null, '{"detail_workers": 2, "detail_rate": 2.0, "shared_rate_limiter": true}'::jsonb, 'migration_782_file_portal')
 on conflict (source) do nothing;
 
 alter table public.properties
   add column if not exists newest_ad_at_file timestamptz;
 
-comment on column public.properties.newest_ad_at_file is 'MS19 (migration 750): first sighting of this property''s newest file ad (an uploaded document), active or not; NULL with none. Written by the rollup.';
+comment on column public.properties.newest_ad_at_file is 'MS19 (migration 782): first sighting of this property''s newest file ad (an uploaded document), active or not; NULL with none. Written by the rollup.';
 
 commit;
 
@@ -143,10 +143,10 @@ begin
   if not exists (select 1 from pg_attribute
                   where attrelid = 'public.properties'::regclass
                     and attname = 'newest_ad_at_file' and not attisdropped) then
-    raise exception '750 refused: properties.newest_ad_at_file is missing (TX1 did not commit)';
+    raise exception '782 refused: properties.newest_ad_at_file is missing (TX1 did not commit)';
   end if;
   if md5(pg_get_viewdef('public.browse_projection'::regclass)) not in ('326b352a06c7cd81bd6210aeeee92552', '1d3d4414470e5c97c32f5b3bfaec00de') then
-    raise exception '750 refused: browse_projection changed since the precondition (md5 %)',
+    raise exception '782 refused: browse_projection changed since the precondition (md5 %)',
       md5(pg_get_viewdef('public.browse_projection'::regclass));
   end if;
   perform set_config('file_portal.pre', jsonb_build_object(
@@ -386,52 +386,52 @@ declare
   v_src text := (select prosrc from pg_proc where oid = to_regprocedure('public.rebuild_browse_list()'));
 begin
   if v_bp <> v_bl then
-    raise exception '750: browse_projection and browse_list column lists differ';
+    raise exception '782: browse_projection and browse_list column lists differ';
   end if;
   if v_bp[array_length(v_bp, 1)] <> 'newest_ad_at_file' then
-    raise exception '750: newest_ad_at_file is not browse_projection''s last column';
+    raise exception '782: newest_ad_at_file is not browse_projection''s last column';
   end if;
   if md5(pg_get_viewdef('public.browse_projection'::regclass)) <> '1d3d4414470e5c97c32f5b3bfaec00de' then
-    raise exception '750 did not land: browse_projection is not this file''s body (md5 %)',
+    raise exception '782 did not land: browse_projection is not this file''s body (md5 %)',
       md5(pg_get_viewdef('public.browse_projection'::regclass));
   end if;
   -- 748's two rules, by their tokens (pg_get_viewdef re-spells the WHERE): the stamp alone, and the consumer rule.
   if pg_get_viewdef('public.browse_projection'::regclass) not like '%settled_at IS NOT NULL%'
      or pg_get_viewdef('public.browse_projection'::regclass) like '%first_seen_at +%'
      or pg_get_viewdef('public.browse_projection'::regclass) not like '%ll.geom IS NOT NULL%' then
-    raise exception '750: browse_projection lost the publication rule (rule 16) or the consumer rule (rule 25)';
+    raise exception '782: browse_projection lost the publication rule (rule 16) or the consumer rule (rule 25)';
   end if;
   if md5(v_src) <> 'af01af041c70c33b8ab3be3a773cd87e'
      or v_src not like '%browse_list_next_newest_ad_at_file_idx on browse_list_next%'
      or v_src not like '%rename to browse_list_newest_ad_at_file_idx%' then
-    raise exception '750 did not land: rebuild_browse_list() is not this file''s body';
+    raise exception '782 did not land: rebuild_browse_list() is not this file''s body';
   end if;
   if (select coalesce(c.relacl::text, '-') || ' ' || coalesce(c.reloptions::text, '-')
         from pg_class c where c.oid = 'public.browse_projection'::regclass) <> (v_pre->>'bp_acl') then
-    raise exception '750: browse_projection ACL or reloptions changed';
+    raise exception '782: browse_projection ACL or reloptions changed';
   end if;
   if (select coalesce(c.relacl::text, '-') from pg_class c
        where c.oid = 'public.browse_list'::regclass) <> (v_pre->>'bl_acl') then
-    raise exception '750: browse_list ACL changed';
+    raise exception '782: browse_list ACL changed';
   end if;
   if (select p.prosecdef::text || ' ' || coalesce(p.proconfig::text, '-') || ' ' || coalesce(p.proacl::text, '-')
         from pg_proc p where p.oid = to_regprocedure('public.rebuild_browse_list()')) <> (v_pre->>'fn') then
-    raise exception '750: rebuild_browse_list() posture or ACL changed';
+    raise exception '782: rebuild_browse_list() posture or ACL changed';
   end if;
   if has_function_privilege('anon', 'public.rebuild_browse_list()', 'execute')
      or has_function_privilege('authenticated', 'public.rebuild_browse_list()', 'execute') then
-    raise exception '750: rebuild_browse_list() is callable by a browser role';
+    raise exception '782: rebuild_browse_list() is callable by a browser role';
   end if;
   if not exists (select 1 from public.portals where source = 'file' and kind = 'scraper') then
-    raise exception '750: the file portals row is missing';
+    raise exception '782: the file portals row is missing';
   end if;
   if not (select relrowsecurity from pg_class where oid = 'public.documents'::regclass) then
-    raise exception '750: documents has no row level security';
+    raise exception '782: documents has no row level security';
   end if;
   if not exists (select 1 from pg_policies
                   where schemaname = 'public' and tablename = 'documents' and policyname = 'documents_read'
                     and cmd = 'SELECT' and roles = '{authenticated}') then
-    raise exception '750: documents has no authenticated read policy';
+    raise exception '782: documents has no authenticated read policy';
   end if;
   if has_table_privilege('anon', 'public.documents', 'select')
      or has_table_privilege('authenticated', 'public.documents', 'insert')
@@ -440,7 +440,7 @@ begin
      or has_column_privilege('authenticated', 'public.documents', 'storage_key', 'select')
      or has_column_privilege('authenticated', 'public.documents', 'uploaded_by_account_id', 'select')
      or not has_column_privilege('authenticated', 'public.documents', 'filename', 'select') then
-    raise exception '750: documents grants are not read-six-columns for authenticated only';
+    raise exception '782: documents grants are not read-six-columns for authenticated only';
   end if;
 end
 $post$;

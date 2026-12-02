@@ -680,26 +680,10 @@ class UpdateBuildingInputsIn(BaseModel):
 
     Allowed only while the row is editable (status in
     pending / extracting / awaiting_input). Once estimation starts the
-    inputs are frozen for audit. Use only to correct text inputs;
-    attachments have their own endpoints.
+    inputs are frozen for audit. Use only to correct text inputs.
     """
     special_instructions: str | None = Field(default=None, max_length=10_000)
     contextual_text: str | None = Field(default=None, max_length=20_000)
-
-
-class BuildingAttachmentOut(BaseModel):
-    """One operator-supplied attachment row on a building_run."""
-    id: int
-    building_run_id: int
-    filename: str
-    mime_type: str
-    byte_size: int
-    width_px: int | None = None
-    height_px: int | None = None
-    storage_key: str
-    sha256_hex: str
-    uploaded_by: str | None = None
-    created_at: str
 
 
 class ConfirmBuildingUnitsIn(BaseModel):

@@ -16,32 +16,22 @@ import { ROUTES } from '@/lib/routes';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   ApiError,
-  deleteBuildingAttachment,
-  fetchBuildingAttachmentBlob,
   getBuilding,
   reExtractBuilding,
   updateBuildingInputs,
-  uploadBuildingAttachment,
 } from '@/lib/api';
 import { fmtAbsolute, fmtArea, fmtCzk } from '@/lib/format';
 import { usePageTitle } from '@/lib/pageTitle';
-import { useBlobUrl } from '@/lib/useBlobUrl';
 import BuildingUnitEditor from '@/components/BuildingUnitEditor';
 import RangeStrip from '@/components/estimation/RangeStrip';
-import Panel, { PanelEmpty, PanelGroup } from '@/components/Panel';
+import Panel, { PanelGroup } from '@/components/Panel';
 import type {
-  BuildingAttachment,
   BuildingChildRun,
   BuildingRun,
   BuildingStatus,
   BuildingUnit,
 } from '@/lib/types';
 
-/* What the building flow's vision model reads, and its caps (api/attachments.py; kept here, not
- * imported from lib/attachments, so this eagerly loaded page does not pull the note picker in). */
-const ATTACHMENT_MIME = ['image/png', 'image/jpeg', 'image/webp'];
-const ATTACHMENT_MAX_BYTES = 25 * 1024 * 1024;
-const ATTACHMENT_MAX_FILES = 20;
 const EDITABLE_STATUSES: ReadonlyArray<BuildingStatus> = [
   'pending', 'extracting', 'awaiting_input',
 ];
@@ -118,7 +108,6 @@ export default function BuildingDetail() {
         <Warnings building={b} />
         <RollupSection building={b} />
         <OperatorInputsSection building={b} onUpdated={onConfirmed} />
-        <AttachmentsSection building={b} onChanged={onConfirmed} />
 
         {b.status === 'awaiting_input' && (
           <div className="flex justify-end">
@@ -671,184 +660,6 @@ function OperatorInputsSection({
         </div>
       )}
     </Panel>
-  );
-}
-
-/* ---------- attachments ---------- */
-
-function AttachmentsSection({
-  building, onChanged,
-}: {
-  building: BuildingRun;
-  onChanged: (next: BuildingRun) => void;
-}) {
-  const editable = EDITABLE_STATUSES.includes(building.status);
-  const headingId = useId();
-  const attachments = building.attachments ?? [];
-  const [error, setError] = useState<string | null>(null);
-  const qc = useQueryClient();
-
-  const refetch = async () => {
-    const next = await getBuilding(building.id);
-    onChanged(next);
-    qc.setQueryData(['building', building.id], next);
-  };
-
-  const uploadMut = useMutation<void, ApiError, FileList>({
-    mutationFn: async (files) => {
-      const list = Array.from(files);
-      for (const f of list) {
-        if (!ATTACHMENT_MIME.includes(f.type)) {
-          throw new ApiError(
-            `${f.name}: unsupported type ${f.type || 'unknown'}`,
-            415, null,
-          );
-        }
-        if (f.size > ATTACHMENT_MAX_BYTES) {
-          throw new ApiError(
-            `${f.name}: ${(f.size / 1024 / 1024).toFixed(1)} MB > 25 MB cap`,
-            413, null,
-          );
-        }
-      }
-      for (const f of list) {
-        await uploadBuildingAttachment(building.id, f);
-      }
-    },
-    onSuccess: async () => {
-      setError(null);
-      await refetch();
-    },
-    onError: (e) => setError(e.message),
-  });
-
-  const deleteMut = useMutation<void, ApiError, number>({
-    mutationFn: async (attachmentId) => {
-      await deleteBuildingAttachment(building.id, attachmentId);
-    },
-    onSuccess: async () => {
-      setError(null);
-      await refetch();
-    },
-    onError: (e) => setError(e.message),
-  });
-
-  const showSection = editable || attachments.length > 0;
-  if (!showSection) return null;
-
-  return (
-    <Panel
-      /* The title's own id still names the upload input below. */
-      title={<span id={headingId}>Attachments</span>}
-      count={attachments.length}
-      note={`max ${ATTACHMENT_MAX_FILES}`}
-    >
-      {attachments.length === 0 && (
-        <PanelEmpty>
-          No attachments yet. Upload floor plans, photos, or technical
-          drawings — the extractor will read them on the next pass.
-        </PanelEmpty>
-      )}
-      {attachments.length > 0 && (
-        <ul className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-3">
-          {attachments.map((a) => (
-            <AttachmentCard
-              key={a.id}
-              buildingId={building.id}
-              attachment={a}
-              onDelete={
-                editable
-                  ? () => deleteMut.mutate(a.id)
-                  : undefined
-              }
-              deleting={deleteMut.isPending}
-            />
-          ))}
-        </ul>
-      )}
-      {editable && (
-        <div>
-          <input
-            type="file"
-            multiple
-            aria-labelledby={headingId}
-            accept={ATTACHMENT_MIME.join(',')}
-            disabled={uploadMut.isPending}
-            onChange={(e) => {
-              if (e.target.files && e.target.files.length > 0) {
-                uploadMut.mutate(e.target.files);
-              }
-              e.target.value = '';
-            }}
-            className="block text-[0.78rem] text-[var(--color-ink-2)] file:mr-2 file:rounded-[var(--radius-sm)] file:border file:border-[var(--color-rule)] file:bg-[var(--color-inset)] file:text-[var(--color-ink)] file:px-3 file:py-1.5 file:text-[0.78rem] file:cursor-pointer hover:file:bg-[var(--color-paper)] disabled:opacity-60"
-          />
-          <p className="mt-1 text-[0.7rem] text-[var(--color-ink-3)]">
-            {uploadMut.isPending
-              ? 'Uploading…'
-              : 'PNG / JPEG / WebP. Up to 20 files, 25 MB each.'}
-          </p>
-        </div>
-      )}
-      {error && (
-        <p className="text-[0.78rem] text-[var(--color-brick)]">{error}</p>
-      )}
-    </Panel>
-  );
-}
-
-function AttachmentCard({
-  buildingId, attachment, onDelete, deleting,
-}: {
-  buildingId: number;
-  attachment: BuildingAttachment;
-  onDelete?: () => void;
-  deleting: boolean;
-}) {
-  const { url: src } = useBlobUrl(
-    () => fetchBuildingAttachmentBlob(buildingId, attachment.id),
-    `${buildingId}:${attachment.id}`,
-  );
-
-  return (
-    <li className="rounded-[var(--radius-sm)] border border-[var(--color-rule)] bg-[var(--color-inset)] overflow-hidden">
-      <div className="aspect-[4/3] bg-[var(--color-paper)] flex items-center justify-center">
-        {src ? (
-          <img
-            src={src}
-            alt={attachment.filename}
-            className="max-h-full max-w-full object-contain"
-          />
-        ) : (
-          <span className="text-[0.7rem] text-[var(--color-ink-3)]">
-            preview…
-          </span>
-        )}
-      </div>
-      <div className="px-3 py-2 flex items-center justify-between gap-2">
-        <div className="min-w-0">
-          <p className="truncate text-[0.78rem] text-[var(--color-ink)]" title={attachment.filename}>
-            {attachment.filename}
-          </p>
-          <p className="text-[0.7rem] text-[var(--color-ink-3)]">
-            {(attachment.byte_size / 1024).toFixed(0)} KB
-            {attachment.width_px && attachment.height_px
-              ? ` · ${attachment.width_px}×${attachment.height_px}`
-              : ''}
-          </p>
-        </div>
-        {onDelete && (
-          <button
-            type="button"
-            onClick={onDelete}
-            disabled={deleting}
-            className="shrink-0 text-[var(--color-ink-3)] hover:text-[var(--color-brick)] disabled:opacity-40 text-sm"
-            aria-label={`Delete ${attachment.filename}`}
-          >
-            ×
-          </button>
-        )}
-      </div>
-    </li>
   );
 }
 

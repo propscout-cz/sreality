@@ -38,7 +38,8 @@ dependencies = [
   # embedded photos, read at drain time, and the upload route's no-text-layer refusal
   # (api/ingest.py). The stdlib has no PDF reader; pypdf is pure Python, BSD-licensed and has
   # no dependencies of its own (Pillow, already above, decodes the photos it hands over).
-  "pypdf>=5",
+  # 6+ because that line caps what a stream may decompress to; 5.x has no such limit.
+  "pypdf>=6",
 ]
 
 [project.optional-dependencies]
@@ -69,7 +70,7 @@ api = [
   # `google-generativeai` is deprecated; google-genai is the current SDK.
   "google-genai>=0.3",
   # Required by FastAPI's UploadFile / File() — used by the
-  # /buildings/{id}/attachments endpoint for operator-supplied images.
+  # /properties/{id}/attachments endpoint for a user's files.
   "python-multipart>=0.0.9",
   # Verify Supabase Auth user JWTs (api/dependencies.py verify_jwt). Stdlib has
   # no JWT primitive; PyJWT is the minimal, standard choice. The [crypto] extra

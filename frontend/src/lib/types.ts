@@ -888,24 +888,6 @@ export interface BuildingRun {
   contextual_text: string | null;
   /* Only present on GET /buildings/{id}, not on the list endpoint. */
   children?: BuildingChildRun[];
-  /* Migration 042 — operator-uploaded images (photos / floor plans /
-   * technical drawings). Only present on the detail endpoint. */
-  attachments?: BuildingAttachment[];
-}
-
-/* Migration 042 — one operator-uploaded image attached to a building_run. */
-export interface BuildingAttachment {
-  id: number;
-  building_run_id: number;
-  filename: string;
-  mime_type: 'image/png' | 'image/jpeg' | 'image/webp';
-  byte_size: number;
-  width_px: number | null;
-  height_px: number | null;
-  storage_key: string;
-  sha256_hex: string;
-  uploaded_by: EstimationSource | null;
-  created_at: string;
 }
 
 export interface CreateBuildingIn {

@@ -2,7 +2,7 @@
 
 588 cannot be edited (rule 1), so it is pinned to the nine portals it shipped with: the first nine
 PORTAL_OPTIONS, in order. A later portal's date arrives in its own migration (web's in 649, file's
-in 750), and tests/test_recompute_property_stats.py checks every code's column against the whole
+in 782), and tests/test_recompute_property_stats.py checks every code's column against the whole
 history."""
 
 from __future__ import annotations
