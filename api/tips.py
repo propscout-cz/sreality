@@ -24,10 +24,11 @@ from api import pipeline
 from api import schemas as s
 
 # Rule 15's second birth path; tests/test_recompute_property_stats.py pins this module as its only caller.
-TIP_BIRTH_SQL = "SELECT birth_tip_property()"
+TIP_BIRTH_SQL = "SELECT birth_tip_property(%s, %s)"
 
-# An abuse rail, not a plan limit: any signed-in user may keep tips, and each one births a property for good (rule 3).
-TIPS_PER_ACCOUNT = 500
+# An abuse rail, not a plan limit, and the operator's to change: any signed-in user may create tips and each one
+# births a property for good (rule 3), so the bound is on tips ever created, not held. Enforced by the function.
+TIP_BIRTHS_PER_ACCOUNT = 2000
 
 _FIELDS = ("category_main", "category_type", "price_czk", "broker_id", "broker_name",
            "place_text", "place_level", "place_code", "note")
@@ -50,18 +51,16 @@ def create_tip(
     try:
         with conn.transaction():
             with conn.cursor() as cur:
-                # Counted before the birth, so a refusal births nothing.
-                cur.execute("SELECT count(*) FROM property_tips WHERE account_id = %s", (account_id,))
-                if cur.fetchone()[0] >= TIPS_PER_ACCOUNT:
-                    raise HTTPException(409, f"Máte {TIPS_PER_ACCOUNT} tipů, víc jich uložit nejde. "
-                                             "Smažte ty, které už nepotřebujete.")
-                cur.execute(TIP_BIRTH_SQL)
+                cur.execute(TIP_BIRTH_SQL, (account_id, TIP_BIRTHS_PER_ACCOUNT))
                 property_id = int(cur.fetchone()[0])
                 cur.execute(_INSERT_SQL, {**body.model_dump(include=set(_FIELDS)),
                                           "account_id": account_id, "property_id": property_id})
                 row = cur.fetchone()
             card = pipeline.add_card(
                 conn, s.AddPipelineCardIn(property_id=property_id), account_id=account_id)
+    except psycopg.errors.ProgramLimitExceeded:
+        raise HTTPException(409, f"Tento účet už založil {TIP_BIRTHS_PER_ACCOUNT} tipů, což je limit. "
+                                 "Další tip založit nejde, ani po smazání starších.")
     except psycopg.errors.ForeignKeyViolation:
         raise HTTPException(422, "broker not found")
     return {"data": {**_to_tip(row), "card": card}}

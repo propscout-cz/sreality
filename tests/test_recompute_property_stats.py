@@ -1843,9 +1843,11 @@ def test_a_property_is_born_two_ways():
     # 092 is the one-off backfill that created the first properties from the ads of the day.
     assert births == ["092_properties_backfill.sql", "783_property_tips.sql"], births
     tip_sql = (migrations / "783_property_tips.sql").read_text(encoding="utf-8")
-    body = tip_sql.split("create or replace function public.birth_tip_property()", 1)[1].split("end $$;", 1)[0]
+    body = tip_sql.split("create or replace function public.birth_tip_property(", 1)[1].split("end $$;", 1)[0]
     assert len(_INSERT_PROPERTIES.findall(tip_sql)) == 1 and _INSERT_PROPERTIES.search(body)
     assert "session_user <> 'tenant_pool'" in body
+    # The lifetime bound sits in the same function, before the insert, so no caller can birth past it.
+    assert body.index("b.born < p_limit") < _INSERT_PROPERTIES.search(body).start()
     defined = [p.name for p in migrations.glob("*.sql")
                if "function public.birth_tip_property" in p.read_text(encoding="utf-8")]
     assert defined == ["783_property_tips.sql"], defined

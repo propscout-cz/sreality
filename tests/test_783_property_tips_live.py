@@ -1,12 +1,13 @@
 """Tips (migration 783, #2722) on the replayed schema, through the real routes logged in as the real `tenant_pool`
 role (the birth refuses any other login): a tip with only its type births a bare property, the tip and a card at
-the entry stage in one transaction; an account at its cap is refused before any birth; another account reads nothing of it; a board share reads it on the board under
+the entry stage in one transaction; an account at its lifetime limit of births is refused; another account reads nothing of it; a board share reads it on the board under
 the share rules; the property is never served, never stamped, untouched by the maintenance pass and counted by no
 Health cell; a merge into an ad's property keeps the tip and the card on the ad's property; edit and delete touch
 the tip alone. Runs in CI's migrations lane; every row it commits is deleted on exit."""
 
 from __future__ import annotations
 
+import threading
 import uuid
 from collections.abc import Callable, Iterator
 from dataclasses import dataclass, field
@@ -76,6 +77,7 @@ def w(svc: psycopg.Connection, people: dict[str, Any], pool_url: str, monkeypatc
         pids = world.born
         accounts = [people[k] for k in ("a_acc", "b_acc", "c_acc")]
         svc.execute("DELETE FROM pipeline_shares WHERE account_id = ANY(%s)", (accounts,))
+        svc.execute("DELETE FROM tip_births WHERE account_id = ANY(%s)", (accounts,))
         svc.execute("DELETE FROM property_tips WHERE property_id = ANY(%s) OR account_id = ANY(%s)", (pids, accounts))
         svc.execute("DELETE FROM property_pipeline_events WHERE property_id = ANY(%s)", (pids,))
         svc.execute("DELETE FROM property_pipeline WHERE property_id = ANY(%s)", (pids,))
@@ -147,25 +149,75 @@ def test_a_bad_body_births_nothing(w: World) -> None:
                  "(SELECT 1 FROM listings l WHERE l.property_id = properties.id) AND source_count = 0", before) == 0
 
 
-def test_an_account_at_its_cap_is_refused_and_nothing_is_born(w: World, monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(tips, "TIPS_PER_ACCOUNT", 2)
-    w.tip({"category_main": "byt"})
+LIMIT_TEXT = "Tento účet už založil 2 tipů, což je limit. Další tip založit nejde, ani po smazání starších."
+
+
+def test_an_account_at_its_lifetime_limit_is_refused_and_nothing_is_born(
+    w: World, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(tips, "TIP_BIRTHS_PER_ACCOUNT", 2)
+    me = w.client(w.people["a"])
+    first = w.tip({"category_main": "byt"})
     w.tip({"category_main": "dum"})
+    # The bound is on tips ever created, not held: deleting one frees no room.
+    assert me.delete(f"/pipeline/tips/{first['id']}").status_code == 200
     before = w.svc.execute("SELECT max(id), count(*) FROM properties").fetchone()
-    response = w.client(w.people["a"]).post("/pipeline/tips", json={"category_main": "byt"})
+    response = me.post("/pipeline/tips", json={"category_main": "byt"})
     assert response.status_code == 409
-    assert response.json()["detail"] == "Máte 2 tipů, víc jich uložit nejde. Smažte ty, které už nepotřebujete."
+    assert response.json()["detail"] == LIMIT_TEXT
     assert w.svc.execute("SELECT max(id), count(*) FROM properties").fetchone() == before
-    assert w.one("SELECT count(*) FROM property_tips WHERE account_id = %s", w.people["a_acc"]) == 2
-    # The cap is per account: another account still adds its own.
+    assert w.one("SELECT born FROM tip_births WHERE account_id = %s", w.people["a_acc"]) == 2
+    # The limit is per account: another account still adds its own.
     w.tip({"category_main": "byt"}, key="b")
 
 
+def test_a_birth_that_rolls_back_is_not_counted(w: World) -> None:
+    me = w.client(w.people["a"])
+    assert me.post("/pipeline/tips", json={"category_main": "byt", "broker_id": -1}).status_code == 422
+    assert w.one("SELECT born FROM tip_births WHERE account_id = %s", w.people["a_acc"]) is None
+
+
+def test_a_delegated_birth_counts_against_the_owner_the_tip_lands_on(w: World) -> None:
+    a, c = w.people["a_acc"], w.people["c_acc"]
+    w.svc.execute("INSERT INTO pipeline_shares (account_id, recipient_account_id, mode) VALUES (%s, %s, 'edit')",
+                  (a, c))
+    w.tip({"category_main": "byt"}, key="c", act_as=a)
+    assert w.one("SELECT born FROM tip_births WHERE account_id = %s", a) == 1
+    assert w.one("SELECT born FROM tip_births WHERE account_id = %s", c) is None
+
+
+def test_two_births_at_the_edge_cannot_both_pass(w: World) -> None:
+    """The counter's conflict path locks the account's row: the second waits, re-reads and is refused."""
+    w.tip({"category_main": "byt"})
+    account = w.people["a_acc"]
+    sql = ("INSERT INTO tip_births AS b (account_id, born) SELECT %s, 1 WHERE 2 >= 1 "
+           "ON CONFLICT (account_id) DO UPDATE SET born = b.born + 1 WHERE b.born < 2 RETURNING b.born")
+    body = w.one("SELECT prosrc FROM pg_proc WHERE proname = 'birth_tip_property'")
+    assert "on conflict (account_id) do update set born = b.born + 1 where b.born < p_limit" in body
+    done: list[Any] = []
+    dsn, password = w.svc.info.dsn, w.svc.info.password
+    with psycopg.connect(dsn, password=password) as first, psycopg.connect(dsn, password=password) as second:
+        assert first.execute(sql, (account,)).fetchone() == (2,)
+        racer = threading.Thread(target=lambda: done.append(second.execute(sql, (account,)).fetchone()))
+        racer.start()
+        racer.join(0.5)
+        assert racer.is_alive(), "the second birth must wait for the first one's row lock"
+        first.commit()
+        racer.join(10)
+        second.commit()
+    assert done == [None]
+    assert w.one("SELECT born FROM tip_births WHERE account_id = %s", account) == 2
+
+
 def test_the_birth_refuses_every_login_but_the_pool(w: World) -> None:
+    call = "SELECT birth_tip_property(%s, 2000)"
     with pytest.raises(psycopg.errors.InsufficientPrivilege):
-        w.svc.execute("SELECT birth_tip_property()")
+        w.svc.execute(call, (w.people["a_acc"],))
     with pytest.raises(psycopg.errors.InsufficientPrivilege), scoped(w.people["a"], method="POST") as conn:
-        conn.execute("SELECT birth_tip_property()")
+        conn.execute(call, (w.people["a_acc"],))
+    # The ledger is closed to the browser role: no policy, no grant.
+    with pytest.raises(psycopg.errors.InsufficientPrivilege), scoped(w.people["a"]) as conn:
+        conn.execute("SELECT born FROM tip_births")
 
 
 def test_another_account_reads_and_touches_nothing_of_the_tip(w: World) -> None:

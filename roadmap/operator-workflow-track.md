@@ -248,7 +248,7 @@ North star: a document is an ordinary ad — the eleventh portal `file`, keyed o
       "Inzerát skončil" (one call, closes in a day or two). Every new piece is lazy-loaded.
 - [ ] **W5 `feature/pipeline-tip-2722`** (#2722, migration 783, stacked on W3): a tip, a private board card for a
       property that has no ad yet (operator ruling 2026-12-02). "Nová nemovitost" gains a third way in, "Přidat tip".
-      Any signed-in user may keep tips, up to 500 per account (a 409 past that). The link and the PDF stay
+      Any signed-in user may create tips, up to 2,000 per account for life (a 409 past that). The link and the PDF stay
       admin-only, so for anyone else the dialog opens on the tip form alone. Only the type is required; deal,
       price, broker (search or typed), place (suggest or typed) and a note are optional. One route births the ad-less property (`birth_tip_property()`, rule 15's second birth path), writes
       the tip and adds the card, all in one transaction. The card reads "Tip" and its label opens the tip to edit or

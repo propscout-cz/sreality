@@ -2539,10 +2539,12 @@ renumber.** Navigate by area:
     **The second and last way is a tip's property (operator ruling 2026-12-02, spec #2491,
     ticket #2722, migration 783).** A broker often mentions a property before any ad exists, and
     the user wants it on the board at once. Any signed-in user may keep tips, not only admins.
-    `POST /pipeline/tips` (`api/tips.py`) does four things in one tenant transaction: it counts
-    the account's tips and refuses with a 409 at `TIPS_PER_ACCOUNT` (500, an abuse limit), calls
-    `birth_tip_property()`, writes the `property_tips` row, and adds the card at the entry stage
-    through `api.pipeline.add_card` itself. The count comes first, so a refusal creates nothing.
+    `POST /pipeline/tips` (`api/tips.py`) does three things in one tenant transaction: it calls
+    `birth_tip_property(account, limit)`, writes the `property_tips` row, and adds the card at the
+    entry stage through `api.pipeline.add_card` itself. The function counts the account's births
+    in `tip_births` and refuses past `TIP_BIRTHS_PER_ACCOUNT` (2,000 for life, an abuse limit the
+    operator may change; a 409). The bound is on tips ever created, not held: a deleted tip leaves
+    its property (rule 3), so a held-tips limit would let one script add dead rows without end.
     Why each part is shaped the way it is:
     - *Why a function, and why only the pool may call it.* The tenant role `authenticated` cannot
       insert into `properties`, and PostgREST exposes every function that role may run. So the

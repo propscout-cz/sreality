@@ -84,24 +84,48 @@ create constraint trigger property_tips_curation_clock
   after insert or update or delete on public.property_tips
   deferrable initially deferred for each row execute function public.bump_curation_clock('board');
 
-create or replace function public.birth_tip_property() returns bigint
+-- THE BIRTH LEDGER: one row per account, the number of tip properties it has ever born. A deleted tip leaves its
+--   property (rule 3), so the bound is on births for life, not on tips held. Account only: it names no property.
+--   No policy and no grant: only the definer function below reads or writes it.
+create table if not exists tip_births (
+  account_id uuid    primary key references accounts(id) on delete cascade,
+  born       integer not null check (born >= 1)
+);
+alter table tip_births enable row level security;
+revoke all on tip_births from public, anon, authenticated;
+comment on table tip_births is
+  'How many tip properties an account has ever born (migration 783, #2722). Written only by '
+  'birth_tip_property(account, limit), which refuses a birth past the limit. An abuse rail, not history.';
+
+create or replace function public.birth_tip_property(p_account uuid, p_limit integer) returns bigint
 language plpgsql security definer set search_path = '' as $$
 declare
   v_id bigint;
+  v_born integer;
 begin
   if session_user <> 'tenant_pool' then
     raise exception 'a tip''s property is born through the API (migration 783)' using errcode = 'insufficient_privilege';
+  end if;
+  -- One atomic statement: the conflict path locks the account's row, so two requests at the edge cannot both pass.
+  insert into public.tip_births as b (account_id, born)
+  select p_account, 1 where p_limit >= 1
+  on conflict (account_id) do update set born = b.born + 1 where b.born < p_limit
+  returning b.born into v_born;
+  if v_born is null then
+    raise exception 'this account has born its % tip properties (migration 783)', p_limit
+      using errcode = 'program_limit_exceeded';
   end if;
   insert into public.properties (is_active, source_count, all_sources, active_sources)
   values (false, 0, array[]::text[], array[]::text[])
   returning id into v_id;
   return v_id;
 end $$;
-revoke all on function public.birth_tip_property() from public, anon, authenticated;
-grant execute on function public.birth_tip_property() to authenticated;
-comment on function public.birth_tip_property() is
+revoke all on function public.birth_tip_property(uuid, integer) from public, anon, authenticated;
+grant execute on function public.birth_tip_property(uuid, integer) to authenticated;
+comment on function public.birth_tip_property(uuid, integer) is
   'Rule 15''s second birth path (migration 783, #2722): a bare property with no ad, for a tip. Called only by '
-  'the tip route (api/tips.py) in the transaction that writes the tip and its card; refuses any login but tenant_pool.';
+  'the tip route (api/tips.py) in the transaction that writes the tip and its card; refuses any login but tenant_pool, '
+  'and any birth past the account''s lifetime limit (tip_births).';
 
 -- 641's body, unchanged, with `tip` appended.
 create or replace view pipeline_board_public
@@ -165,9 +189,15 @@ begin
     raise exception '783: property_tips must carry exactly its board-grade tenant policy';
   end if;
   if has_table_privilege('anon', 'public.property_tips', 'SELECT')
-     or has_function_privilege('anon', 'public.birth_tip_property()', 'EXECUTE')
-     or not has_function_privilege('authenticated', 'public.birth_tip_property()', 'EXECUTE') then
+     or has_function_privilege('anon', 'public.birth_tip_property(uuid, integer)', 'EXECUTE')
+     or not has_function_privilege('authenticated', 'public.birth_tip_property(uuid, integer)', 'EXECUTE') then
     raise exception '783: grants drifted';
+  end if;
+  if not (select relrowsecurity from pg_class where oid = 'public.tip_births'::regclass)
+     or exists (select 1 from pg_policies where schemaname = 'public' and tablename = 'tip_births')
+     or has_table_privilege('authenticated', 'public.tip_births', 'SELECT')
+     or has_table_privilege('anon', 'public.tip_births', 'SELECT') then
+    raise exception '783: tip_births must be closed to every browser role';
   end if;
   if (select count(*) from pg_trigger t
        where t.tgfoid = 'public.bump_curation_clock()'::regprocedure and not t.tgisinternal

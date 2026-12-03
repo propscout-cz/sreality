@@ -6,7 +6,7 @@
  * tip, the form reads it, saves it whole and deletes it only after a confirm.
  * Opened from a shared board, every write acts through that share. An admin
  * sees all three ways in; anyone else gets the tip form alone, and adds and
- * edits tips the same way. An account at its cap reads the server's sentence. */
+ * edits tips the same way. An account at its lifetime limit reads the server's sentence. */
 
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
@@ -278,7 +278,7 @@ describe('<NewPropertyDialog> editing a tip', () => {
 });
 
 describe('<NewPropertyDialog> who may use which way in', () => {
-  const FULL = 'Máte 500 tipů, víc jich uložit nejde. Smažte ty, které už nepotřebujete.';
+  const FULL = 'Tento účet už založil 2000 tipů, což je limit. Další tip založit nejde, ani po smazání starších.';
 
   it('shows an admin all three ways in: the link, the PDF and the tip', () => {
     renderDialog({ stay: true });
@@ -316,7 +316,7 @@ describe('<NewPropertyDialog> who may use which way in', () => {
     expect(lastCall()?.[1]).toMatchObject({ method: 'PATCH', json: { note: 'Volala v úterý' } });
   });
 
-  it('shows the server sentence when the account already holds its 500 tips, and stays open', async () => {
+  it('shows the server sentence when the account has created its limit of tips, and stays open', async () => {
     signInAs(false);
     vi.mocked(api.apiRequest).mockRejectedValueOnce(new api.ApiError(FULL, 409, { detail: FULL }));
     const { onClose } = renderDialog({ stay: true });
