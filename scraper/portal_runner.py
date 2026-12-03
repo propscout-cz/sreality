@@ -198,6 +198,11 @@ class Portal(Protocol):
     #   operator pastes), so its walk sees nothing BY CONSTRUCTION; its units have no
     #   scope and its finished walk nominates every active ad as orphans. The empty-seen
     #   refusal stays for every other portal.
+    # index_is_ours (bool, default False): the index is a table of ours (`file`: the documents the
+    #   operator holds), so a cycle that saw no ad measured an EMPTY index rather than failing to
+    #   read a portal's, and still nominates its orphans (each one's own record decides, rule #3).
+    #   Nothing enters that index without our own write arming the queue, so the worker's
+    #   newest-first probe skips the portal (realtime_worker._probe_sync).
     # coverage_denominator_is_upper_bound: ceskereality; picks the COVERAGE log
     #   level and is written into every by_category entry as declared_is_upper_bound.
 
@@ -527,7 +532,8 @@ def _end_cycle(
         LOG.warning("VERIFY orphans skipped: %d scope group(s) did not reach the end in the cycle from %s",
                     len(short), cycle.anchor.isoformat())
         return end_entry(declared=0, collected=0, reached=False), False
-    if not sum(reached[k] for k in keys) and not getattr(portal, "indexless", False):
+    trusted_empty = getattr(portal, "indexless", False) or getattr(portal, "index_is_ours", False)
+    if not sum(reached[k] for k in keys) and not trusted_empty:
         LOG.warning("VERIFY orphans skipped: the cycle saw no listings")
         return end_entry(declared=0, collected=0, reached=False), False
     try:

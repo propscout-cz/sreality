@@ -286,6 +286,7 @@ const CARRIED_TABLES: readonly SyncTable[] = [
   'property_artifact_links',
   'property_pipeline',
   'property_dismissals',
+  'property_tips',
 ];
 
 /* Read-your-writes after a split or a merge, for the property page, the

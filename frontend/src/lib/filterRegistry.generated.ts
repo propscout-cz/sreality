@@ -1141,6 +1141,11 @@ export const FILTER_REGISTRY: FilterRegistryPayload = {
           "value": "web",
           "label_cs": "Web",
           "label_en": "Web"
+        },
+        {
+          "value": "file",
+          "label_cs": "Soubor",
+          "label_en": "Soubor"
         }
       ],
       "aliases": [],
@@ -1212,6 +1217,11 @@ export const FILTER_REGISTRY: FilterRegistryPayload = {
           "value": "web",
           "label_cs": "Web",
           "label_en": "Web"
+        },
+        {
+          "value": "file",
+          "label_cs": "Soubor",
+          "label_en": "Soubor"
         }
       ],
       "aliases": [],

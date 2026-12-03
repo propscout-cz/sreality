@@ -16,6 +16,7 @@ boundary — verified by reading the emitter, not assumed:
   /collections                 chrome-extension (the save checklist's "Spravovat kolekce")
   /n/:dispatchId               the push lane (api/push_delivery.py): one event's push, `?d=` its delivery
   /notifications               the push lane: a coalesced push, `?d=` its first delivery
+  /dokument/:sha               the file portal (scraper/portal_identity.document_url): a `file` ad's stored source_url
 Widening it past what actually crosses the boundary would make it a second full
 route table to maintain, which is the failure mode it exists to prevent: every
 CROSS_TERRITORY entry must be BUILT off `${APP_BASE_URL}` somewhere in
@@ -144,6 +145,17 @@ def test_the_registry_declares_every_route_a_push_opens() -> None:
     assert registry.get("notificationOpen") == PUSH_EMITTED["notificationOpen"], (
         "ROUTES.notificationOpen moved or went: every push links to /n/{dispatch}. Update "
         "api/push_delivery.py LANDING_PATH and this contract together.")
+
+
+def test_a_file_ads_stored_url_opens_the_spas_document_page() -> None:
+    """A `file` ad stores its URL (rule 21: never rebuilt), so a rename in the SPA would leave every one a dead link."""
+    from urllib.parse import urlsplit
+
+    from scraper.portal_identity import document_url
+
+    pattern = _registry().get("document")
+    assert pattern == "/dokument/:sha", f"ROUTES.document moved or went ({pattern!r}); file ads store /dokument/<sha>"
+    assert _pattern_to_regex(pattern).match(urlsplit(document_url("a" * 64)).path)
 
 
 # The watcher upserts its own registry row inside health_liveness(), so its owner

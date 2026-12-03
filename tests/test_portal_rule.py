@@ -221,11 +221,12 @@ def test_the_broker_lookup_with_the_propertys_status_answers_the_table(
 
 @live
 def test_the_rebuild_builds_one_partial_index_per_portal(conn) -> None:
-    """The one-portal "Newest first" page and count read these (migration 590). A tenth
-    portal is offered only with its line here (tests/test_recompute_property_stats.py).
-    Live, they exist once `rebuild_browse_list()` has run since the portal's migration (649
-    forces no rebuild); in CI's migrations lane test_browse_map_cells_plan.py's fixture
-    commits one earlier in the same job."""
+    """The one-portal "Newest first" page and count read these (migration 590). A later
+    portal is offered only with its line here (tests/test_recompute_property_stats.py): the
+    tenth's from 649, the eleventh's (`file`) from 782. Live, they exist once
+    `rebuild_browse_list()` has run since the portal's migration (neither forces a rebuild);
+    in CI's migrations lane test_browse_map_cells_plan.py's fixture commits one earlier in the
+    same job."""
     with conn.cursor() as cur:
         cur.execute("select indexname, indexdef from pg_indexes where schemaname = 'public' "
                     "and tablename = 'browse_list' and indexname like 'browse_list_newest_ad_at_%'")
@@ -257,7 +258,8 @@ def test_the_projection_and_the_read_model_have_one_shape(conn) -> None:
     assert "asset_id" not in names
     # 590's twelve are one contiguous block in portal order; later columns may follow it (584's
     # recipe appends every new projection column LAST, so the block is not pinned to the end),
-    # and a portal since 590 (`web`, migration 649) has its date among them, in portal order.
+    # and each portal since 590 (`web`, migration 649; `file`, 782) has its date among them, in
+    # portal order.
     at = names.index("all_sources")
     assert names[at:at + 12] == ["all_sources", "active_sources", "source_count",
                                  *(f"newest_ad_at_{p}" for p in _PORTALS[:9])]

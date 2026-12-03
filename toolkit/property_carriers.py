@@ -263,6 +263,9 @@ PROPERTY_CARRIERS: tuple[Carrier, ...] = (
     # One link per (account, property), no `at`: no carry row, so a detach leaves it where it is,
     # and a collision keeps the survivor's link (migration 599).
     CurationTable("property_artifact_links", ("account_id",)),
+    # A tip (migration 783): every row moves, with no carry row, so a split leaves it where it is.
+    # Its own property had no ad, so no split could ever give that property ads back.
+    CurationTable("property_tips"),
     Dispatches(),
     Pipeline(),
     Dismissals(),

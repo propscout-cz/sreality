@@ -85,6 +85,11 @@ _NULLABLE_DEFAULT_ALLOWLIST: dict[str, str] = {
 }
 
 _HANDROLLED_RESOLVER_ALLOWLIST: dict[str, str] = {
+    "api/ingest.py::ingest_file": (
+        "the uploader's account on a `documents` row is provenance only, never a scope: the row and its ad are "
+        "market data on the service-role connection (spec #2491 ruling 2), and an admin with no membership must "
+        "still be able to upload, so no account is a NULL uploader, never a 400"
+    ),
     "api/main.py::post_estimations": (
         "POST /estimations runs on the SERVICE-ROLE connection on purpose (an agent run "
         "can take minutes; tenant_conn would hold one pooler transaction open for all of "

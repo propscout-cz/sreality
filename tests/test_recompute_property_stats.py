@@ -8,6 +8,8 @@ after the migrations apply.
 
 from __future__ import annotations
 
+import inspect
+import re
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
@@ -638,7 +640,10 @@ def test_the_settle_statement_reads_the_engine_and_locks_only_what_it_stamps():
     from toolkit.publication import CAP_SQL
 
     flat = " ".join(rps._SETTLE_SQL.split())
-    assert "WHERE p.settled_at IS NULL AND NOT EXISTS" in flat and "LIMIT" not in flat
+    # A property with no ad is never stamped (a tip's, migration 783): nothing to serve.
+    assert ("WHERE p.settled_at IS NULL AND (EXISTS (SELECT 1 FROM listings l WHERE l.property_id = p.id) "
+            "OR NOT EXISTS (SELECT 1 FROM property_tips t WHERE t.property_id = p.id)) "
+            "AND NOT EXISTS") in flat and "LIMIT" not in flat
     assert "p.status" not in flat and "first_seen_at >=" not in flat
     assert (f"AND ((p.first_seen_at <= now() - {CAP_SQL} AND NOT EXISTS (SELECT 1 FROM listings l JOIN autodedup.rt_fp f "
             f"ON f.generation = %(generation)s AND f.listing_id = l.id WHERE l.property_id = p.id "
@@ -1643,7 +1648,8 @@ def test_a_tenth_portal_is_offered_only_with_its_read_model_lines():
     """MS19 (migration 590): a PORTAL_OPTIONS code is a portal Browse can order by only when
     the latest browse_projection projects its date and the latest rebuild_browse_list builds
     and renames its partial index. With the properties column above, a portal needs all three
-    before it can be offered — the tenth (`web`) got them from migration 649."""
+    before it can be offered — the tenth (`web`) got them from migration 649, the eleventh
+    (`file`) from 782."""
     from tests.migration_defs import latest_definition
     from tests.test_browse_read_path_guardrail import _latest_migration_defining
     from tests.test_location_w3_projection import _columns, _sql
@@ -1810,14 +1816,48 @@ def test_every_recompute_variant_carries_the_whole_statement():
         assert "price_per_m2_source_id" not in sql
 
 
-def test_a_property_is_born_one_way():
-    """One bare INSERT (`scraper.db.NEW_SINGLETONS_SQL`) and the normal recompute: no other
-    runtime code writes a new `properties` row, so no copy of the rollup can drift."""
+_RUNTIME_TREES = ("scraper", "scripts", "toolkit", "api", "autodedup", "location_data")
+_INSERT_PROPERTIES = re.compile(r"insert\s+into\s+(public\.)?properties\b", re.IGNORECASE)
+
+
+def _runtime_files_matching(pattern: re.Pattern[str]) -> list[str]:
     root = Path(__file__).resolve().parent.parent
-    writers = sorted(
+    return sorted(
         str(path.relative_to(root))
-        for top in ("scraper", "scripts", "toolkit", "api", "autodedup", "location_data")
+        for top in _RUNTIME_TREES
         for path in (root / top).rglob("*.py")
-        if "INSERT INTO properties" in path.read_text(encoding="utf-8").replace("\n", " ")
+        if pattern.search(path.read_text(encoding="utf-8"))
     )
-    assert writers == ["scraper/db.py"], writers
+
+
+def test_a_property_is_born_two_ways():
+    """Rule 15: a property is born two ways and no third. (1) The straggler-attach: one bare INSERT
+    (`scraper.db.NEW_SINGLETONS_SQL`) and the normal recompute, so no copy of the rollup can drift.
+    (2) A tip (operator ruling 2026-12-02, #2722): `birth_tip_property()`, defined once by migration
+    783, called only by the tip route (`api/tips.py`, reached only from POST /pipeline/tips)."""
+    assert _runtime_files_matching(_INSERT_PROPERTIES) == ["scraper/db.py"]
+
+    migrations = Path(__file__).resolve().parent.parent / "migrations"
+    births = sorted(p.name for p in migrations.glob("*.sql")
+                    if _INSERT_PROPERTIES.search(p.read_text(encoding="utf-8")))
+    # 092 is the one-off backfill that created the first properties from the ads of the day.
+    assert births == ["092_properties_backfill.sql", "783_property_tips.sql"], births
+    tip_sql = (migrations / "783_property_tips.sql").read_text(encoding="utf-8")
+    body = tip_sql.split("create or replace function public.birth_tip_property(", 1)[1].split("end $$;", 1)[0]
+    assert len(_INSERT_PROPERTIES.findall(tip_sql)) == 1 and _INSERT_PROPERTIES.search(body)
+    assert "session_user <> 'tenant_pool'" in body
+    # The lifetime bound sits in the same function, before the insert, so no caller can birth past it.
+    assert body.index("b.born < p_limit") < _INSERT_PROPERTIES.search(body).start()
+    defined = [p.name for p in migrations.glob("*.sql")
+               if "function public.birth_tip_property" in p.read_text(encoding="utf-8")]
+    assert defined == ["783_property_tips.sql"], defined
+
+    assert _runtime_files_matching(re.compile(r"birth_tip_property")) == ["api/tips.py"]
+    assert _runtime_files_matching(re.compile(r"\bcreate_tip\(")) == ["api/main.py", "api/tips.py"]
+    pytest.importorskip("fastapi")
+    from api import main as api_main
+    from fastapi.routing import APIRoute
+
+    callers = sorted(f"{m} {r.path}" for r in api_main.app.routes if isinstance(r, APIRoute)
+                     for m in r.methods if "create_tip(" in inspect.getsource(r.endpoint))
+    assert callers == ["POST /pipeline/tips"], callers

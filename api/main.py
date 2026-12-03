@@ -24,6 +24,7 @@ from api import ingest as ingest_module
 from api import dismissals as dismissals_module
 from api import pipeline as pipeline_module
 from api import shares as shares_module
+from api import tips as tips_module
 from api import price_stats as price_stats_module
 from api import dependencies as deps
 from api import sreality_price_map
@@ -911,6 +912,38 @@ def get_listings_ingest(
     return ingest_module.ingest_state(conn, source, native_id)
 
 
+@app.post("/listings/ingest/file", response_model=s.IngestState)
+def post_listings_ingest_file(
+    file: UploadFile = File(...),
+    conn: Any = Depends(deps.get_db_conn),
+    claims: dict = Depends(deps.require_admin),
+) -> dict[str, Any]:
+    """An uploaded PDF → the same ingest state (spec #2491): the eleventh portal `file`, keyed on
+    the file's sha256; a PDF without a text layer or a non-PDF is refused, nothing stored."""
+    return ingest_module.ingest_file(conn, file, claims)
+
+
+@app.get("/documents/{sha256}")
+def get_document(
+    sha256: str,
+    conn: Any = Depends(deps.get_db_conn),
+    _: None = Depends(deps.require_token),
+) -> Response:
+    """A `file` ad's page: its PDF as a download, for any signed-in caller (market data)."""
+    return ingest_module.document_response(conn, sha256)
+
+
+@app.post("/documents/{sha256}/end", response_model=s.DocumentEnded)
+def post_document_end(
+    sha256: str,
+    conn: Any = Depends(deps.get_db_conn),
+    _: dict = Depends(deps.require_admin),
+) -> dict[str, Any]:
+    """"Inzerát skončil": the next walk no longer sees the document and the drain's gone step
+    closes its ad within 24-48 h (rule 3); a re-upload of the same file reopens it."""
+    return ingest_module.end_document(conn, sha256)
+
+
 @app.post("/buildings")
 def post_buildings(
     body: s.CreateBuildingIn,
@@ -1399,6 +1432,34 @@ def delete_pipeline_card(
     account_id: uuid.UUID = Depends(tenant_pool.require_acting_account_id),
 ) -> dict[str, Any]:
     return pipeline_module.remove_card(conn, property_id, account_id=account_id)
+
+
+# --- tips (migration 783, #2722): a private card for a property that has no ad yet ---------------
+# Creating one births its property, writes the tip and adds the card in one transaction (api/tips.py);
+# edit and delete are scoped by the table's policy, like a note's.
+
+@app.post("/pipeline/tips")
+def post_pipeline_tip(
+    body: s.CreateTipIn,
+    conn: tenant_pool.TenantConn,
+    account_id: uuid.UUID = Depends(tenant_pool.require_acting_account_id),
+) -> dict[str, Any]:
+    return tips_module.create_tip(conn, body, account_id=account_id)
+
+
+@app.get("/pipeline/tips/{tip_id}")
+def get_pipeline_tip(tip_id: int, conn: tenant_pool.TenantConn) -> dict[str, Any]:
+    return tips_module.get_tip(conn, tip_id)
+
+
+@app.patch("/pipeline/tips/{tip_id}")
+def patch_pipeline_tip(tip_id: int, body: s.UpdateTipIn, conn: tenant_pool.TenantConn) -> dict[str, Any]:
+    return tips_module.update_tip(conn, tip_id, body)
+
+
+@app.delete("/pipeline/tips/{tip_id}")
+def delete_pipeline_tip(tip_id: int, conn: tenant_pool.TenantConn) -> dict[str, Any]:
+    return tips_module.delete_tip(conn, tip_id)
 
 
 # --- pipeline sharing (migration 641) ----------------------------------------

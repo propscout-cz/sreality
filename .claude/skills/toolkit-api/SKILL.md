@@ -279,7 +279,7 @@ Seven auth primitives coexist — five in `api/dependencies.py` over ONE header 
   account without the header, else the owner `acting_account_ids()` grants (`403 "no edit share from that
   account"`): EVERY curation write declares it (`/pipeline/*` writes incl. stages, `POST /collections` `/tags`
   `/properties/{id}/notes` `/attachments` `/dismissals`, `PUT .../artifact-link`), and `tests/api/test_acting_routes_census.py`
-  pins that it writes only the eleven curation tables. `tenant_conn` reads `X-Act-As` (400 unless a uuid) and
+  pins that it writes only the twelve curation tables. `tenant_conn` reads `X-Act-As` (400 unless a uuid) and
   sets it + the method as PostgREST's GUCs (every GET/HEAD runs READ ONLY at `authenticated`'s 8 s, acting or not, as PostgREST does: `bound_read`). Reads take neither dependency, and an UPDATE/DELETE *by id*
   none either (its policy's USING clause is the scope). It replaced three
   postures: notifications' 400, curation's `SYSTEM` fallback (290 has no SYSTEM arm → a 500), pipeline's `None`.

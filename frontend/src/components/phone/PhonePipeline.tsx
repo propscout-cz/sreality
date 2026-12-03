@@ -565,7 +565,8 @@ function PipelinePhoneCard({
   const price = feedPrice(card);
   const priceLabel = price.text ? `${price.text}${price.perMonth ? ' /měs' : ''}` : 'Cena na vyžádání';
   const layout = pipelineLayoutLine(card);
-  const place = card.display_label?.trim() || null;
+  /* A tip (migration 783) has no ad: its place is the operator's own words. */
+  const place = (card.tip ? card.tip.place_text : card.display_label)?.trim() || null;
   const delta = feedDelta(card.total_price_change_pct);
   const days = fmtDaysInStage(daysInStage(card.entered_stage_at));
   const mf = mfYieldLine(card.mf_gross_yield_pct);
@@ -624,7 +625,7 @@ function PipelinePhoneCard({
         <p className="mt-0.5 flex flex-wrap gap-x-2 font-mono text-[11px] tabular-nums text-[var(--color-ink-3)]">
           {days && <span>{days}</span>}
           {mf && <span title={MF_YIELD_TITLE}>{mf}</span>}
-          {!card.is_active && <span>neaktivní</span>}
+          {card.tip ? <span>Tip</span> : !card.is_active && <span>neaktivní</span>}
         </p>
         {!readOnly && (
           <>

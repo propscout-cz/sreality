@@ -328,6 +328,10 @@ export const apiPut = <T>(
 export const apiDelete = <T>(path: string, signal?: AbortSignal): Promise<T> =>
   request<T>(path, { method: 'DELETE', signal });
 
+/* Any verb, with `actAs`, for a lazy module's own wrappers (lib/tips), so those
+ * wrappers ship in that module's chunk rather than in the first visit. */
+export { request as apiRequest };
+
 /* GET for bytes (an image an <img> cannot fetch itself, since it sends no JWT). */
 export const apiGetBlob = (
   path: string,
@@ -547,8 +551,9 @@ export const updateBuildingInputs = (
   });
 
 /* ONE file per multipart POST (the caller fans out for a multi-file pick); the server answers
- * with the row it stored. */
-const uploadFile = <T>(
+ * with the row it stored, or its state: an attachment upload, and a PDF that becomes an ad
+ * (lib/documents `ingestFile`). */
+export const uploadFile = <T>(
   path: string,
   file: File,
   fields: Record<string, string | number | null | undefined> = {},
