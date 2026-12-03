@@ -69,7 +69,7 @@ export function RangeSlider({
         cell
         label={`${baseAria} ${side === 0 ? 'minimum' : 'maximum'} value`}
         value={value[side]}
-        placeholder={String(side === 0 ? bounds.min : bounds.max)}
+        placeholder={side === 0 ? bounds.min : bounds.max}
         min={bounds.min}
         max={bounds.max}
         onChange={(v) => onChange(axis(pair(v)))}
