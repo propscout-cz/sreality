@@ -732,6 +732,12 @@ class IngestQueue(BaseModel):
     given_up: bool
 
 
+class DocumentEnded(BaseModel):
+    """POST /documents/{sha}/end: the document and when the operator ended its offer."""
+    sha256: str
+    ended_at: datetime
+
+
 class IngestState(BaseModel):
     """The ONE answer of POST /listings/ingest and GET /listings/ingest/{source}/{native_id}.
     Market data only: no per-account field may ever join it."""

@@ -82,6 +82,8 @@ _POST_REGISTRY_FAMILIES: dict[str, tuple[str, ...]] = {
     "mmreality": ("identity", "link"),
     # The tenth portal (any other site): keyed on its contact, so all four statements.
     "web": ("identity", "email", "phone", "link"),
+    # The eleventh (an uploaded document): keyed on its contact like web, so all four too.
+    "file": ("identity", "email", "phone", "link"),
 }
 _ALL_FAMILIES = {**_FAMILIES, **_POST_REGISTRY_FAMILIES}
 
@@ -146,7 +148,7 @@ def test_the_generated_statements_are_exactly_the_pre_registry_families() -> Non
     migrated = sum(len(_FAMILIES[s]) for s in _FAMILIES)
     assert migrated == len(PRE_REGISTRY_SQL) == 16
     post = sum(len(_POST_REGISTRY_FAMILIES[s]) for s in _POST_REGISTRY_FAMILIES)
-    assert len(attribution_statements()) == migrated + post == 22
+    assert len(attribution_statements()) == migrated + post == 26
 
 
 def test_the_set_of_statements_that_deviate_is_frozen() -> None:
@@ -266,7 +268,7 @@ def test_registry_order_drives_the_full_sweep_source_scan() -> None:
     """Append-only: the tuple IS the sweep's `source = ANY(...)` scan and its
     per-chunk execution order, so a reorder silently changes both."""
     assert BROKER_SOURCE_NAMES == (
-        "sreality", "idnes", "ceskereality", "realitymix", "remax", "mmreality", "web")
+        "sreality", "idnes", "ceskereality", "realitymix", "remax", "mmreality", "web", "file")
 
 
 def test_fingerprint_keys_reproduce_the_pre_registry_allowlist() -> None:
@@ -279,8 +281,9 @@ def test_fingerprint_keys_reproduce_the_pre_registry_allowlist() -> None:
     in one direction only, and this is that direction: the fingerprint is read off
     `raw["broker"]` for EVERY attributed source, so a new key can only make more
     blocks compare unequal (an extra re-attribution), never fewer. The next
-    assertions make that concrete: only the two portals that own a bare "id" or
-    "agency" write one into their block, so for the rest the slot is a constant None."""
+    assertions make that concrete: only the portals that own a bare "id" (mmreality,
+    web, file) or "agency" (web) write one into their block, so for the rest the slot
+    is a constant None."""
     assert set(BROKER_FINGERPRINT_KEYS) == {
         "account_oid", "broker_id", "id", "name", "email", "phone",
         "agency", "agency_name", "agency_slug", "agency_id"}
@@ -289,7 +292,7 @@ def test_fingerprint_keys_reproduce_the_pre_registry_allowlist() -> None:
     assert set(BROKER_FINGERPRINT_KEYS) == registered
     owners = {c.source for c in BROKER_SOURCES
               if c.block == "broker" and "id" in c.fingerprint_keys()}
-    assert owners == {"mmreality", "web"}
+    assert owners == {"mmreality", "web", "file"}
     assert {c.source for c in BROKER_SOURCES
             if c.block == "broker" and "agency" in c.fingerprint_keys()} == {"web"}
 
@@ -352,6 +355,20 @@ def test_web_keys_on_its_contact_and_captures_the_seller_label() -> None:
     assert "'phone', c.phone" in phone
     assert ("CASE WHEN length(regexp_replace(l.raw_json->'broker'->>'phone', "
             "'[^0-9]', '', 'g')) = 9 THEN '420' ||") in phone
+    assert "bi.source_broker_id_native = (l.raw_json->'broker'->>'id')" in link
+
+
+def test_file_keys_on_its_contact_and_captures_no_firm() -> None:
+    """The eleventh portal's config promises, in the generated SQL: a document names no broker id,
+    so the parser keys the block on the contact it states (email, else phone), the identity, both
+    contact upserts and the link read `raw["broker"]["id"]`, and no firm key is read (the parse
+    reads no seller organisation)."""
+    identity, email, phone, link = (_one("file", k) for k in ("identity", "email", "phone", "link"))
+    assert "INSERT INTO broker_identities" in identity
+    assert "(l.raw_json->'broker'->>'id') AS uid" in identity
+    assert "raw_json->'broker'->>'agency'" not in identity
+    assert "INSERT INTO broker_identity_contacts" in email and "'email', c.email" in email
+    assert "'phone', c.phone" in phone
     assert "bi.source_broker_id_native = (l.raw_json->'broker'->>'id')" in link
 
 

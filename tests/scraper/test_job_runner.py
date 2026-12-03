@@ -1278,13 +1278,38 @@ def _code_only(source: str) -> str:
     return ast.unparse(tree)
 
 
+def _spoken(source: str) -> str:
+    """What the code itself says: its string literals and its own names, one per line. Python's vocabulary is
+    left out: a dunder (`__file__`) and a keyword argument's name (`print(..., file=...)`) belong to the language
+    and the callee, and the eleventh portal is called `file`."""
+    import ast
+
+    tree = ast.parse(_code_only(source))
+    said: list[str] = []
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Constant) and isinstance(node.value, str):
+            said.append(node.value)
+        elif isinstance(node, ast.Name):
+            said.append(node.id)
+        elif isinstance(node, ast.Attribute):
+            said.append(node.attr)
+        elif isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+            said.append(node.name)
+        elif isinstance(node, ast.arg):
+            said.append(node.arg)
+        elif isinstance(node, ast.alias):
+            said.append(node.asname or node.name)
+    return "\n".join(s for s in said if not (s.startswith("__") and s.endswith("__")))
+
+
 def portal_name_problems(sources: Mapping[str, str]) -> list[str]:
-    """A portal's name on letter boundaries (`walk_idnes` and `_web` match, `webhook` does not), code only."""
+    """A portal's name on letter boundaries (`walk_idnes` and `_web` match, `webhook` does not), in what the code
+    says (`_spoken`: no comment, docstring, dunder or keyword-argument name)."""
     from scraper.portal_factory import PORTAL_CLASSES
 
     problems = []
     for path, text in sources.items():
-        code = _code_only(text)
+        code = _spoken(text)
         for source in sorted(PORTAL_CLASSES):
             if re.search(rf"(?<![a-z]){re.escape(source)}(?![a-z])", code, re.IGNORECASE):
                 problems.append(f"{path} names the portal {source!r} (rule 21)")
@@ -1300,8 +1325,11 @@ def test_no_portal_name_in_the_runner_or_registry_code() -> None:
 def test_the_portal_name_census_fires() -> None:
     from scraper.portal_factory import PORTAL_CLASSES
 
-    assert {"web", "idnes", "bazos"} <= set(PORTAL_CLASSES)
+    assert {"web", "idnes", "bazos", "file"} <= set(PORTAL_CLASSES)
     assert portal_name_problems({"x.py": "NAME = 'walk_idnes'\n"})
+    assert portal_name_problems({"x.py": "if source == 'file':\n    pass\n"})
+    assert portal_name_problems({"x.py": "def walk_file():\n    pass\n"})
+    assert portal_name_problems({"x.py": "import sys\nprint('x', file=sys.stderr)\nROOT = __file__\n"}) == []
     assert portal_name_problems({"x.py": "def f():\n    return 'bazos'\n"})
     assert portal_name_problems({"x.py": "SUFFIX = '_web'\n"})
     assert portal_name_problems({"x.py": 'MOD = f"scraper.{source}_main"\nHOOK = "webhook"\n'}) == []

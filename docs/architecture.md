@@ -545,6 +545,44 @@ probe lane (nothing to probe), the Chrome extension (its manifest `matches` are 
 portals' hosts) and the browser's id rules (`frontend/src/lib/portalIds.ts` sends every other
 host to the server).
 
+**Data source (file — any uploaded document, the eleventh portal).** Since 2026-11 (spec #2491,
+ticket #2542, migration 782), a PDF exposé an admin uploads (`POST /listings/ingest/file`) is an ordinary ad:
+`source = 'file'`, keyed on the file's sha256, its `source_url` the document's address in the app
+(`portal_identity.document_url`: `https://app.propscout.cz/dokument/<sha>`, opened through
+`GET /documents/{sha}`, any signed-in user, attachment / nosniff / private). An ordinary portal
+(rule 21): a client (`scraper/file_client.py`, R2 only — no egress, proxy or pacing), a parser
+(`scraper/file_parser.py`), an adapter (`scraper/file_main.py` `FilePortal`), a config row
+(`_DEFAULTS['file']`: one agenda-wide descriptor, `shared_rate_limiter`), a `portals` row, a
+text-only location contract (`contracts/portals/file.yaml`, the five `fl.txt.*` entries), a
+broker row (keyed on the contact, as `web`'s) and the "Soubor" chip. **Upload:** `read_upload`
+with a `{pdf}` set and its 25 MB cap; bytes without a `%PDF-` header are refused ("Soubor není
+PDF."), a PDF with fewer than 40 non-blank characters of text is refused ("PDF nemá textovou
+vrstvu, zatím ho neumíme přečíst.") — both before anything is stored; else the bytes go to R2
+`documents/<sha>.pdf` (private: never a photo key), the `documents` row is upserted (a re-upload
+clears `ended_at`) and the ad is armed through the link route's own `_arm` / `IngestState`.
+**Index:** the `documents` table. The walk (every 6 h, on the job runner: its timeout fits the
+cutoff) lists `ended_at IS NULL` as its seen set and reaches the end, so rule 3 runs verbatim: a live
+document is a sighting, an ended one (`POST /documents/{sha}/end`, "Inzerát skončil") leaves the
+index and its ad is an orphan the cycle's end nominates at VERIFY — even from an empty index
+(`index_is_ours`: the table is ours, so seeing nothing is a measurement) — and the drain's
+`fetch_detail` answers gone for an ended or missing row; the ordinary gone step closes the ad
+24–48 h later. **Parse:** deterministic, pypdf's text layer through the ONE text grammar
+(`text_grammar.parse_text`): title = the metadata title unless it is an editor's file name, else
+the first line, else the file name; description = the text (≤ 10 000 chars); labelled facts from
+"Label: value", "Label<tab>value", and — for a label the grammar knows — a short "Label value" row
+or a label above its value; contacts from the text (`text_phone`, `text_email`). The page the
+drain stages is that text as JSON (`ParsedDocument.staged`), so `scripts/reparse.py` re-derives
+from it (`parse_staged`) without R2. **Photos** (ruling 1, amended): each embedded image the
+byte sniff recognises (else re-encoded to JPEG) with a shorter side ≥ `media.MIN_PHOTO_SIDE_PX`
+(200), once per distinct bytes, is stored by the drain under `doc/<sha>/<n>.jpg` — the one extra
+alternative `LISTING_PHOTO_KEY_RE` carries — and its URL on the open photo route
+(`image_storage.photo_url`: `https://api.propscout.cz/images/doc/<sha>/<n>.jpg`) goes into
+`image_urls`, so the shared image lane downloads, sniffs, pHashes and stores it under
+`img/<listing>/` like any portal's photo. **Not reached:** the probe lane (`index_is_ours`: only
+the upload adds a document, and it arms the queue itself, so `realtime_worker._probed` leaves the
+portal out), the Chrome extension, the browser's id rules (`resolve_url` never names `file`).
+Drains LAST in `REALTIME_SOURCES`.
+
 **Data source (reas.cz sold transactions) — NOT a portal.** This source is not a portal (the
 tenth portal is `web`, above): it is a feed of **registered sales**, and a sale is an account-less external FACT, not a
 listing. Its north star: one row per sale under the sale's own cadastral identity, fetched per
@@ -1858,7 +1896,10 @@ renumber.** Navigate by area:
    unit's (`<portal>/walks/orphans`; it declares no total, so no residual). A portal with NO index declares `indexless = True` (`web`, the tenth portal,
    since 2026-10-21): its one unit has no labels, so no scope, and its walk sees nothing by
    construction — every active `web` ad nothing sighted since the anchor is an orphan (the
-   empty-seen refusal stays for every other portal). The rail:
+   empty-seen refusal stays for every other portal). A portal whose index is a table of ours
+   declares `index_is_ours = True` (`file`, the eleventh, since 2026-11: the `documents` table):
+   its walk does see its live ads, and a cycle that saw none measured an empty index, so it still
+   nominates its orphans — each one's own record decides. The rail:
    `tests/test_nomination_scope_rail_live.py` (every active ad in exactly one scope, on the
    replayed schema). What a finished walk still means: a
    partial walk (`--limit N`, `--max-pages`, a deadline) cannot know which rows it never
@@ -4237,7 +4278,10 @@ renumber.** Navigate by area:
     (bazos — a one-section dispatch proves no orphan); `indexless` (web — its walk sees
     nothing BY CONSTRUCTION, its unit has no scope, so its ads are all orphans nominated with
     no seen set; since 2026-10-22 the slice buffers of ceskereality and realitymix, remax's
-    and maxima's agenda queries and web's own query are the runner's);
+    and maxima's agenda queries and web's own query are the runner's); `index_is_ours` (file —
+    its index is our `documents` table, so an empty walk is a measurement and its cycle still
+    nominates, and the worker's probe skips it: nothing enters that index without our own write
+    arming the queue);
     `coverage_denominator_is_upper_bound` (ceskereality — its declared total is national, wider
     than its kraj slices); `total_is_count` (remax, maxima — the "total" they report is the
     count of what they saw; `False` on `PortalDefaults`), both written into every

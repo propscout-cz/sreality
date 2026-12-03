@@ -73,10 +73,30 @@ def test_image_key_cannot_collide_with_either_legacy_shape():
 
 
 @pytest.mark.parametrize(
-    "key", ["img/443628/226547358.jpg", "2872083276/0001.jpg", "-4671/0009.jpg"]
+    "key", ["img/443628/226547358.jpg", "2872083276/0001.jpg", "-4671/0009.jpg", f"doc/{'ab' * 32}/3.jpg"]
 )
 def test_listing_photo_whitelist_accepts_every_shape_the_bucket_holds(key):
     assert LISTING_PHOTO_KEY_RE.match(key)
+
+
+def test_a_documents_photos_are_listing_photos_and_the_document_itself_never_is():
+    """A `file` ad's photos are served by the open route like any photo; its PDF only by the JWT route."""
+    from scraper.image_storage import document_photo_key, photo_url
+
+    sha = "ab" * 32
+    assert LISTING_PHOTO_KEY_RE.match(document_photo_key(sha, 1))
+    assert photo_url(document_photo_key(sha, 1)) == f"https://api.propscout.cz/images/doc/{sha}/1.jpg"
+    for key in (f"documents/{sha}.pdf", f"doc/{sha}.pdf", f"doc/{sha}/1.pdf", f"doc/{'AB' * 32}/1.jpg",
+                f"doc/{sha[:-1]}/1.jpg", f"doc/{sha}/x.jpg", f"doc/{sha}/1.jpg\n", f"doc/../{sha}/1.jpg"):
+        assert not LISTING_PHOTO_KEY_RE.match(key), key
+
+
+def test_the_transform_and_the_rendition_leave_a_document_photo_url_alone():
+    from scraper.image_storage import RENDITION_NATIVE, rendition_for, with_transform
+
+    url = f"https://api.propscout.cz/images/doc/{'ab' * 32}/2.jpg"
+    assert with_transform(url) == url
+    assert rendition_for(url) == RENDITION_NATIVE
 
 
 def test_listing_photo_whitelist_accepts_what_the_writer_mints():

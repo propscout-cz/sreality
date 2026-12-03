@@ -911,6 +911,38 @@ def get_listings_ingest(
     return ingest_module.ingest_state(conn, source, native_id)
 
 
+@app.post("/listings/ingest/file", response_model=s.IngestState)
+def post_listings_ingest_file(
+    file: UploadFile = File(...),
+    conn: Any = Depends(deps.get_db_conn),
+    claims: dict = Depends(deps.require_admin),
+) -> dict[str, Any]:
+    """An uploaded PDF → the same ingest state (spec #2491): the eleventh portal `file`, keyed on
+    the file's sha256; a PDF without a text layer or a non-PDF is refused, nothing stored."""
+    return ingest_module.ingest_file(conn, file, claims)
+
+
+@app.get("/documents/{sha256}")
+def get_document(
+    sha256: str,
+    conn: Any = Depends(deps.get_db_conn),
+    _: None = Depends(deps.require_token),
+) -> Response:
+    """A `file` ad's page: its PDF as a download, for any signed-in caller (market data)."""
+    return ingest_module.document_response(conn, sha256)
+
+
+@app.post("/documents/{sha256}/end", response_model=s.DocumentEnded)
+def post_document_end(
+    sha256: str,
+    conn: Any = Depends(deps.get_db_conn),
+    _: dict = Depends(deps.require_admin),
+) -> dict[str, Any]:
+    """"Inzerát skončil": the next walk no longer sees the document and the drain's gone step
+    closes its ad within 24-48 h (rule 3); a re-upload of the same file reopens it."""
+    return ingest_module.end_document(conn, sha256)
+
+
 @app.post("/buildings")
 def post_buildings(
     body: s.CreateBuildingIn,

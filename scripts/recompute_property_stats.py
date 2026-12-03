@@ -107,7 +107,7 @@ def _sigterm_to_systemexit(signum: int, frame: Any) -> None:
 STRAGGLER_BATCH = 2000
 _STRAGGLERS_SQL = "SELECT id FROM listings WHERE property_id IS NULL LIMIT %(limit)s"
 
-# MS19: one date per portal Browse offers (`PORTAL_OPTIONS`; migrations 588 and 648 hold the columns), the
+# MS19: one date per portal Browse offers (`PORTAL_OPTIONS`; migrations 588, 649 and 782 hold the columns), the
 # first sighting of the property's newest advert there, active or not. A portal added to the
 # registry fails tests/test_recompute_property_stats.py until a migration gives it its column.
 # The statement below is an f-string that splices these in: a literal brace in it is doubled.

@@ -288,16 +288,16 @@ index walk leaves a consistent partial result.
 The detail-drain writes `scrape_runs` rows too (`run_type='detail'`), but only the **index walk** sets `index_pages>0`, and the portal checks read `run_type='index'` rows alone; the worker writes none (`run_id=None`), so the arms that must see its work read the queue, the completions ledger and listings. The image backfill (`--images-only`) deliberately writes NO `scrape_runs` row — recording it once polluted the old liveness and reconciliation arms with `index_pages=0` noise.
 **The lifecycle around both phases lives in ONE place, `portal_runner.run_phase`** (rule #21; never re-add a per-portal copy): `ended_at` means the phase COMPLETED, so a phase that raises bumps `errors` and deliberately leaves `ended_at` NULL with `by_category` still `[]`: a crashed walk is never a finished walk, nor an end-reached one, even once the API's boot sweep stamps its `ended_at`, so its units' `<portal>/walks/<unit>` cells keep aging against G (the delisting check's `<portal>/stuck` cell is another thing: active ads whose gone verdict waits past its limit). The crash path logs and writes no incident (the signature engine retired in Health wave 3, migration 621): a red workflow run is the `jobs` check's `gh/<stem>` cell with its reason line, a portal raising inside the worker its `lane/<lane>/<portal>` cell. **The crash contract and the jobs check: `references/pipeline-verification.md`.**
 
-## Onboarding a portal — and the tenth, `web` (2026-10-21)
+## Onboarding a portal (`web`, `file`)
 
 A portal is one row per registry, never a branch (the registry list: `docs/architecture.md` § rule 21 and
-`docs/design/new-property-from-link.md` §3.4; its Portal class declares `walk_every_s`/`walk_timeout_s` (`scraper/jobs.py`)). A walk whose `walk_timeout_s` fits `jobs.RUNNER_WALK_TIMEOUT_S` (50 min, #2030) is born on the runner; a longer one fails the waiting-set ratchet (`ORIGINAL_UNTIL_MOVED`, `tests/scraper/test_job_registry.py`) until the cutoff reaches it or the operator rules. Run a new portal's first walk at deploy (a runner `request`): `scraping` judges every portal in `SOURCES` from then, so `<portal>/walks` reads Problem until it walks (web, 2026-10-22).
+`docs/design/new-property-from-link.md` §3.4; its Portal class declares `walk_every_s`/`walk_timeout_s` (`scraper/jobs.py`)). A walk whose `walk_timeout_s` fits `jobs.RUNNER_WALK_TIMEOUT_S` (50 min, #2030) is born on the runner; a longer one fails the waiting-set ratchet (`ORIGINAL_UNTIL_MOVED`, `tests/scraper/test_job_registry.py`) until the cutoff reaches it or the operator rules. Run a new portal's first walk at deploy (a runner `request`): `scraping` judges every portal in `SOURCES` from then, so `<portal>/walks` reads Problem until it walks.
 `web` (`scraper/web_main.py`) is `indexless`: its 6-hourly walk sees
-nothing, reaches the end and nominates every active row as an orphan (its unit has no scope); the worker drains it FIRST;
-its pages go through `scraper/egress.py` (private ranges refused per hop, a wall-clock deadline, a decoded cap). A pasted
-link enters the same queue: `POST /listings/ingest {url}` (admin) resolves it with `portal_identity.resolve_url` and
-enqueues at NEW (a `given_up` row re-armed); `GET /listings/ingest/{source}/{native_id}` answers `refused | held | queued |
-gone | failed`; the API never fetches a page.
+nothing, reaches the end and nominates every active row as an orphan; the worker drains it FIRST;
+its pages go through `scraper/egress.py`. A pasted link enters the same queue: `POST /listings/ingest {url}` (admin,
+`portal_identity.resolve_url`) enqueues at NEW (a `given_up` row re-armed); `GET /listings/ingest/{source}/{native_id}`
+answers `refused | held | queued | gone | failed`; the API never fetches a page. `file`'s index is the `documents`
+table (`index_is_ours`: an empty walk still nominates, the probe skips it); `POST /listings/ingest/file` arms it.
 
 ## The real-time worker (`scraper/realtime_worker.py`)
 

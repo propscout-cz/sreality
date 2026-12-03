@@ -451,7 +451,7 @@ PRICE_CHANGE_WINDOW_OPTIONS: tuple[EnumOption, ...] = (
 
 # Source portals: one per ingesting portal, values = `listings.source` (pinned to
 # PORTAL_CLASSES by tests/toolkit/test_filter_registry.py). Append-only: the order is the
-# `newest_ad_at_<portal>` column order of the read model (migrations 588/590, then 649).
+# `newest_ad_at_<portal>` column order of the read model (migrations 588/590, then 649, 782).
 PORTAL_OPTIONS: tuple[EnumOption, ...] = (
     EnumOption("sreality", "Sreality", "Sreality"),
     EnumOption("bazos", "Bazoš", "Bazoš"),
@@ -464,6 +464,8 @@ PORTAL_OPTIONS: tuple[EnumOption, ...] = (
     EnumOption("realitymix", "RealityMix", "RealityMix"),
     # Any other site, one pasted advert at a time; a card names the advert's own host.
     EnumOption("web", "Web", "Web"),
+    # An uploaded document (a PDF exposé), one file at a time (migration 782).
+    EnumOption("file", "Soubor", "Soubor"),
 )
 
 # The single server-side label source, by `listings` column (the SPA reads the same options through
