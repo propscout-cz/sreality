@@ -274,7 +274,9 @@ class _Ledger:
         return [(lid, pid) for lid, pid in sorted(self.listings.items()) if pid in p["ids"]]
 
     def _lock_set(self, p: Any) -> list[tuple]:
-        return [(pid, self.props[pid], self.first_seen.get(pid, T0))
+        """`_LOCK_SET_SQL`: a property with no ad reads its first sighting as unknown (migration 783)."""
+        held = set(self.listings.values())
+        return [(pid, self.props[pid], self.first_seen.get(pid, T0) if pid in held else None)
                 for pid in sorted(p["ids"]) if pid in self.props]
 
     def _set_ads(self, p: Any) -> list[tuple]:

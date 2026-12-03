@@ -168,7 +168,7 @@ history: `docs/architecture.md` § Architectural rules — read it BEFORE modify
     the condition filter; the derived `listings.{building,apartment}_condition_level` (1..5, NULL unscored) + the `listing_condition_scores`
     cache (keyed `(sreality_id, snapshot_id)`) are written together by `score_listing_condition` in one latest-wins transaction. **Ruling 2026-10-25 (ADR-0007): agents may call a NEW structured photo assessment (facets, cached per photo set, ≤10 properties per run; `docs/design/agent-platform/MVP.md`); the parked levels stay unread and Browse shows no facet until ruled.**
 15. **Multi-portal listings sit behind a thin `properties` parent (migration 091); grouping is out-of-band, never inline at insert (new rows land
-    `property_id` NULL; straggler-attach births a singleton).** Every merge and split goes through ONE chokepoint, `toolkit/property_identity.py`
+    `property_id` NULL; straggler-attach births a singleton; the only other birth is a tip's, `birth_tip_property()`, called by the tip route alone).** Every merge and split goes through ONE chokepoint, `toolkit/property_identity.py`
     (`merge_property_set`; `detach_listings`, one call per split or group undo, never a replay), which refuses a `CategoryClash` over the set's ads, a
     contentless record never counting: sale≠rent, flat≠house, bar sanctioned PAIRS (any two of dům/komerční/pozemek, byt↔komerční), never classes, so
     byt↔dům stays refused. An operator merge rules `same`, a split `different` across letters; an engine merge or `unapply` never rules. A property shows
@@ -198,10 +198,10 @@ history: `docs/architecture.md` § Architectural rules — read it BEFORE modify
     property-anchored operator-state row follows a merge through ONE ordered list, `PROPERTY_CARRIERS` (`toolkit/property_carriers.py`), inside the merge
     transaction, so none orphans onto `merged_away`; every other column naming a property sits in `NOT_CARRIED` with its reason (a census fails on a column
     in neither). A SET/APPEND table = one `CurationTable(...)` line, any other shape one adapter; dismissals lift, never delete (a LIVE deal wins). Each
-    merge records every curation row it moved or folded in `property_merge_carries` (alerts and the artifact link none, so a detach leaves them), which a
+    merge records every curation row it moved or folded in `property_merge_carries` (alerts, the artifact link and tips none, so a detach leaves them), which a
     detach routes back (`route_curation`). A collection share widens reads, never writes (another author's note only when marked `shared`); a pipeline
     share lets its recipient ACT AS the owner (`X-Act-As` → `acting_account_ids()`: the identity is replaced, never unioned), a read share on the board
-    only, an edit share on all eleven curation tables, every delegated write stamped in `delegated_edits`. Writes go through the API (§ rule 18 in
+    only, an edit share on all twelve curation tables, every delegated write stamped in `delegated_edits`. Writes go through the API (§ rule 18 in
     `docs/architecture.md`).
 19. **The scrape is cadence-split: a fast index-walk feeds an async batched detail-drain via `listing_detail_queue`** (migration 105).
     Index-walk (`--index-only`) walks the full index, `portal_runner.reconcile_sightings` (touch + enqueue) + end-gated nomination (rule #3); detail-drain

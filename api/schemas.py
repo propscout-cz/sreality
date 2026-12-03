@@ -432,6 +432,56 @@ class AddPipelineCardIn(BaseModel):
     stage_id: int | None = None
 
 
+# A tip (migration 783, #2722): a private card for a property that has no ad yet. Only the type is required.
+TipCategoryMain = Literal["byt", "dum", "pozemek", "komercni", "ostatni"]
+TipPlaceLevel = Literal["kraj", "okres", "obec", "cast_obce", "ulice", "momc", "adresni_misto"]
+
+
+def _blank_is_none(value: Any) -> Any:
+    if isinstance(value, str):
+        return value.strip() or None
+    return value
+
+
+TipText = Annotated[str | None, BeforeValidator(_blank_is_none)]
+
+
+class _TipFields(BaseModel):
+    category_type: Literal["prodej", "pronajem"] | None = None
+    price_czk: int | None = Field(default=None, gt=0, le=10**12)
+    # Picked from the broker search (its id and name), or typed (a name alone).
+    broker_id: int | None = None
+    broker_name: TipText = Field(default=None, max_length=200)
+    # What the operator typed or picked; a pick adds its register unit, level and code together.
+    place_text: TipText = Field(default=None, max_length=300)
+    place_level: TipPlaceLevel | None = None
+    place_code: int | None = None
+    note: TipText = Field(default=None, max_length=4000)
+
+
+class CreateTipIn(_TipFields):
+    category_main: TipCategoryMain
+
+    @model_validator(mode="after")
+    def _place_whole(self) -> "CreateTipIn":
+        if (self.place_level is None) != (self.place_code is None):
+            raise ValueError("a picked place needs both its level and its code")
+        if self.place_code is not None and self.place_text is None:
+            raise ValueError("a picked place needs its text")
+        return self
+
+
+class UpdateTipIn(_TipFields):
+    # A field sent replaces the stored one (null clears it); a field left out stays. The type can't be cleared.
+    category_main: TipCategoryMain | None = None
+
+    @model_validator(mode="after")
+    def _type_stays(self) -> "UpdateTipIn":
+        if "category_main" in self.model_fields_set and self.category_main is None:
+            raise ValueError("a tip always has a property type")
+        return self
+
+
 class DismissPropertyIn(BaseModel):
     property_id: int
 

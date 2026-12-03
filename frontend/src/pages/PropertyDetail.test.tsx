@@ -810,7 +810,8 @@ describe('<AdvertRedirect> old advert addresses', () => {
     expect(queries.fetchAdvertProperty).not.toHaveBeenCalled();
   });
 
-  it('says in Czech that we lack the advert, and offers to add it with the pasted URL', async () => {
+  it('says in Czech that we lack the advert, and offers an admin to add it with the pasted URL', async () => {
+    vi.mocked(auth.useAuth).mockReturnValue({ isAdmin: true } as ReturnType<typeof auth.useAuth>);
     vi.mocked(queries.fetchAdvertProperty).mockResolvedValue(null);
     openNewProperty.mockClear();
     const url = 'https://reality.bazos.cz/inzerat/196123456/byt.php';
@@ -825,12 +826,20 @@ describe('<AdvertRedirect> old advert addresses', () => {
   });
 
   it('opens the dialog empty when the address carried no URL', async () => {
+    vi.mocked(auth.useAuth).mockReturnValue({ isAdmin: true } as ReturnType<typeof auth.useAuth>);
     vi.mocked(queries.fetchAdvertProperty).mockResolvedValue(null);
     openNewProperty.mockClear();
     renderAt('/listing/bazos/nope');
     fireEvent.click(await screen.findByRole('button', { name: 'Přidat do databáze' }));
     expect(openNewProperty).toHaveBeenCalledWith({});
     expect(screen.queryByRole('link', { name: /Otevřít na portálu/ })).toBeNull();
+  });
+
+  it('offers a non-admin no way to add the advert: adding by link is admins-only', async () => {
+    vi.mocked(queries.fetchAdvertProperty).mockResolvedValue(null);
+    renderAt('/listing/bazos/196123456');
+    expect(await screen.findByRole('heading', { name: 'Tento inzerát v databázi nemáme.' })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Přidat do databáze' })).toBeNull();
   });
 
   it('waits for an advert we hold whose property is not born yet, then lands', async () => {

@@ -2532,9 +2532,41 @@ renumber.** Navigate by area:
     `location_listing_ref_id` is still the one the run read, so a run that races a change writes
     nothing stale (that guard replaced 588's `< repr_since` repair). The job reads only a point:
     a location advert without one keeps the figures of an earlier point (or none) until it gains
-    one. A property is born one way, `scraper.db.NEW_SINGLETONS_SQL`
-    (a bare row linked in the same statement) then that recompute, in the straggler-attach. A
-    linked advert's change reaches its property through `dirty_properties` (rule #20).
+    one. A property is born one of two ways. The usual way is the straggler-attach:
+    `scraper.db.NEW_SINGLETONS_SQL` inserts a bare row and links the ad in the same statement,
+    then that recompute runs. A linked advert's change reaches its property through
+    `dirty_properties` (rule #20).
+    **The second and last way is a tip's property (operator ruling 2026-12-02, spec #2491,
+    ticket #2722, migration 783).** A broker often mentions a property before any ad exists, and
+    the user wants it on the board at once. Any signed-in user may keep tips, not only admins.
+    `POST /pipeline/tips` (`api/tips.py`) does three things in one tenant transaction: it calls
+    `birth_tip_property(account, limit)`, writes the `property_tips` row, and adds the card at the
+    entry stage through `api.pipeline.add_card` itself. The function counts the account's births
+    in `tip_births` and refuses past `TIP_BIRTHS_PER_ACCOUNT` (2,000 for life, an abuse limit the
+    operator may change; a 409). The bound is on tips ever created, not held: a deleted tip leaves
+    its property (rule 3), so a held-tips limit would let one script add dead rows without end.
+    Why each part is shaped the way it is:
+    - *Why a function, and why only the pool may call it.* The tenant role `authenticated` cannot
+      insert into `properties`, and PostgREST exposes every function that role may run. So the
+      function is SECURITY DEFINER and refuses any login but `tenant_pool` (712's gate): a browser
+      cannot birth a property.
+    - *Why the row is born "with no ads".* It is inserted in the exact shape the daily sweep's
+      no-ads reset leaves (`is_active=false`, `source_count=0`, no sources, no pointers). So the
+      sweep writes nothing to it, and no Health cell counts it as a live property missing from
+      Browse. Nothing serves it: every surface places a property by its location ad, and it has none.
+    - *Why it is never published.* `_SETTLE_SQL` does not stamp a tip's property while it has no
+      ad. Otherwise a merge would hand an early stamp to the ad's property (`_CARRY_SETTLED_SQL`).
+    - *Why the ad's property survives a merge.* `_LOCK_SET_SQL` treats the first sighting of a
+      property with no ad as unknown, and `survivor_of` puts unknown last. So merging a tip's
+      property with the ad's property keeps the ad's history, and the tip and its card move across
+      (`property_tips` is an APPEND carrier with no carry row, so a split leaves it in place).
+    - *Why the place stays on the tip (rule 25).* The place is the operator's own text, plus the
+      level and code of a suggestion they picked. It is stored on the tip, never in
+      `listing_location`.
+
+    `tests/test_recompute_property_stats.py::test_a_property_is_born_two_ways` pins both paths and
+    the tip route as the function's only caller; `tests/test_783_property_tips_live.py` proves the
+    rest on the replayed schema.
     **The SPA shows it one way (decision 11): ONE property page, `/property/:propertyId`**
     (`frontend/src/pages/PropertyDetail.tsx`). Its header is the `properties_public` row
     (`PROPERTY_COLS`, pinned to the view by `tests/test_property_page_read_contract.py`) -- the
@@ -3884,7 +3916,7 @@ renumber.** Navigate by area:
     naming no live share yields an EMPTY identity (fail closed). Every other table — billing,
     estimations, watchdog, presets, notifications, dashboards, the share tables — stays the caller's own. A
     tenant write route declares which account it writes: `tenant_pool.require_acting_account_id`
-    (the eleven tables only, pinned by `tests/api/test_acting_routes_census.py`) or
+    (the twelve tables only, pinned by `tests/api/test_acting_routes_census.py`, which reads a route's own SQL: a write made inside a database function, the tip's `birth_tip_property()`, is outside its sight) or
     `require_account_id` (always the caller's own; 403 under the header — watchdog, presets, the stats
     board, every share-create route: sharing itself; a delegate may not set the owner's collection
     monitoring either). Every write made while acting is stamped in `delegated_edits` (actor user

@@ -671,12 +671,12 @@ def test_the_sharing_policies_stay_select_only_and_authenticated_only():
 
 
 # --- acting as the owner (migration 641), pinned ------------------------------
-# A pipeline share lets its recipient ACT AS the owner on exactly the eleven curation tables:
+# A pipeline share lets its recipient ACT AS the owner on exactly the twelve curation tables:
 # their FOR ALL policies read acting_account_ids() (who the caller acts FOR) in USING and WITH
-# CHECK; the three pipeline tables pass `true`, the only ones a READ share reaches (ruling 2). Every other policy keeps current_account_ids() (who the caller IS): billing, estimations,
+# CHECK; the three pipeline tables and the tips (migration 783) pass `true`, the only ones a READ share reaches (ruling 2). Every other policy keeps current_account_ids() (who the caller IS): billing, estimations,
 # watchdog, presets, notifications and the share tables never act (docs/design/pipeline-sharing.md
-# §3.7). A later migration that moves a twelfth policy onto the acting function, or moves one of
-# the eleven back, fails here instead of shipping green. Both share-party policies hide while acting.
+# §3.7). A later migration that moves a thirteenth policy onto the acting function, or moves one of
+# the twelve back, fails here instead of shipping green. Both share-party policies hide while acting.
 _ACTING_POLICIES: dict[str, str] = {
     "collections_tenant_rw": "collections",
     "tags_tenant_rw": "tags",
@@ -689,9 +689,11 @@ _ACTING_POLICIES: dict[str, str] = {
     "property_pipeline_tenant_rw": "property_pipeline",
     "pipeline_stages_tenant_rw": "pipeline_stages",
     "property_pipeline_events_tenant_rw": "property_pipeline_events",
+    "property_tips_tenant_rw": "property_tips",
 }
 _BOARD_POLICIES = frozenset({
     "property_pipeline_tenant_rw", "pipeline_stages_tenant_rw", "property_pipeline_events_tenant_rw",
+    "property_tips_tenant_rw",
 })
 _HIDDEN_WHILE_ACTING = ("collection_shares_party", "pipeline_shares_party", "stats_dashboard_shares_party")
 
@@ -735,7 +737,7 @@ def _final_policy_expressions() -> dict[str, tuple[str, str | None, str | None]]
     return state
 
 
-def test_exactly_the_eleven_curation_policies_act():
+def test_exactly_the_twelve_curation_policies_act():
     state = _final_policy_expressions()
     wrong = []
     for name, table in _ACTING_POLICIES.items():
@@ -753,7 +755,7 @@ def test_exactly_the_eleven_curation_policies_act():
     )
     wrong += [f"  {name}: reads acting_account_ids() but is not a curation policy" for name in strays]
     assert not wrong, (
-        "the acting identity drifted (docs/design/pipeline-sharing.md §3.1, §3.7): the eleven "
+        "the acting identity drifted (docs/design/pipeline-sharing.md §3.1, §3.7): the twelve "
         "curation policies read acting_account_ids(), every other policy current_account_ids():\n"
         + "\n".join(wrong)
     )
@@ -770,8 +772,8 @@ def test_the_share_rows_are_invisible_while_acting():
         )
 
 
-def test_the_eleven_curation_tables_carry_no_other_policy():
-    """Replace, never union: a twelfth permissive policy on a curation table that reads
+def test_the_twelve_curation_tables_carry_no_other_policy():
+    """Replace, never union: a thirteenth permissive policy on a curation table that reads
     current_account_ids() would union the delegate's own rows into the acting view. The only
     others allowed are the four pinned `*_shared_read` arms, whose share rows hide while acting."""
     tables = set(_ACTING_POLICIES.values())

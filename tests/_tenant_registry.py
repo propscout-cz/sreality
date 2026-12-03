@@ -55,6 +55,8 @@ TENANT_TABLES: tuple[str, ...] = (
     "agent_proposal_applies",
     # Migration 713: an account's own daily agent limit; browser roles SELECT only (BROWSER_WRITE_COLUMNS).
     "agent_account_limits",
+    # Migration 783: a tip, a private card for a property that has no ad yet; a board table (read share reads it).
+    "property_tips",
 )
 
 # Tenant tables the browser reads but writes only by these column grants (migration 679, rule 12): the API
@@ -89,6 +91,7 @@ RENAMED_TENANT_TABLES: dict[str, str] = {
 CLOCKED_TABLES: dict[str, str] = {
     "property_pipeline": "board",
     "pipeline_stages": "board",
+    "property_tips": "board",
     "property_dismissals": "dismissals",
     "collections": "collections",
     "collection_properties": "collections",

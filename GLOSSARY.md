@@ -300,6 +300,15 @@ filter: in the pipeline (or in chosen stages), not in chosen stages, or in none 
 pipeline": no pipeline card at any stage, closed ones included).
 _Avoid_: deal, card (alone)
 
+**Tip**:
+A note an account keeps about a property that is coming to market but has no ad yet, usually
+because a broker mentioned it. Only the property type is required. Saving a tip creates a property
+with no ads and puts its pipeline card on the board, labelled "Tip". A tip is private curation,
+never market data: Browse, the map, statistics and watchdogs never show it, and other accounts
+see it only through a pipeline share. When the property's ad arrives and the two properties are
+merged, the tip and its card move onto the ad's property.
+_Avoid_: lead, placeholder, draft property, off-market listing
+
 **Stage**:
 One step of one account's pipeline, drawn as a board column; every account gets its own copy of the default board at signup.
 _Avoid_: fáze (in code), column
