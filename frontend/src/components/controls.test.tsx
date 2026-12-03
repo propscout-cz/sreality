@@ -305,9 +305,64 @@ describe('<DecimalField>', () => {
     expect(type('52', { readOnly: true })).toEqual([]);
   });
 
-  it('in integer mode emits a whole number, a fraction truncated like the filters always did', () => {
+  it('in integer mode emits a whole number, never a cut fraction', () => {
     expect(type('-2', { integer: true })).toEqual([[-2]]);
-    expect(type('2,5', { integer: true })).toEqual([[2]]);
+    expect(type('2,0', { integer: true })).toEqual([[2]]);
+    expect(type('2,5', { integer: true })).toEqual([]);
+  });
+
+  it('reads a point before each three digits as thousands, any other point as the decimal mark', () => {
+    expect(type('20.000')).toEqual([[20_000]]);
+    expect(type('20.000.000')).toEqual([[20_000_000]]);
+    expect(type('-1.234,5')).toEqual([[-1234.5]]);
+    expect(type('7.5')).toEqual([[7.5]]);
+    expect(type('0.125')).toEqual([[0.125]]);
+    expect(type('20.0000')).toEqual([[20]]);
+    expect(type('1.2.3')).toEqual([]);
+  });
+
+  function Held({ init, spy, onSubmit, ...box }: { init: number | null; spy?: (n: number | null) => void; onSubmit?: () => void } & Partial<Parameters<typeof DecimalField>[0]>) {
+    const [v, setV] = useState(init);
+    return (
+      <form onSubmit={(e) => { e.preventDefault(); onSubmit?.(); }}>
+        <DecimalField label="Plocha" value={v} onChange={(n) => { spy?.(n); setV(n); }} {...box} />
+        <button type="submit">Save</button>
+        <button type="button" onClick={() => setV(null)}>clear</button>
+      </form>
+    );
+  }
+
+  it.each([['1e3', false], ['1.2.3', false], ['12 m', false], ['2,7', true]] as const)(
+    'gives the old value back for %j, whatever its readable start, and refuses the next submit once', async (text, integer) => {
+      const user = userEvent.setup();
+      const [onSubmit, spy] = [vi.fn(), vi.fn()];
+      render(<Held init={50} integer={integer} spy={spy} onSubmit={onSubmit} />);
+      const box = screen.getByRole<HTMLInputElement>('textbox', { name: 'Plocha' });
+      await user.clear(box);
+      await user.type(box, `${text}{Enter}`);
+      expect(box).toHaveValue('50');
+      expect(spy).toHaveBeenLastCalledWith(50);
+      expect(box.validationMessage).toBe(`“${text}” is not a ${integer ? 'whole ' : ''}number, so the old value is back.`);
+      expect(onSubmit).not.toHaveBeenCalled();
+      await user.clear(box);
+      await user.type(box, text);
+      await user.click(screen.getByRole('button', { name: 'Save' }));
+      expect(box).toHaveValue('50');
+      expect(onSubmit).not.toHaveBeenCalled();
+      await user.type(box, '{Enter}');
+      expect(onSubmit).toHaveBeenCalledTimes(1);
+    });
+
+  it('follows Back while it is being typed in, and leaving it brings nothing back', () => {
+    const spy = vi.fn();
+    render(<Held init={null} spy={spy} />);
+    const box = screen.getByRole('textbox', { name: 'Plocha' });
+    fireEvent.change(box, { target: { value: '20000' } });
+    fireEvent.click(screen.getByRole('button', { name: 'clear' }));
+    fireEvent(window, new PopStateEvent('popstate'));
+    expect(box).toHaveValue('');
+    fireEvent.blur(box);
+    expect(spy.mock.calls).toEqual([[20_000]]);
   });
 
   it('emits nothing outside [min, max] while typing', () => {
@@ -399,12 +454,12 @@ describe('<DecimalField>', () => {
   });
 
   /* The filter forms' box (Browse, Brokers): the inset box, whole numbers on a numeric keypad. */
-  it('truncates when `integer`, and draws the inset box when `cell`', () => {
+  it('emits no cut fraction when `integer`, and draws the inset box when `cell`', () => {
     const onChange = vi.fn();
     render(<DecimalField cell integer label="Cena" value={null} onChange={onChange} placeholder="Kč" />);
     const box = screen.getByRole('textbox', { name: 'Cena' });
     fireEvent.change(box, { target: { value: '1500,9' } });
-    expect(onChange.mock.calls).toEqual([[1500]]);
+    expect(onChange).not.toHaveBeenCalled();
     expect(box).toHaveAttribute('inputmode', 'numeric');
     expect(box).toHaveAttribute('placeholder', 'Kč');
     expect(box).toHaveClass('w-full', 'px-2', 'py-1.5');

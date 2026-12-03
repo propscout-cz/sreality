@@ -844,7 +844,7 @@ describe('<NewDedupLabeling>', () => {
   it('scopes a draw to one property type, and honours a count typed key by key', async () => {
     await selectTag();
     const count = screen.getByRole('textbox', { name: 'Candidates to draw' });
-    for (const value of ['4', '40', '40,5']) fireEvent.change(count, { target: { value } });
+    for (const value of ['4', '40']) fireEvent.change(count, { target: { value } });
     fireEvent.blur(count);
     expect(count).toHaveValue('40');
     fireEvent.change(screen.getByLabelText('Property type for this draw'), {

@@ -200,6 +200,10 @@ describe('<CityPicker> selection', () => {
 
     fireEvent.change(max, { target: { value: '1 000 000,5' } });
     fireEvent.blur(max);
+    expect(max).toHaveValue('2000000');
+
+    fireEvent.change(max, { target: { value: '1.000.000' } });
+    fireEvent.blur(max);
     fireEvent.click(screen.getByRole('button', { name: 'Use 1 municipalities' }));
     expect(onApply).toHaveBeenCalledWith([3], null, 1_000_000);
   });

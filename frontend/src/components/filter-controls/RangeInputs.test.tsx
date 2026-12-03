@@ -3,7 +3,7 @@
  * Behaviour pinned here:
  *   - an empty box emits null on that side, keeping the other side stable
  *   - a decimal comma and spaced thousands read; other text is left alone
- *   - `integer` truncates fractional values
+ *   - `integer` takes no fraction
  *   - a value under `min` is never emitted while typing, and settles at it on blur
  */
 
@@ -38,11 +38,11 @@ describe('<RangeInputs>', () => {
     expect(onChange).toHaveBeenLastCalledWith(20_000, null);
   });
 
-  it('truncates to integers when `integer`', () => {
+  it('takes no fraction when `integer`', () => {
     const onChange = vi.fn();
     render(<RangeInputs minValue={null} maxValue={null} integer onChange={onChange} {...LABELS} />);
     fireEvent.change(screen.getByLabelText('min'), { target: { value: '40,9' } });
-    expect(onChange).toHaveBeenLastCalledWith(40, null);
+    expect(onChange).not.toHaveBeenCalled();
   });
 
   it('leaves text that is not a number alone, emitting nothing', () => {

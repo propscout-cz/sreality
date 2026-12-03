@@ -856,8 +856,8 @@ function NewDatasetForm({ onClose, onCreated }: { onClose: () => void; onCreated
         <Field label="Condition (stav)" as="control"><SelectBox label="Condition (stav)" value={condition} onChange={setCondition} options={COND_OPTS} /></Field>
         <Field label="Construction (konstrukce)" as="control"><SelectBox label="Construction (konstrukce)" value={construction} onChange={setConstruction} options={CONSTR_OPTS} /></Field>
         <Field label="Ownership (vlastnictví)" as="control"><SelectBox label="Ownership (vlastnictví)" value={ownership} onChange={setOwnership} options={OWN_OPTS} /></Field>
-        <Field label="Area from (m²)" as="control"><DecimalField cell min={0} label="Area from (m²)" value={areaFrom} onChange={setAreaFrom} className={SELECT_CLS + ' w-full'} /></Field>
-        <Field label="Area to (m²)" as="control"><DecimalField cell min={0} label="Area to (m²)" value={areaTo} onChange={setAreaTo} className={SELECT_CLS + ' w-full'} /></Field>
+        <Field label="Area from (m²)" as="control"><DecimalField cell integer min={0} label="Area from (m²)" value={areaFrom} onChange={setAreaFrom} className={SELECT_CLS + ' w-full'} /></Field>
+        <Field label="Area to (m²)" as="control"><DecimalField cell integer min={0} label="Area to (m²)" value={areaTo} onChange={setAreaTo} className={SELECT_CLS + ' w-full'} /></Field>
         <Field label="Municipalities" as="control">
           <button type="button" onClick={() => setPickerOpen(true)}
             className={SELECT_CLS + ' w-full text-left ' + (obecIds.length ? 'text-[var(--color-ink)]' : 'text-[var(--color-ink-3)]')}>

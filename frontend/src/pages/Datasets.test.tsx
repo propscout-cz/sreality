@@ -71,18 +71,21 @@ describe('<Datasets> metric', () => {
 });
 
 describe('<Datasets> new dataset', () => {
-  it('sends the floor areas typed key by key, a decimal comma read as a point', async () => {
+  it('sends the floor areas typed key by key, whole numbers only', async () => {
     renderPage();
     fireEvent.click(await screen.findByRole('button', { name: '+ New dataset' }));
     fireEvent.change(screen.getByLabelText('Name'), { target: { value: 'Byty' } });
     const from = screen.getByRole('textbox', { name: 'Area from (m²)' });
     for (const value of ['4', '45', '45,', '45,5']) fireEvent.change(from, { target: { value } });
+    fireEvent.blur(from);
+    expect(from).toHaveValue('');
+    for (const value of ['4', '45']) fireEvent.change(from, { target: { value } });
     const to = screen.getByRole('textbox', { name: 'Area to (m²)' });
     for (const value of ['1', '12', '120']) fireEvent.change(to, { target: { value } });
     fireEvent.submit(from.closest('form') as HTMLFormElement);
     await waitFor(() => expect(createPriceStatDataset).toHaveBeenCalled());
     expect(vi.mocked(createPriceStatDataset).mock.calls[0][0]).toMatchObject({
-      usable_area_from: 45.5, usable_area_to: 120,
+      usable_area_from: 45, usable_area_to: 120,
     });
   });
 });
