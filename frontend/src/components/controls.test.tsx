@@ -410,18 +410,19 @@ describe('<DecimalField>', () => {
     expect(box).toHaveClass('w-full', 'px-2', 'py-1.5');
   });
 
-  /* A filter box shows a value as it always did ("7.5"); a `className` replaces the inset box's classes. */
-  it('shows a `cell` value as String(v), the typed text until left, and takes a caller look whole', () => {
+  /* A `className` replaces the inset box's classes. */
+  it('shows a `cell` fraction with a comma, the typed text until left, and takes a caller look whole', () => {
     const { rerender } = render(<DecimalField cell label="Sleva" value={7.5} onChange={() => {}} />);
     const box = screen.getByRole('textbox', { name: 'Sleva' });
-    expect(box).toHaveValue('7.5');
+    expect(box).toHaveValue('7,5');
     expect(box).toHaveAttribute('inputmode', 'decimal');
     fireEvent.change(box, { target: { value: '7,25' } });
     expect(box).toHaveValue('7,25');
     fireEvent.blur(box);
-    expect(box).toHaveValue('7.5');
-    rerender(<DecimalField cell label="Sleva" value={2.25} onChange={() => {}} className="w-16 px-1" />);
-    expect(box).toHaveValue('2.25');
+    expect(box).toHaveValue('7,5');
+    rerender(<DecimalField cell label="Sleva" value={2.25} placeholder={0.5} onChange={() => {}} className="w-16 px-1" />);
+    expect(box).toHaveValue('2,25');
+    expect(box).toHaveAttribute('placeholder', '0,5');
     expect(box).toHaveAttribute('class', 'w-16 px-1');
   });
 });
