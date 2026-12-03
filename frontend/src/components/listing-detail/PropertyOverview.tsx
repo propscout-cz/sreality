@@ -46,6 +46,8 @@ import { useCityQuality } from '@/lib/useCityQuality';
 import { band, shownPrice, useValuoPage } from '@/lib/valuo';
 import { contactAbout } from '@/lib/brokerContact';
 import BrokerList from './BrokerList';
+import { documentName, useFileDocuments } from '@/lib/documents';
+import { EndFileAdvert } from './FileAdvert';
 import { DescriptionBody } from './ListingOverview';
 import type { PropertyTabId } from './PropertyTabs';
 
@@ -344,6 +346,7 @@ function AdvertsPriceCard({
       ),
     [sources, property.id],
   );
+  const documents = useFileDocuments(sources);
   const changes = property.price_change_count ?? 0;
   const summary = [
     `na trhu ${fmtTomDays(property.tom_days)}`,
@@ -374,6 +377,7 @@ function AdvertsPriceCard({
             const style = i != null ? trackStyle(i) : null;
             const move = lastMove.get(s.id);
             const link = advertLink(s);
+            const fileName = documentName(documents, s);
             return (
               <li key={s.id} className="flex items-center gap-3 py-2 text-sm">
                 <span
@@ -387,6 +391,7 @@ function AdvertsPriceCard({
                 />
                 <span className={`min-w-0 flex-1 truncate ${s.is_active ? 'text-[var(--color-ink)]' : 'text-[var(--color-ink-3)]'}`}>
                   {portal}
+                  {fileName && <span className="ml-2 text-[var(--color-ink-3)]">{fileName}</span>}
                   {s.id === property.id && (
                     <span className="ml-2 text-[0.6rem] uppercase tracking-[0.16em] text-[var(--color-ink-3)]">hlavní</span>
                   )}
@@ -418,6 +423,7 @@ function AdvertsPriceCard({
           })}
         </ul>
       )}
+      <EndFileAdvert canonical={sources.find((s) => s.id === property.id) ?? null} documents={documents} />
       <button
         type="button"
         onClick={onOpenAdverts}

@@ -7,6 +7,7 @@ import { describe, expect, it } from 'vitest';
 
 import { DEFAULT_FILTERS } from './filters';
 import { advertHost, advertLink, cyclePortal, NO_PORTALS, portalBadge, portalScopeLabel } from './portals';
+import { ROUTES } from './routes';
 
 describe('cyclePortal', () => {
   it('moves a chip off → on it → not on it → off', () => {
@@ -57,6 +58,12 @@ describe('portalBadge', () => {
     expect(portalBadge('idnes', url, 'long')).toBe('iDNES Reality');
     expect(portalBadge('remax', null, 'long')).toBe('RE/MAX');
   });
+
+  it('names a file ad "Soubor" in both registers, never by its app host', () => {
+    const url = `https://app.propscout.cz/dokument/${'a'.repeat(64)}`;
+    expect(portalBadge('file', url)).toBe('Soubor');
+    expect(portalBadge('file', url, 'long')).toBe('Soubor');
+  });
 });
 
 describe('advertHost', () => {
@@ -73,6 +80,15 @@ describe('advertLink', () => {
     expect(advertLink({ source: 'sreality', source_url: url })).toBe(url);
     expect(advertLink({ source: 'web', source_url: 'https://www.reality-novak.cz/nabidka/byt-2kk' }))
       .toBe('https://www.reality-novak.cz/nabidka/byt-2kk');
+  });
+
+  it("is a file ad's document page in this app, on whatever origin serves it", () => {
+    const sha = 'a'.repeat(64);
+    const path = ROUTES.document.build({ sha });
+    expect(path).toBe(`/dokument/${sha}`);
+    expect(advertLink({ source: 'file', source_url: `https://app.propscout.cz/dokument/${sha}` })).toBe(path);
+    expect(advertLink({ source: 'file', source_url: `http://localhost:5173/dokument/${sha}` })).toBe(path);
+    expect(advertLink({ source: 'file', source_url: null })).toBeNull();
   });
 
   it('is null when the advert has no page, so the caller links in-app', () => {

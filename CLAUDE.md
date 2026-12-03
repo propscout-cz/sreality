@@ -8,14 +8,14 @@ keeps getting broken, fix it here — don't repeat the correction by hand.
 
 A **market-wide real-estate intelligence platform** for the Czech market. It began as an
 hourly sreality.cz scraper and now collects, enriches, and reasons over property data from
-**ten portals**. Store of record: Postgres (Supabase, `eu-west-1` Ireland, PostGIS) with full
+**eleven portals**. Store of record: Postgres (Supabase, `eu-west-1` Ireland, PostGIS) with full
 listing history.
 
 Data layered together:
-- **Scraped listings** from ten portals — sreality (JSON v1 API), bazos (HTML crawler), bezrealitky (GraphQL
-  API), mmreality (Vue-embedded JSON, proxied), idnes / remax / ceskereality / maxima (structured HTML) and
-  realitymix (structured HTML, Centrum.cz aggregator) and `web` (any other site, by pasted link; deterministic parser, no index) — landing in one `listings`/`listing_snapshots` contract
-  with one canonical vocabulary. Per-portal ingest detail: `docs/architecture.md` § Data sources.
+- **Scraped listings** from eleven portals — sreality (JSON v1 API), bazos (HTML crawler), bezrealitky (GraphQL
+  API), mmreality (Vue-embedded JSON, proxied), idnes / remax / ceskereality / maxima (structured HTML),
+  realitymix (structured HTML, Centrum.cz aggregator), `web` (any other site, by pasted link; no index) and `file` (an uploaded PDF) — landing in one `listings`/`listing_snapshots` contract
+  with one canonical vocabulary. Per-portal detail: `docs/architecture.md` § Data sources.
 - **Geo data** — coordinates, districts, ČÚZK/RÚIAN admin boundaries, transit geometry, OSM amenities.
 - **Operator-supplied** — curated city-quality indexes, collections, building decompositions, estimation inputs.
 - **Derived** — condition scores, velocity, statistics, LLM summaries / comparisons / value estimates.

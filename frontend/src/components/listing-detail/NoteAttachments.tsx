@@ -1,10 +1,11 @@
 /* Files on operator notes (migrations 592, 660: a property's files, a note's by reference): the drop
  * zones, the file picker, the composer's staged files and a saved note's attachments. The API stores
  * and serves the bytes; an image's thumbnail is a blob URL of its 1080 px display copy, and a tap
- * opens the original in the viewer "Moje fotky" uses (the same records). */
+ * opens the original in the viewer "Moje fotky" uses (the same records). The drop zone and the
+ * picker also serve "Nová nemovitost", where a dropped PDF becomes an ad (spec #2491). */
 
 import { useEffect, useRef, useState } from 'react';
-import type { DragEvent as ReactDragEvent } from 'react';
+import type { DragEvent as ReactDragEvent, ReactNode } from 'react';
 import { actOpts, useActAs } from '@/lib/acting';
 import { ApiError, deleteAttachment, fetchAttachmentBlob } from '@/lib/api';
 import type { Attachment } from '@/lib/types';
@@ -126,6 +127,46 @@ export function AttachButton({
         tabIndex={-1}
         aria-label={label}
         data-testid="attach-input"
+        className="hidden"
+        onChange={(e) => {
+          const files = Array.from(e.target.files ?? []);
+          e.target.value = '';
+          if (files.length > 0) onFiles(files);
+        }}
+      />
+    </>
+  );
+}
+
+/* A button with its own words that opens the system file picker for one file of `accept`. */
+export function PickFile({
+  accept,
+  onFiles,
+  label,
+  disabled = false,
+  className,
+  children,
+}: {
+  accept: string;
+  onFiles: (files: File[]) => void;
+  /* The input's name for assistive tech (the button reads its own words). */
+  label: string;
+  disabled?: boolean;
+  className: string;
+  children: ReactNode;
+}) {
+  const input = useRef<HTMLInputElement | null>(null);
+  return (
+    <>
+      <button type="button" onClick={() => input.current?.click()} disabled={disabled} className={className}>
+        {children}
+      </button>
+      <input
+        ref={input}
+        type="file"
+        accept={accept}
+        tabIndex={-1}
+        aria-label={label}
         className="hidden"
         onChange={(e) => {
           const files = Array.from(e.target.files ?? []);

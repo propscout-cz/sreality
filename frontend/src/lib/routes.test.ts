@@ -28,6 +28,7 @@ const PARAM_FIXTURES: Record<string, string | number> = {
   sreality_id: -284913,
   lo: 101,
   hi: 202,
+  sha: 'a'.repeat(64),
 };
 
 function paramNames(pattern: string): string[] {

@@ -15,6 +15,7 @@ import { useQuery } from '@tanstack/react-query';
 
 import BrokerContactCard from '@/components/BrokerContactCard';
 import Expandable from '@/components/Expandable';
+import { documentName, useFileDocuments } from '@/lib/documents';
 import Panel, { PanelEmpty } from '@/components/Panel';
 import { priceLabel } from '@/components/autodedup/SplitPlanLines';
 import { brokerContact, type ContactAbout } from '@/lib/brokerContact';
@@ -213,6 +214,7 @@ export function AdsSection({
   details: Map<number, ListingPublic> | undefined;
 }) {
   const portals = new Set(sources.map((s) => s.source)).size;
+  const documents = useFileDocuments(sources);
   if (failed) {
     return (
       <PhoneSection label="Inzeráty">
@@ -231,6 +233,7 @@ export function AdsSection({
       <ul>
         {sources.map((s, i) => {
           const link = advertLink(s);
+          const fileName = documentName(documents, s);
           return (
             <li
               key={s.id}
@@ -238,6 +241,9 @@ export function AdsSection({
             >
               <div className="flex items-center gap-2">
                 <span className={CHIP}>{portalBadge(s.source, s.source_url)}</span>
+                {fileName && (
+                  <span className="min-w-0 truncate text-[12px] text-[var(--color-ink-2)]">{fileName}</span>
+                )}
                 {s.id === canonicalId && (
                   <span className="text-[11px] text-[var(--color-ink-3)]">hlavní inzerát</span>
                 )}
