@@ -23,6 +23,7 @@ import {
   readPresetSpec,
   type PipelineViewStage,
   toSearchParams,
+  type DistrictChip,
   type ListingFilters,
   type MapBounds,
   type PresetSpec,
@@ -514,12 +515,14 @@ export interface ExploreOrigin {
 }
 
 /* The broker-explore modal's seed: the broker page's OWN Typ/Nabídka pill
- * selection (BrokerDetail.tsx), carried over so filtering the inventory table
- * first and then exploring opens the map already scoped the same way. */
+ * selection and place chips (BrokerDetail.tsx), carried over so filtering the
+ * inventory table first and then exploring opens the map already scoped the
+ * same way. */
 export interface ExploreBrokerSeed {
   brokerId: number;
   categoryMain: string | null;
   categoryType: string | null;
+  districts: ReadonlyArray<DistrictChip>;
 }
 
 /* Build the broker-explore modal's initial cohort filter. Unlike
@@ -542,6 +545,7 @@ export const browseFiltersForBroker = (seed: ExploreBrokerSeed): ListingFilters 
     ...DEFAULT_FILTERS,
     categoryMain,
     categoryType,
+    districts: [...seed.districts],
     brokerId: seed.brokerId,
   };
 };

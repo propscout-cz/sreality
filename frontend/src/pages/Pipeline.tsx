@@ -18,7 +18,6 @@ import {
   archivePipelineStage,
   createPipelineStage,
   reorderPipelineStages,
-  sharePipeline,
   unsharePipeline,
   updatePipelineStage,
 } from '@/lib/api';
@@ -38,10 +37,9 @@ import { revalidateTables } from '@/lib/curationSync';
 import { trimDraft, useServerDraft } from '@/lib/useServerDraft';
 import { useCollectionMembers, useCollections } from '@/lib/collectionCache';
 import { useTagReads } from '@/lib/useCardTags';
-import { BOARD_GESTURE_HELD, matchesDistricts, pipelineKeys, pipelineShareKeys } from '@/lib/queries';
+import { BOARD_GESTURE_HELD, matchesDistricts, pipelineKeys } from '@/lib/queries';
 import { holdReads, type Hold } from '@/lib/revalidate';
 import Panel, { PANEL_ACTION } from '@/components/Panel';
-import ShareBlock from '@/components/ShareBlock';
 import { TwoStep } from '@/components/TwoStep';
 import BoardSwitcher from '@/components/pipeline/BoardSwitcher';
 import { useNewPropertyDialog } from '@/components/NewPropertyProvider';
@@ -124,6 +122,9 @@ const NO_CARDS: PipelineBoardCard[] = [];
 /* A chunk of its own: the desktop never downloads it, and the first-visit
  * budget (scripts/bundle-budget.mjs) does not pay for it. */
 const PhonePipeline = lazyChunk(() => import('@/components/phone/PhonePipeline'));
+/* Shown only when "Sdílení" opens, so it is a chunk of its own too: that room in
+ * the first visit pays for the tip card (#2722). */
+const PipelineSharing = lazyChunk(() => import('@/components/pipeline/PipelineSharing'));
 
 /* One route, two faces: under the phone shell the stages are swiped pages
  * (#1768 — no drag, no stage management, #1760 Q8/Q13), and the kanban below,
@@ -409,7 +410,9 @@ function BoardPage({ active, shares }: { active: ActiveBoard; shares: PipelineSh
 
       {sharing && active == null && (
         <div className="mt-5">
-          <PipelineSharing shares={shares} />
+          <Suspense fallback={null}>
+            <PipelineSharing shares={shares} />
+          </Suspense>
         </div>
       )}
 
@@ -595,27 +598,6 @@ function ViewerLine({ share }: { share: PipelineShare }) {
         <p className="w-full text-[0.75rem] text-[var(--color-brick)]">{leave.error.message}</p>
       )}
     </div>
-  );
-}
-
-/* My board's Sharing block: the one ShareBlock, with a mode per share. A POST
- * answers both lists, so it lands in the cache as is. */
-function PipelineSharing({ shares }: { shares: PipelineShares | null }) {
-  const qc = useQueryClient();
-  return (
-    <ShareBlock
-      title="Sdílení"
-      lang="cs"
-      modes
-      description="Komu pipeline nasdílíte, uvidí jeho fáze a karty. S přístupem Úpravy může karty přesouvat a fáze spravovat, a na stránce nemovitosti upravovat jako vy štítky, kolekce, poznámky a odkaz. Odhady, hlídače, předvolby a vyúčtování zůstávají vaše."
-      recipients={shares?.shared_with ?? []}
-      onShare={(email, mode) =>
-        sharePipeline(email, mode ?? 'read').then((next) => qc.setQueryData(pipelineShareKeys.all, next))
-      }
-      onRevoke={(account_id) =>
-        unsharePipeline(account_id, 'shared_with').then(() => revalidateTables(qc, ['pipeline_shares']))
-      }
-    />
   );
 }
 

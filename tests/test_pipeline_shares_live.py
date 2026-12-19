@@ -2,7 +2,7 @@
 
 Four tenants, each born through the real signup trigger (account, default board, monitoring
 collection, trial): A owns the board and some curation, B holds a READ share of it (the board only,
-ruling 2), C an EDIT share (all eleven curation tables), D none. Every tenant statement runs through `tests/_tenant_scope.scoped` in cursor mode
+ruling 2, the tips of migration 783 included), C an EDIT share (all twelve curation tables), D none. Every tenant statement runs through `tests/_tenant_scope.scoped` in cursor mode
 (SET LOCAL ROLE authenticated + the claims, header and method GUCs PostgREST and the API set),
 inside one transaction the `cur` fixture rolls back; seeds and read-backs run as the owner login,
 which RLS never binds. Skips without TEST_DATABASE_URL; CI's migrations lane sets
@@ -26,9 +26,9 @@ pytestmark = REQUIRED_DB
 CURATION = (
     "collections", "tags", "property_notes", "collection_properties", "property_tags",
     "property_attachments", "property_artifact_links", "property_dismissals",
-    "property_pipeline", "pipeline_stages", "property_pipeline_events",
+    "property_pipeline", "pipeline_stages", "property_pipeline_events", "property_tips",
 )
-BOARD = ("property_pipeline", "pipeline_stages", "property_pipeline_events")
+BOARD = ("property_pipeline", "pipeline_stages", "property_pipeline_events", "property_tips")
 BOARD_VIEWS = ("pipeline_stages_public", "property_pipeline_public", "pipeline_board_public")
 WRITES = ("POST", "PATCH", "DELETE")
 
@@ -44,7 +44,7 @@ class _World(NamedTuple):
     b: _Tenant
     c: _Tenant
     d: _Tenant
-    card: int        # property on A's board (entry stage), noted by A (the note carries a file)
+    card: int        # property on A's board (entry stage), noted by A (the note carries a file), A's tip on it
     spare: int       # in A's collection, tagged by A
     loose: int       # touched by nobody yet
     entry: int       # A's entry stage
@@ -118,6 +118,11 @@ def world(cur: Any) -> _World:
     cur.execute(
         "INSERT INTO property_artifact_links (account_id, property_id, url) "
         "VALUES (%s, %s, 'https://example.test/a')",
+        (a.acc, card),
+    )
+    cur.execute(
+        "INSERT INTO property_tips (account_id, property_id, category_main, place_text) "
+        "VALUES (%s, %s, 'byt', 'Dejvice')",
         (a.acc, card),
     )
     cur.execute(
@@ -277,12 +282,15 @@ def test_an_edit_recipient_writes_as_the_owner_and_every_write_is_stamped(
                  (a.acc, f"pshare-{uuid.uuid4().hex[:12]}"), **acting)[0][0]
     _touched(cur, c, "INSERT INTO property_artifact_links (account_id, property_id, url) "
              "VALUES (%s, %s, 'https://example.test/c')", (a.acc, world.loose), **acting)
+    tip = _rows(cur, c, "INSERT INTO property_tips (account_id, property_id, category_main) "
+                "VALUES (%s, %s, 'dum') RETURNING id", (a.acc, world.loose), **acting)[0][0]
 
     assert {t: _owned(cur, t, c.acc) for t in CURATION} == own_before, "C wrote as C, not as A"
     assert _one(cur, "SELECT account_id FROM property_notes WHERE id = %s", (note,)) == a.acc
     assert _one(cur, "SELECT account_id FROM property_tags WHERE property_id = %s AND tag_id = %s",
                 (world.loose, world.tag)) == a.acc
-    for table, row_id in (("property_pipeline_events", event), ("tags", tag), ("collections", coll)):
+    for table, row_id in (("property_pipeline_events", event), ("tags", tag), ("collections", coll),
+                          ("property_tips", tip)):
         assert _one(cur, f"SELECT account_id FROM {table} WHERE id = %s", (row_id,)) == a.acc, table
 
     expected = Counter({
@@ -298,6 +306,7 @@ def test_an_edit_recipient_writes_as_the_owner_and_every_write_is_stamped(
         ("tags", str(tag), "insert"),
         ("collections", str(coll), "insert"),
         ("property_artifact_links", f"{a.acc}:{world.loose}", "insert"),
+        ("property_tips", str(tip), "insert"),
     })
     expected[("pipeline_stages", str(world.entry), "update")] = 2  # the rename, then the reorder
     ledger = "SELECT relation, row_key, op, actor_user_id, actor_account_id, owner_account_id " \

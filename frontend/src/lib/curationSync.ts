@@ -47,6 +47,8 @@ interface SyncEntry {
  * notes' one collection_properties), invisible while acting (`not acting()`). */
 export const SYNC_TABLES = {
   property_pipeline: { family: 'board', reads: [pipelineKeys.board, pipelineKeys.members], lens: 'pipeline' },
+  /* A tip (migration 783) shows on its card. */
+  property_tips: { family: 'board', reads: [pipelineKeys.board], lens: 'pipeline' },
   pipeline_stages: {
     family: 'board',
     reads: [pipelineKeys.stages, pipelineKeys.board, pipelineKeys.members],

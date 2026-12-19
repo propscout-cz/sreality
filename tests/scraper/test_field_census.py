@@ -32,7 +32,8 @@ _LIMITS = {"fill_drop_warn_pp": 0.10, "fill_drop_fail_pp": 0.20, "fill_drop_min_
 
 
 def test_every_portal_has_a_census() -> None:
-    """9/10 today: `web` (the tenth) waits for its first bless after a week of pastes. Stated
+    """9/11 today: `web` (the tenth) waits for its first bless after a week of pastes, `file`
+    (the eleventh) after a week of uploads (#2546). Stated
     as "every census is a real portal AND the two goldens agree", not as equality with the
     factory table: onboarding a portal must not red a branch that cannot re-bless
     (re-blessing needs the production DB — the operator has it, a session's shell does not)."""

@@ -3,7 +3,7 @@
  *
  * Shares its section chrome with the main Settings page (see
  * components/settings/SectionChrome): each category is a numbered-free
- * CollapsibleSection folio (the "L0 · …" label already carries its own
+ * CollapsibleSection folio (the "L1 · …" label already carries its own
  * ordinal, so no extra index chip), and every explanation collapses to an
  * InfoHint icon unless the page's Compact/Detailed toggle is set to
  * Detailed — in Compact, rows also pack two-up since a bare key + control
@@ -18,7 +18,7 @@ import {
   updateNewDedupSetting,
   type NewDedupSetting,
 } from '@/lib/api';
-import { Switch } from '@/components/controls';
+import { DecimalField, Switch } from '@/components/controls';
 import ErrorBanner from '@/components/ErrorBanner';
 import {
   CollapsibleSection,
@@ -29,7 +29,6 @@ import {
 
 const CATEGORY_ORDER = [
   'general',
-  'l0_candidates',
   'l1_exact_attrs',
   'l2_phash',
   'l3_embeddings',
@@ -38,7 +37,6 @@ const CATEGORY_ORDER = [
 
 const CATEGORY_LABELS: Record<string, string> = {
   general: 'General',
-  l0_candidates: 'L0 · Candidate selection',
   l1_exact_attrs: 'L1 · Exact attributes',
   l2_phash: 'L2 · Perceptual hash',
   l3_embeddings: 'L3 · Embeddings',
@@ -234,7 +232,7 @@ function SettingControl({
       <NumberField
         label={setting.key}
         value={setting.value as number}
-        step={setting.value_type === 'integer' ? 1 : 0.01}
+        integer={setting.value_type === 'integer'}
         minimum={setting.minimum}
         maximum={setting.maximum}
         pending={pending}
@@ -247,10 +245,11 @@ function SettingControl({
   );
 }
 
+/* A form, so Enter saves: the box settles what was typed first (DecimalField). */
 function NumberField({
   label,
   value,
-  step,
+  integer,
   minimum,
   maximum,
   pending,
@@ -258,52 +257,45 @@ function NumberField({
 }: {
   label: string;
   value: number;
-  step: number;
+  integer: boolean;
   minimum: number | null;
   maximum: number | null;
   pending: boolean;
   onSave: (value: number) => void;
 }) {
-  const [draft, setDraft] = useState(String(value));
-  useEffect(() => setDraft(String(value)), [value]);
-  const dirty = draft !== '' && Number(draft) !== value && !Number.isNaN(Number(draft));
-
-  const commit = () => {
-    const n = Number(draft);
-    if (Number.isNaN(n)) {
-      setDraft(String(value));
-      return;
-    }
-    onSave(n);
-  };
+  const [draft, setDraft] = useState<number | null>(value);
+  useEffect(() => setDraft(value), [value]);
+  const dirty = draft != null && draft !== value;
 
   return (
-    <div className="shrink-0 flex items-center gap-1.5">
-      <input
-        type="number"
-        aria-label={label}
-        step={step}
+    <form
+      className="shrink-0 flex items-center gap-1.5"
+      onSubmit={(e) => {
+        e.preventDefault();
+        if (dirty) onSave(draft);
+      }}
+    >
+      <DecimalField
+        cell
+        label={label}
+        integer={integer}
         min={minimum ?? undefined}
         max={maximum ?? undefined}
         value={draft}
         disabled={pending}
-        onChange={(e) => setDraft(e.target.value)}
-        onKeyDown={(e) => {
-          if (e.key === 'Enter') commit();
-        }}
+        onChange={setDraft}
         className="w-20 px-2 py-1 font-mono text-sm text-right rounded-[var(--radius-sm)] border border-[var(--color-rule)] bg-[var(--color-paper-2)] focus-visible:border-[var(--color-copper)] disabled:opacity-60"
       />
       {dirty && (
         <button
-          type="button"
-          onClick={commit}
+          type="submit"
           disabled={pending}
           className="px-2 py-1 text-xs rounded-[var(--radius-xs)] bg-[var(--color-copper)] text-[var(--color-paper)] disabled:opacity-60"
         >
           Save
         </button>
       )}
-    </div>
+    </form>
   );
 }
 

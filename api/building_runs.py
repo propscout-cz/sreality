@@ -50,7 +50,7 @@ _BUILDING_COLUMNS: tuple[str, ...] = (
     "special_instructions", "contextual_text",
 )
 
-# Statuses where the operator may still mutate text inputs + attachments.
+# Statuses where the operator may still mutate text inputs.
 # Once estimation starts (status='estimating' / 'success' / 'failed') the
 # inputs are frozen for audit; a re-run is the only way to change them.
 EDITABLE_INPUTS_STATUSES = frozenset({"pending", "extracting", "awaiting_input"})
@@ -491,7 +491,6 @@ def re_extract(
         )
 
     _update_building_fields(conn, building_id, status="extracting")
-    attachments = _fetch_attachments(conn, building_id)
     try:
         envelope = building_extraction.extract_building_units(
             conn,
@@ -500,7 +499,6 @@ def re_extract(
             force_refresh=True,
             special_instructions=row.get("special_instructions"),
             contextual_text=row.get("contextual_text"),
-            attachments=attachments or None,
         )
     except BuildingExtractionError as exc:
         LOG.warning(
@@ -542,7 +540,6 @@ def get_building_run(
     if row is None:
         return None
     row["children"] = _fetch_children(conn, building_id)
-    row["attachments"] = _fetch_attachments(conn, building_id)
     return row
 
 
@@ -570,34 +567,6 @@ def update_building_inputs(
         contextual_text=body.contextual_text,
     )
     return get_building_run(conn, building_id) or {}
-
-
-def _fetch_attachments(
-    conn: "psycopg.Connection", building_id: int,
-) -> list[dict[str, Any]]:
-    from api.attachments import list_building_attachments
-    return list_building_attachments(conn, building_id)
-
-
-def assert_editable_for_attachments(
-    conn: "psycopg.Connection", building_id: int,
-) -> dict[str, Any]:
-    """Raise 404 / 409 unless the building is in a status that allows
-    attachment mutations. Returns the row on success.
-    """
-    row = _fetch_building(conn, building_id)
-    if row is None:
-        raise HTTPException(status_code=404, detail="building run not found")
-    if row["status"] not in EDITABLE_INPUTS_STATUSES:
-        raise HTTPException(
-            status_code=409,
-            detail=(
-                f"building is in status={row['status']!r}; attachments can "
-                "only be added or removed while status is in "
-                f"{sorted(EDITABLE_INPUTS_STATUSES)}"
-            ),
-        )
-    return row
 
 
 def list_building_runs(

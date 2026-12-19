@@ -181,8 +181,10 @@ def test_a_walks_host_is_the_cutoffs() -> None:
     assert walk_host_problems(jobs.declared(), _portal_classes()) == []
     hosts = {j.name: j.host for j in jobs.declared() if j.name.startswith(jobs.WALK_PREFIX)}
     assert {n for n, h in hosts.items() if h == jobs.RUNNER} == {
-        "walk_web", "walk_maxima", "walk_bezrealitky", "walk_sreality", "walk_remax", "walk_mmreality"}, \
-        "batch 1 (#2029), batch 2 (#2030: sreality at 50 min, remax and mmreality at 60)"
+        "walk_web", "walk_maxima", "walk_bezrealitky", "walk_sreality", "walk_remax", "walk_mmreality",
+        "walk_file"}, (
+        "batch 1 (#2029), batch 2 (#2030: sreality at 50 min, remax and mmreality at 60), "
+        "and `file`, born on the runner (#2542)")
 
 
 def test_the_walk_host_census_fires() -> None:

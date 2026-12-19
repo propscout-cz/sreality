@@ -33,7 +33,6 @@ const BrokerReview = lazyChunk(() => import('./pages/BrokerReview'));
 const LocationQuality = lazyChunk(() => import('./pages/LocationQuality'));
 const NewDedupDashboard = lazyChunk(() => import('./pages/NewDedupDashboard'));
 const NewDedupSettings = lazyChunk(() => import('./pages/NewDedupSettings'));
-const NewDedupCandidates = lazyChunk(() => import('./pages/NewDedupCandidates'));
 const NewDedupLabeling = lazyChunk(() => import('./pages/NewDedupLabeling'));
 const NewDedupTrainingSet = lazyChunk(() => import('./pages/NewDedupTrainingSet'));
 const NewDedupExam = lazyChunk(() => import('./pages/NewDedupExam'));
@@ -71,6 +70,8 @@ const CollectionDetail = lazyChunk(() => import('./pages/CollectionDetail'));
 // the section cards' growth off the first-visit budget.
 const EstimationDetail = lazyChunk(() => import('./pages/EstimationDetail'));
 const BrokerDetail = lazyChunk(() => import('./pages/BrokerDetail'));
+// A `file` ad's PDF (spec #2491): opened from the ad's link, never on a first visit.
+const DocumentPage = lazyChunk(() => import('./pages/Document'));
 // A watchdog's editor opens from the watchdog list, not on a first visit: moved here to pay for the Runs nav read.
 const WatchdogEdit = lazyChunk(() => import('./pages/WatchdogEdit'));
 // Agent runs: an operator tool behind an allowlist, so never part of a first visit. Open to any session: a refused
@@ -146,6 +147,15 @@ export const routes: RouteObject[] = [
       { path: ROUTES.listing.childPath, element: <AdvertRedirect />, handle: { title: 'Property' } },
       { path: ROUTES.listingCanonical.childPath, element: <AdvertRedirect />, handle: { title: 'Property' } },
       { path: ROUTES.listingLegacy.childPath, element: <AdvertRedirect />, handle: { title: 'Property' } },
+      {
+        path: ROUTES.document.childPath,
+        element: (
+          <Suspense fallback={<Skeleton height={320} className="mx-6 my-8" />}>
+            <DocumentPage />
+          </Suspense>
+        ),
+        handle: { title: 'Dokument' },
+      },
       { path: ROUTES.health.childPath, element: <AdminPage><Health /></AdminPage>, handle: { title: 'Health' } },
       { path: ROUTES.costs.childPath, element: <AdminPage><Costs /></AdminPage>, handle: { title: 'LLM costs' } },
       { path: ROUTES.signups.childPath, element: <AdminPage><Signups /></AdminPage>, handle: { title: 'Sign-ups' } },
@@ -241,7 +251,6 @@ export const routes: RouteObject[] = [
       { path: ROUTES.settings.childPath, element: <AdminPage><Settings /></AdminPage>, handle: { title: 'Settings' } },
       { path: ROUTES.newDedup.childPath, element: <AdminPage><NewDedupDashboard /></AdminPage>, handle: { title: 'NEW DEDUP' } },
       { path: ROUTES.newDedupSettings.childPath, element: <AdminPage><NewDedupSettings /></AdminPage>, handle: { title: 'NEW DEDUP · Settings' } },
-      { path: ROUTES.newDedupCandidates.childPath, element: <AdminPage><NewDedupCandidates /></AdminPage>, handle: { title: 'NEW DEDUP · Candidates' } },
       { path: ROUTES.newDedupLabeling.childPath, element: <AdminPage><NewDedupLabeling /></AdminPage>, handle: { title: 'NEW DEDUP · Labeling' } },
       { path: ROUTES.newDedupTaxonomy.childPath, element: <AdminPage><NewDedupTaxonomy /></AdminPage>, handle: { title: 'NEW DEDUP · Taxonomy' } },
       { path: ROUTES.newDedupTrainingSet.childPath, element: <AdminPage><NewDedupTrainingSet /></AdminPage>, handle: { title: 'NEW DEDUP · Training set' } },

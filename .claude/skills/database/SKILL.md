@@ -202,7 +202,7 @@ policy before assuming service-role-only access still applies everywhere. The mo
 separate `admins(user_id)` platform-admin allowlist (migration 286). Two SECURITY DEFINER
 helpers, `current_account_ids()` and `is_platform_admin()` (keyed off the JWT `sub` claim via
 `account_members`/`admins`), are the definition point for every per-account RLS policy; 641 adds the one
-sanctioned second, `acting_account_ids()`, read only by the eleven curation policies (§ Delegation) — don't hand-roll a third. An agent run's claim narrows all three (704, `references/tenancy.md`).
+sanctioned second, `acting_account_ids()`, read only by the twelve curation policies (§ Delegation) — don't hand-roll a third. An agent run's claim narrows all three (704, `references/tenancy.md`).
 
 Per-table RLS pattern, repeated across migrations 290 (5 live curation tables: `collections`, `tags`,
 `property_notes`, `filter_presets`, `notification_subscriptions`; its sixth was dropped by 639),
@@ -212,7 +212,7 @@ parent row, not caller-supplied), and 294 (pipeline tables): `revoke all ... fro
 authenticated` → `grant select/insert/update/delete ... to authenticated` → a `for all
 using/with check (account_id in (select current_account_ids()))` policy. **An integer surrogate id is
 `bigint generated always as identity`** (611), never `bigserial`: a browser-chosen id pre-claims the sequence
-and breaks every account's inserts; a uuid id (`gen_random_uuid()`) cannot be pre-claimed and stays as is. **Sharing (610; Stats dashboards 647, same shape)** widens READS only: `collection_shares` (owner-stamped, no browser INSERT) + four `FOR SELECT` `*_shared_read` policies; writes stay owner-only; a share is never membership (`references/tenancy.md`). **Delegation (641)**: a pipeline share lets its recipient ACT AS the owner (`x-act-as` header → `acting_account_ids()`, fail-closed, read mode on GET only, every write stamped in `delegated_edits`) on the eleven curation tables (a read share: the three pipeline tables only); every other policy keeps `current_account_ids()` (`references/tenancy.md` § Delegation). The curation clock (696) follows, never acts (§ Curation clock).
+and breaks every account's inserts; a uuid id (`gen_random_uuid()`) cannot be pre-claimed and stays as is. **Sharing (610; Stats dashboards 647, same shape)** widens READS only: `collection_shares` (owner-stamped, no browser INSERT) + four `FOR SELECT` `*_shared_read` policies; writes stay owner-only; a share is never membership (`references/tenancy.md`). **Delegation (641)**: a pipeline share lets its recipient ACT AS the owner (`x-act-as` header → `acting_account_ids()`, fail-closed, read mode on GET only, every write stamped in `delegated_edits`) on the twelve curation tables (a read share: the four board tables only); every other policy keeps `current_account_ids()` (`references/tenancy.md` § Delegation). The curation clock (696) follows, never acts (§ Curation clock).
 
 `property_pipeline` gets a **composite PK swap**, `(property_id)` → `(account_id,
 property_id)`, migration 295 — the one table where the PK itself changed. **Explicitly
@@ -240,7 +240,7 @@ and market facts through a service-role connection (as `portal_lookup` does). Do
 list and policy text, and the two test rules that would have caught the 2026-09 seven-week
 outage: `references/tenancy.md`. (1) **Reads on a tenant connection are scoped by RLS alone** —
 `current_account_ids()` is the ONE definition of who the caller is (PLURAL, because membership
-is; on the eleven curation tables `acting_account_ids()`, equal to it without the `x-act-as` header); a read route takes no account, and an UPDATE/DELETE *by id* is this shape too and is its own
+is; on the twelve curation tables `acting_account_ids()`, equal to it without the `x-act-as` header); a read route takes no account, and an UPDATE/DELETE *by id* is this shape too and is its own
 ownership gate (rowcount 0 → 404, never a SELECT probe: that proves visibility, not ownership).
 (2) **Writes carry exactly ONE account, resolved once at the route edge** by
 `tenant_pool.require_account_id` (a curation write: its twin `require_acting_account_id`) — `400 "no account for caller"` on none, never a silent NULL nor

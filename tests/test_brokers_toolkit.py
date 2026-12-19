@@ -78,8 +78,8 @@ def test_broker_property_ids_clamps_limit() -> None:
     assert params["limit"] == 50_001
 
 
-def _property_row(pid: int, active: bool, at: datetime) -> dict:
-    return {"property_id": pid, "is_active": active, "sort_at": at, "last_seen_at": at}
+def _property_row(pid: int, active: bool, at: datetime, total: int = 1) -> dict:
+    return {"property_id": pid, "is_active": active, "sort_at": at, "last_seen_at": at, "total": total}
 
 
 def test_broker_properties_reads_one_row_per_property_of_the_book() -> None:
@@ -96,10 +96,28 @@ def test_broker_properties_reads_one_row_per_property_of_the_book() -> None:
             in flat)
     assert "broker_listings_public" not in flat and "listing_price_history" not in flat
     assert flat.endswith("ORDER BY b.is_active DESC, sort_at DESC, b.property_id DESC LIMIT %(limit)s")
+    assert "AND true AND" in flat and "count(*) OVER () AS total" in flat
     assert params == {"broker_id": 4, "category_main": "byt", "category_type": "prodej", "after_active": None,
                       "after_at": None, "after_id": None, "limit": brokers.BROKER_PROPERTIES_PAGE}
     assert out["data"] == [{"property_id": 10, "is_active": True, "last_seen_at": at.isoformat()}]
-    assert out["metadata"]["next_after"] is None
+    assert (out["metadata"]["next_after"], out["metadata"]["total"]) == (None, 1)
+
+
+def test_broker_properties_narrows_by_browses_place_chips() -> None:
+    """The place is Browse's one predicate (api.location_filter.district_where) over the browse_list row, and the first
+    page counts the whole selection."""
+    from api.location_filter import DistrictChip, district_where
+
+    chips = [DistrictChip(name="", level="kraj", id=19), DistrictChip(name="", level="obec", id=554782, excluded=True)]
+    at = datetime(2026, 11, 24, tzinfo=UTC)
+    conn = _Conn([_property_row(10, True, at, total=37)])
+    out = brokers.broker_properties(conn, 4, districts=chips)
+    sql, params = conn.cur.seen[0]
+    place, place_params = district_where(chips, "l")
+    assert all(fragment in sql for fragment in place) and place_params.items() <= params.items()
+    assert out["metadata"]["total"] == 37
+    assert out["metadata"]["filters_used"]["districts"] == [{"level": "kraj", "id": 19, "excluded": False},
+                                                           {"level": "obec", "id": 554782, "excluded": True}]
 
 
 def test_broker_properties_names_the_next_page_only_after_a_full_one() -> None:
@@ -110,7 +128,8 @@ def test_broker_properties_names_the_next_page_only_after_a_full_one() -> None:
     assert (params["after_active"], params["after_at"], params["after_id"]) == (
         True, "2026-11-25T00:00:00+00:00", 12)
     assert out["metadata"]["next_after"] == [False, at.isoformat(), 10]
-    assert all("sort_at" not in r for r in out["data"])
+    assert out["metadata"]["total"] is None, "a later page counts what is left, never the selection"
+    assert all("sort_at" not in r and "total" not in r for r in out["data"])
 
 
 def test_firm_options_with_no_query_browses_the_top_firms_by_broker_count() -> None:
