@@ -8,7 +8,8 @@ What the read found:
 
 - 10 pairs carry two DIFFERENT order codes. All ten are one agency's successive versions of one listing: Dašická, Pardubice (236110 then 238342), Písečná, Hradec Králové (235771 then 238338, the same agency, the same days) and Šemberova, Hradec Králové (00727 then 00729). The body is identical and states one area in both versions. On production the Šemberova ads of both codes ran one after the other on the same three portals (2026-10-05 to 10-09, then 10-09 to 11-04) and already sit on one property (804378). So for these agencies a code that disagrees is a new version of a listing, not a second flat, and no guard on disagreeing codes belongs beside this dial.
 - 35 pairs differ by one storey in `floor`: the portals' ground-floor convention; body, price and code agree.
-- 15 pairs are two ads on ONE portal: one flat listed again with a changed area (Polní, Jihlava: 57 then 52 m²; Na Veselí, Praha: 72 then 79 m²; Jungmannova and Jana Masaryka, Hradec Králové). These are the ones most worth a second pair of eyes.
+- 15 pairs are two ads on ONE portal: one flat listed again (Polní, Jihlava: 57 then 52 m²; Na Veselí, Praha: 72 then 79 m²; Jungmannova and Jana Masaryka, Hradec Králové). Correction from the coordinator's re-read of 2026-11-28: the area did not change. The text names both figures of one flat, usable against total (Polní: "užitná 52, celková vč. sklepa a lodžie 57"), and the two versions carry different ones in the area column.
+- Re-read independently by the coordinator on 2026-11-28 from production: 38 of 38 SAME (every 9th row from #3, all 15 one-portal rows, and Dašická). In every pair at least 84 % of one side's photos match the other side by pHash (Hamming 8 or less), and the description similarity is 0.78 to 1.00.
 - The rest: the same order code on both sides or on one, the same body and price, and an area that differs between portals by 5 to 16 m² (usable against total floor area).
 
 | # | block | ad | ad | portals | layout | area m² | price | floor | verdict | why |
@@ -69,14 +70,14 @@ What the read found:
 | 54 | 586846 | 78643 | 143470 | sreality / bazos | 1+1 | 40 / 50 | 10 000 | 1 | SAME | order code 5269 on one side, same body; identical body |
 | 55 | 586846 | 137162 | 143470 | idnes / bazos | 1+1 | 40 / 50 | 10 000 | 2 / 1 | SAME | order code 5269 on one side, same body; floor differs by one storey between portals |
 | 56 | 586846 | 18969727 | 18978948 | bazos / sreality | 2+1 | 57 / 52 | 4200000 / 4190000 | 6 | SAME | identical body |
-| 57 | 586846 | 18969727 | 19513729 | bazos / bazos | 2+1 | 57 / 52 | 4200000 / 4190000 | 6 | SAME | one portal, listed again with a changed area; identical body |
-| 58 | 586846 | 18969727 | 19632773 | bazos / bazos | 2+1 | 57 / 52 | 4200000 / 4190000 | 6 | SAME | one portal, listed again with a changed area; identical body |
+| 57 | 586846 | 18969727 | 19513729 | bazos / bazos | 2+1 | 57 / 52 | 4200000 / 4190000 | 6 | SAME | one portal, listed again; usable and total area of one flat; identical body |
+| 58 | 586846 | 18969727 | 19632773 | bazos / bazos | 2+1 | 57 / 52 | 4200000 / 4190000 | 6 | SAME | one portal, listed again; usable and total area of one flat; identical body |
 | 59 | 586846 | 18978948 | 19113285 | sreality / bazos | 2+1 | 52 / 57 | 4190000 / 4200000 | 6 | SAME | identical body |
 | 60 | 586846 | 18978948 | 19697495 | sreality / bezrealitky | 2+1 | 52 / 57 | 4 190 000 | 6 / 5 | SAME | floor differs by one storey between portals; identical body |
 | 61 | 586846 | 18978948 | 19727495 | sreality / idnes | 2+1 | 52 / 57 | 4 190 000 | 6 | SAME | order code 1090064 on one side, same body |
 | 62 | 586846 | 18978948 | 19727579 | sreality / ceskereality | 2+1 | 52 / 57 | 4 190 000 | 6 | SAME | order code 1090064 on one side, same body; identical body |
-| 63 | 586846 | 19113285 | 19513729 | bazos / bazos | 2+1 | 57 / 52 | 4200000 / 4190000 | 6 | SAME | one portal, listed again with a changed area; identical body |
-| 64 | 586846 | 19113285 | 19632773 | bazos / bazos | 2+1 | 57 / 52 | 4200000 / 4190000 | 6 | SAME | one portal, listed again with a changed area; identical body |
+| 63 | 586846 | 19113285 | 19513729 | bazos / bazos | 2+1 | 57 / 52 | 4200000 / 4190000 | 6 | SAME | one portal, listed again; usable and total area of one flat; identical body |
+| 64 | 586846 | 19113285 | 19632773 | bazos / bazos | 2+1 | 57 / 52 | 4200000 / 4190000 | 6 | SAME | one portal, listed again; usable and total area of one flat; identical body |
 | 65 | 586846 | 19513729 | 19697495 | bazos / bezrealitky | 2+1 | 52 / 57 | 4 190 000 | 6 / 5 | SAME | floor differs by one storey between portals; identical body |
 | 66 | 586846 | 19513729 | 19727495 | bazos / idnes | 2+1 | 52 / 57 | 4 190 000 | 6 | SAME | order code 1090064 on one side, same body |
 | 67 | 586846 | 19513729 | 19727579 | bazos / ceskereality | 2+1 | 52 / 57 | 4 190 000 | 6 | SAME | order code 1090064 on one side, same body; identical body |
@@ -90,10 +91,10 @@ What the read found:
 | 75 | 490156 | 18628474 | 18628575 | sreality / ceskereality | 2+1 | 45 / 49 | 18 000 | 1 / 2 | SAME | same order code 237068; floor differs by one storey between portals; identical body |
 | 76 | 490156 | 19750990 | 19804174 | sreality / ceskereality | 2+1 | 72 / 79 | 8 900 000 | 0 / -1 | SAME | same order code 989797; floor differs by one storey between portals; identical body |
 | 77 | 490156 | 19750990 | 19804504 | sreality / ceskereality | 2+1 | 72 / 79 | 8 900 000 | 0 / -1 | SAME | same order code 989797; floor differs by one storey between portals; identical body |
-| 78 | 490156 | 19754448 | 19804174 | ceskereality / ceskereality | 2+1 | 72 / 79 | 8 900 000 | -1 | SAME | same order code 989797; one portal, listed again with a changed area; identical body |
-| 79 | 490156 | 19754448 | 19804504 | ceskereality / ceskereality | 2+1 | 72 / 79 | 8 900 000 | -1 | SAME | same order code 989797; one portal, listed again with a changed area; identical body |
-| 80 | 490156 | 19776936 | 19804174 | ceskereality / ceskereality | 2+1 | 72 / 79 | 8 900 000 | -1 | SAME | same order code 989797; one portal, listed again with a changed area; identical body |
-| 81 | 490156 | 19776936 | 19804504 | ceskereality / ceskereality | 2+1 | 72 / 79 | 8 900 000 | -1 | SAME | same order code 989797; one portal, listed again with a changed area; identical body |
+| 78 | 490156 | 19754448 | 19804174 | ceskereality / ceskereality | 2+1 | 72 / 79 | 8 900 000 | -1 | SAME | same order code 989797; one portal, listed again; usable and total area of one flat; identical body |
+| 79 | 490156 | 19754448 | 19804504 | ceskereality / ceskereality | 2+1 | 72 / 79 | 8 900 000 | -1 | SAME | same order code 989797; one portal, listed again; usable and total area of one flat; identical body |
+| 80 | 490156 | 19776936 | 19804174 | ceskereality / ceskereality | 2+1 | 72 / 79 | 8 900 000 | -1 | SAME | same order code 989797; one portal, listed again; usable and total area of one flat; identical body |
+| 81 | 490156 | 19776936 | 19804504 | ceskereality / ceskereality | 2+1 | 72 / 79 | 8 900 000 | -1 | SAME | same order code 989797; one portal, listed again; usable and total area of one flat; identical body |
 | 82 | 555134 | 24170 | 373402 | sreality / realitymix | 3+1 | 69 / 63 | 5 799 990 | 2 | SAME | same order code 976336; identical body |
 | 83 | 555134 | 28320 | 13627656 | sreality / bazos | 3+1 | 56 / 63 | 4 890 000 | 2 | SAME | identical body |
 | 84 | 555134 | 105705 | 115286 | bazos / idnes | 3+kk | 104 / 92 | 6 390 000 | None / 2 | SAME | order code 937191 on one side, same body |
@@ -190,17 +191,17 @@ What the read found:
 | 175 | 569810 | 18905407 | 18909736 | sreality / bazos | 3+1 | 54 / 60.9 | 5 790 000 | 3 / None | SAME | identical body |
 | 176 | 569810 | 18909736 | 19521494 | bazos / bezrealitky | 3+1 | 60.9 / 54 | 5 790 000 | None / 3 | SAME | identical body |
 | 177 | 569810 | 19078087 | 19079115 | sreality / idnes | 2+kk | 45 / 50 | 5 100 000 | 5 | SAME | same order code 237620 |
-| 178 | 569810 | 19117898 | 19794221 | sreality / sreality | 1+kk | 30 / 35 | 10 000 | 0 | SAME | order code NM03489 on one side, same body; one portal, listed again with a changed area; identical body |
+| 178 | 569810 | 19117898 | 19794221 | sreality / sreality | 1+kk | 30 / 35 | 10 000 | 0 | SAME | order code NM03489 on one side, same body; one portal, listed again; usable and total area of one flat; identical body |
 | 179 | 569810 | 19117898 | 19800997 | sreality / bazos | 1+kk | 30 / 35 | 10 000 | 0 | SAME | order code NM03489 on one side, same body; identical body |
 | 180 | 569810 | 19154462 | 19154656 | realitymix / bazos | 3+kk | 63 / 68.5 | 6 990 000 | 0 | SAME | order code 321 on one side, same body; identical body |
-| 181 | 569810 | 19160607 | 19220233 | idnes / idnes | 3+1 | 62 / 73 | 5 990 000 | 2 | SAME | order codes 00727 / 00729: one agency's two versions of one listing (same body, same price); one portal, listed again with a changed area |
+| 181 | 569810 | 19160607 | 19220233 | idnes / idnes | 3+1 | 62 / 73 | 5 990 000 | 2 | SAME | order codes 00727 / 00729: one agency's two versions of one listing (same body, same price); one portal, listed again; usable and total area of one flat |
 | 182 | 569810 | 19160607 | 19222863 | idnes / sreality | 3+1 | 62 / 73 | 5 990 000 | 2 | SAME | order codes 00727 / 00729: one agency's two versions of one listing (same body, same price) |
 | 183 | 569810 | 19160607 | 19224440 | idnes / bazos | 3+1 | 62 / 73 | 5 990 000 | 2 / None | SAME | order code 00727 on one side, same body |
 | 184 | 569810 | 19163832 | 19220233 | bazos / idnes | 3+1 | 62 / 73 | 5 990 000 | None / 2 | SAME | order code 00729 on one side, same body |
 | 185 | 569810 | 19163832 | 19222863 | bazos / sreality | 3+1 | 62 / 73 | 5 990 000 | None / 2 | SAME | order code 00729 on one side, same body |
-| 186 | 569810 | 19163832 | 19224440 | bazos / bazos | 3+1 | 62 / 73 | 5 990 000 | None | SAME | one portal, listed again with a changed area |
+| 186 | 569810 | 19163832 | 19224440 | bazos / bazos | 3+1 | 62 / 73 | 5 990 000 | None | SAME | one portal, listed again; usable and total area of one flat |
 | 187 | 569810 | 19167658 | 19220233 | sreality / idnes | 3+1 | 62 / 73 | 5 990 000 | 2 | SAME | order codes 00727 / 00729: one agency's two versions of one listing (same body, same price) |
-| 188 | 569810 | 19167658 | 19222863 | sreality / sreality | 3+1 | 62 / 73 | 5 990 000 | 2 | SAME | order codes 00727 / 00729: one agency's two versions of one listing (same body, same price); one portal, listed again with a changed area; identical body |
+| 188 | 569810 | 19167658 | 19222863 | sreality / sreality | 3+1 | 62 / 73 | 5 990 000 | 2 | SAME | order codes 00727 / 00729: one agency's two versions of one listing (same body, same price); one portal, listed again; usable and total area of one flat; identical body |
 | 189 | 569810 | 19167658 | 19224440 | sreality / bazos | 3+1 | 62 / 73 | 5 990 000 | 2 / None | SAME | order code 00727 on one side, same body |
 | 190 | 569810 | 19247762 | 19253590 | sreality / bazos | 1+kk | 30 / 35 | 4 190 000 | 0 / None | SAME | order code 0667 on one side, same body; identical body |
 | 191 | 569810 | 19248549 | 19253590 | ceskereality / bazos | 1+kk | 30 / 35 | 4 190 000 | 0 / None | SAME | order code 667 on one side, same body; identical body |
@@ -212,9 +213,9 @@ What the read found:
 | 197 | 569810 | 19368034 | 19754429 | idnes / ceskereality | 1+1 | 36 / 41 | 4 190 000 | 0 / 1 | SAME | same order code N1679; floor differs by one storey between portals |
 | 198 | 569810 | 19368061 | 19369765 | sreality / ceskereality | 1+1 | 41 / 36 | 4 190 000 | 0 / 1 | SAME | same order code N1679; floor differs by one storey between portals; identical body |
 | 199 | 569810 | 19369765 | 19388623 | ceskereality / bazos | 1+1 | 36 / 41 | 4 190 000 | 1 / 0 | SAME | order code N1679 on one side, same body; floor differs by one storey between portals; identical body |
-| 200 | 569810 | 19369765 | 19485856 | ceskereality / ceskereality | 1+1 | 36 / 41 | 4 190 000 | 1 | SAME | same order code N1679; one portal, listed again with a changed area; identical body |
-| 201 | 569810 | 19369765 | 19704947 | ceskereality / ceskereality | 1+1 | 36 / 41 | 4 190 000 | 1 | SAME | same order code N1679; one portal, listed again with a changed area; identical body |
-| 202 | 569810 | 19369765 | 19754429 | ceskereality / ceskereality | 1+1 | 36 / 41 | 4 190 000 | 1 | SAME | same order code N1679; one portal, listed again with a changed area; identical body |
+| 200 | 569810 | 19369765 | 19485856 | ceskereality / ceskereality | 1+1 | 36 / 41 | 4 190 000 | 1 | SAME | same order code N1679; one portal, listed again; usable and total area of one flat; identical body |
+| 201 | 569810 | 19369765 | 19704947 | ceskereality / ceskereality | 1+1 | 36 / 41 | 4 190 000 | 1 | SAME | same order code N1679; one portal, listed again; usable and total area of one flat; identical body |
+| 202 | 569810 | 19369765 | 19754429 | ceskereality / ceskereality | 1+1 | 36 / 41 | 4 190 000 | 1 | SAME | same order code N1679; one portal, listed again; usable and total area of one flat; identical body |
 | 203 | 569810 | 19388292 | 19398970 | sreality / bazos | 1+1 | 32 / 35 | 13 000 | 1 / None | SAME | order code N/RSHK/293/26 on one side, same body; identical body |
 | 204 | 569810 | 19388321 | 19398970 | ceskereality / bazos | 1+1 | 32 / 35 | 13 000 | 1 / None | SAME | order code RSHK-293-26 on one side, same body; identical body |
 | 205 | 569810 | 19453064 | 19460261 | idnes / bazos | 3+1 | 57 / 63 | 18 500 | 0 | SAME | order code 02678 on one side, same body |

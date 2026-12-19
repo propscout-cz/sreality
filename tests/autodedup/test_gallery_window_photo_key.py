@@ -10,11 +10,13 @@ photo-hash key, which retrieval already holds. The basis exemption is not gated.
 
 from __future__ import annotations
 
+import itertools
 import json
+import random
 from dataclasses import replace
 from pathlib import Path
 
-from autodedup.dataset import Dataset, Image, Meta
+from autodedup.dataset import Dataset, Image, Location, Meta
 from autodedup import harness
 from autodedup.blocking import BlockIndex, probe_priority
 from autodedup.guards import (
@@ -23,7 +25,7 @@ from autodedup.guards import (
     in_exemption_window,
     photo_key_still_possible,
 )
-from autodedup.incremental import GuardRow
+from autodedup.incremental import GuardRow, _fill
 from autodedup.incremental_lane import SETTINGS_KEYS_SINCE_W31
 from autodedup.settings import Settings
 from tests.autodedup.test_c4c_window_sub_quota import (
@@ -32,6 +34,8 @@ from tests.autodedup.test_c4c_window_sub_quota import (
     DIAL,
     SUBJECT,
     WINDOW_FIRST,
+    _Keyer,
+    _Store,
     base_ids,
     cfg,
     seated,
@@ -48,12 +52,12 @@ def gated(cap: int, basis: dict[str, float] | None = None) -> Settings:
     return replace(cfg(cap, DIAL, basis), gallery_window_photo_key=True)
 
 
-def with_gallery(ds: Dataset, *ids: int) -> Dataset:
-    """`ds` with one gallery of four photographs on each of `ids`."""
+def with_gallery(ds: Dataset, *ids: int, photos: int = len(GALLERY)) -> Dataset:
+    """`ds` with one gallery of `photos` photographs on each of `ids`."""
     for listing_id in ids:
         ds.images_by_listing[listing_id] = [
             Image(listing_id=listing_id, image_id=listing_id * 10 + seq, seq=seq, phash=phash,
-                  pop=1) for seq, phash in enumerate(GALLERY)]
+                  pop=1) for seq, phash in enumerate(GALLERY[:photos])]
     return ds
 
 
@@ -147,3 +151,98 @@ def test_a_gallery_pair_inside_the_plain_bar_is_no_window_pair() -> None:
                 BASE_FIRST: _listing(BASE_FIRST, area_m2=62.0)}
     found = seated(Dataset(meta=Meta(), listings=listings, images_by_listing={}), gated(60))
     assert set(found[SUBJECT]) == {BASE_FIRST}
+
+
+ELSEWHERE = Location(obec_kod=554782, cast_obce_kod=490245, street_key="jina",
+                     house_number_cp="99", lat=50.2, lon=14.5, ruian_adm_kod=222)
+
+
+def test_a_candidate_a_photo_key_confirms_keeps_the_place_it_was_met_at() -> None:
+    """Cap four, so two window seats. X is met under the address and waits; the photo probe
+    posts the two photo-only candidates before X. X keeps its place ahead of them, as under w34
+    ({X, N1}); charged to the quota in the order the photo probe met them, N1 and N2 took it.
+    One photograph each, so the photo probe's bands come from one anchor and the posted read
+    knows their order."""
+    x, n1, n2 = 9, 3, 4
+    listings = {SUBJECT: _listing(SUBJECT, area_m2=60.0), x: _listing(x, area_m2=70.0),
+                **{n: _listing(n, area_m2=70.0, location=ELSEWHERE) for n in (n1, n2)}}
+    ds = with_gallery(Dataset(meta=Meta(), listings=listings, images_by_listing={}),
+                      SUBJECT, x, n1, n2, photos=1)
+    assert set(seated(ds, cfg(4))[SUBJECT]) == {x, n1}
+    found = seated(ds, gated(4))[SUBJECT]
+    assert set(found) == {x, n1}
+    assert {"addr", PHOTO_PROBE} <= found[x]
+
+
+def _gated_fill(keys: list[tuple[str, str]], postings: dict[tuple[str, str], list[int]],
+                rows: dict[int, GuardRow], cap: int, loose: str | None) -> set[int] | None:
+    probes = list(dict.fromkeys(probe for probe, _token in keys))
+    found = _fill(SUBJECT, rows[SUBJECT], keys, _Keyer(probes), _Store(postings), rows,
+                  gated(cap, BASIS), {}, loose=loose)
+    return None if found is None else set(found)
+
+
+def test_a_confirmation_inside_a_loose_photo_probe_is_order_free() -> None:
+    """One window seat (cap four, three base candidates). Before the photo probe the window
+    holds W, waiting, then the realitymix basis candidate R. Inside a loose photo probe, whose
+    two bands came in either order, the photo key reaches W and a photo-only N. Confirmed only
+    while the quota had room, W was seated in one order and R in the other, and the posted
+    read did not know: a confirmation is order free, so W is seated in both."""
+    w, r, n, base = 2, 3, 4, (100, 101, 102)
+    rows = {SUBJECT: GuardRow(SUBJECT, "byt", "prodej", 60.0, "2+kk", 3, "sreality", None),
+            w: GuardRow(w, "byt", "prodej", 70.0, "2+kk", 3, "idnes", None),
+            r: GuardRow(r, "byt", "prodej", 68.0, "2+kk", 3, "realitymix", "floor"),
+            n: GuardRow(n, "byt", "prodej", 70.0, "2+kk", 3, "idnes", None),
+            **{b: GuardRow(b, "byt", "prodej", 60.0, "2+kk", 3, "idnes", None) for b in base}}
+    postings = {("addr", "x"): [w, r, *base], ("phash", "a"): [n], ("phash", "b"): [w]}
+    true_reads = set()
+    for bands in ([("phash", "a"), ("phash", "b")], [("phash", "b"), ("phash", "a")]):
+        keys = [("addr", "x"), *bands]
+        true_read = _gated_fill(keys, postings, rows, 4, None)
+        assert true_read == {*base, w}
+        assert _gated_fill(keys, postings, rows, 4, "phash") in (true_read, None)
+        true_reads.add(frozenset(true_read))
+    assert len(true_reads) == 1
+
+
+def test_the_gated_fill_is_w34_s_over_the_candidates_a_photo_key_reaches() -> None:
+    """E1000's meaning, over random small worlds of base, gallery and realitymix basis
+    candidates: the gated fill seats what the w34 fill seats once every gallery candidate no
+    photo-hash posting reaches is taken out, and a loose photo probe read in any band order
+    seats that same set or returns None. (On the first form of the rule, which charged a
+    confirmation to the quota, 3,223 of 20,000 such worlds broke the first and 49 band orders
+    the second.)"""
+    rng = random.Random(1128)
+    shapes = {"base": (60.0, "idnes", None), "gallery": (70.0, "idnes", None),
+              "basis": (68.0, "realitymix", "floor")}
+    for _world in range(3000):
+        kinds = {10 + k: rng.choice(["base", "gallery", "gallery", "basis"])
+                 for k in range(rng.randint(1, 9))}
+        rows = {SUBJECT: GuardRow(SUBJECT, "byt", "prodej", 60.0, "2+kk", 3, "sreality", None)}
+        for listing_id, kind in kinds.items():
+            area, source, basis = shapes[kind]
+            rows[listing_id] = GuardRow(listing_id, "byt", "prodej", area, "2+kk", 3, source,
+                                        basis)
+
+        def posting() -> list[int]:
+            ids = [i for i in kinds if rng.random() < 0.45]
+            rng.shuffle(ids)
+            return ids
+
+        bands = [("phash", f"p{n}") for n in range(rng.randint(1, 3))]
+        postings = {("addr", "x"): posting(), **{band: posting() for band in bands},
+                    ("text", "t"): posting()}
+        cap = rng.randint(1, 7)
+        keyer = _Keyer(["addr", "phash", "text"])
+        keys = [("addr", "x"), *bands, ("text", "t")]
+        reached = {i for band in bands for i in postings[band]}
+        reachable = {key: [i for i in ids if kinds[i] != "gallery" or i in reached]
+                     for key, ids in postings.items()}
+        true_read = _fill(SUBJECT, rows[SUBJECT], keys, keyer, _Store(postings), rows,
+                          gated(cap, BASIS), {})
+        assert true_read == _fill(SUBJECT, rows[SUBJECT], keys, keyer, _Store(reachable), rows,
+                                  cfg(cap, DIAL, BASIS), {})
+        for order in itertools.permutations(bands):
+            posted = _fill(SUBJECT, rows[SUBJECT], [("addr", "x"), *order, ("text", "t")],
+                           keyer, _Store(postings), rows, gated(cap, BASIS), {}, loose="phash")
+            assert posted is None or posted == true_read

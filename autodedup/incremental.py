@@ -802,8 +802,9 @@ def _fill(
     window: dict[int, set[str]] = {}
     # E1000: the gallery limb's candidates no photo-hash key has reached YET (met under a probe
     # that fills before the photo probe): they hold a place in the fill order and none in the
-    # quota until a photo key confirms them. One first met after the photo probe can no longer
-    # be reached and is `unreached`: no place at all.
+    # quota until a photo key confirms them, whatever the quota holds by then (the seats go to
+    # the first confirmed in fill order, so the set confirmed is order free). One first met
+    # after the photo probe can no longer be reached and is `unreached`: no place at all.
     waiting: set[int] = set()
     unreached: set[int] = set()
     cap = settings.max_candidates_per_listing
@@ -828,11 +829,8 @@ def _fill(
                     hit = window.get(other)
                 if hit is not None:
                     hit.add(probe)
-                    if probe == PHOTO_PROBE and other in waiting:
-                        if len(window) - len(waiting) < quota:
-                            waiting.discard(other)
-                        else:
-                            overflow = True
+                    if probe == PHOTO_PROBE:
+                        waiting.discard(other)
                     continue
                 if other in unreached:
                     continue

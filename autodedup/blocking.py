@@ -268,8 +268,7 @@ class BlockIndex:
                         hit = window.get(other)
                     if hit is not None:
                         hit.add(probe)
-                        if (probe == PHOTO_PROBE and other in waiting
-                                and len(window) - len(waiting) < quota):
+                        if probe == PHOTO_PROBE:
                             waiting.discard(other)
                     elif len(out) < cap and not self._guarded(fp, other):
                         mate = self.fingerprints[other]
@@ -282,6 +281,7 @@ class BlockIndex:
                                 waiting.add(other)
                         elif len(window) - len(waiting) < quota:
                             window[other] = {probe}
-        for other in [other for other in window if other not in waiting][:cap - len(out)]:
+        seats = min(cap - len(out), quota)
+        for other in [other for other in window if other not in waiting][:seats]:
             out[other] = window[other]
         return out
