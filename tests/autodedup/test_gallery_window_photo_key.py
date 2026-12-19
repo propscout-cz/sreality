@@ -118,8 +118,8 @@ def test_a_basis_exempt_candidate_is_seated_without_a_photo_key() -> None:
 
 def test_candidates_no_photo_key_can_reach_take_no_place_in_the_quota() -> None:
     """Three seats (half the cap of six) and six window candidates in posting order, the two
-    photo-keyed ones LAST: the others are first met after the photo probe, so they take no
-    place in the quota and the two are seated. (Filtered only at the seating, the first three
+    photo-keyed ones LAST: the others are met under the address and wait, no photo key ever
+    confirms them, so they take no place in the quota and the two are seated. (Filtered only at the seating, the first three
     would have filled the quota and turned the photo-keyed ones away.)"""
     ds = with_gallery(world(base=1, window=6), SUBJECT, WINDOW_FIRST + 4, WINDOW_FIRST + 5)
     settings = gated(6)
@@ -215,6 +215,7 @@ def test_the_gated_fill_is_w34_s_over_the_candidates_a_photo_key_reaches() -> No
     rng = random.Random(1128)
     shapes = {"base": (60.0, "idnes", None), "gallery": (70.0, "idnes", None),
               "basis": (68.0, "realitymix", "floor")}
+    settled = 0
     for _world in range(3000):
         kinds = {10 + k: rng.choice(["base", "gallery", "gallery", "basis"])
                  for k in range(rng.randint(1, 9))}
@@ -246,3 +247,5 @@ def test_the_gated_fill_is_w34_s_over_the_candidates_a_photo_key_reaches() -> No
             posted = _fill(SUBJECT, rows[SUBJECT], [("addr", "x"), *order, ("text", "t")],
                            keyer, _Store(postings), rows, gated(cap, BASIS), {}, loose="phash")
             assert posted is None or posted == true_read
+            settled += posted is not None
+    assert settled > 100, "a loose read that always returns None proves nothing"

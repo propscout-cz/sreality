@@ -53,8 +53,9 @@ class Settings:
     # also reaches it (`guards.gallery_window_only`). Under w34 the 20 % bar let through
     # retrieval every pair of one category 8-20 % apart in area, and the real test (one price,
     # one gallery) ran at decision: 281,799 of 288,275 added pairs on nine blocks ended as
-    # `guard:area` vetoes. One gallery implies a shared photo-hash key; the basis exemption is
-    # not gated. Off = w34.
+    # `guard:area` vetoes. One gallery nearly always shares a photo-hash key (224 of 236 such
+    # merge pairs on those blocks; not one whose photographs are all catalogue ones); the basis
+    # exemption is not gated. Off = w34.
     gallery_window_photo_key: bool = False
     # The pair veto's area clause yields, up to the mapped gap, when a side of that portal states
     # `area_basis = 'floor'` (`guards.area_basis_exempt`): realitymix prints "celková podlahová
