@@ -592,8 +592,9 @@ SNAPSHOT_BYTES_PER_ROW: int = 300
 # transaction and SIGKILL runs no release). So right after its walk, before the cut, the seed
 # refuses a scope whose peak would pass HALF of what the container may use — the rule a widened
 # scope's gate holds the worker to (E939) — measured at import (#2016): 8,192 MiB / 12 kB =
-# 699,050 adverts on a public runner (E940's whole cut: 56 kB, ~149,800), though MAX_SCHEMA_MB
-# binds first, above ~660k. The 323,128 of the re-seed: ~3.7 GiB.
+# 699,050 adverts on a public runner (E940's whole cut: 56 kB, ~149,800; MAX_SCHEMA_MB
+# bound first above ~660k while it was 14,000; at 20,000 the memory bound is the first). The
+# 323,128 of the re-seed: ~3.7 GiB.
 CUT_PEAK_BYTES_PER_LISTING: int = 12 * 1024
 SEED_MEMORY_MB: float = memory_ceiling_mb() / 2
 # How many `phash_pop` rows one `executemany` carries. The trial cohort's 41,791 hashes are
