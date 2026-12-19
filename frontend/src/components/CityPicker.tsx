@@ -20,6 +20,7 @@
 import { useId, useMemo, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import Dialog, { DialogClose } from '@/components/Dialog';
+import { DecimalField } from '@/components/controls';
 import { fetchObecTree, priceStatsKeys, type ObecNode } from '@/lib/priceStats';
 
 const SELECT_CLS =
@@ -98,16 +99,13 @@ export default function CityPicker({ initialObecIds, initialMin, initialMax, onC
   const built = useMemo(() => (treeQ.data ? buildTree(treeQ.data) : null), [treeQ.data]);
 
   const [selected, setSelected] = useState<Set<number>>(() => new Set(initialObecIds));
-  const [min, setMin] = useState<string>(initialMin != null ? String(initialMin) : '');
-  const [max, setMax] = useState<string>(initialMax != null ? String(initialMax) : '');
+  const [minN, setMinN] = useState(initialMin);
+  const [maxN, setMaxN] = useState(initialMax);
   const [openKraj, setOpenKraj] = useState<Set<number>>(new Set());
   const [openOkres, setOpenOkres] = useState<Set<number>>(new Set());
   /* The visible heading names the dialog — better than a literal `label`,
    * which would be a second copy of the same words free to drift from it. */
   const headingId = useId();
-
-  const minN = min ? Number(min) : null;
-  const maxN = max ? Number(max) : null;
 
   const toggleGroup = (obce: ObecNode[], on: boolean) =>
     setSelected((prev) => {
@@ -132,10 +130,10 @@ export default function CityPicker({ initialObecIds, initialMin, initialMax, onC
   };
   const clearAll = () => setSelected(new Set());
 
-  // Drop now-ineligible obce when bounds tighten.
-  const applyBounds = (nextMin: string, nextMax: string) => {
-    const lo = nextMin ? Number(nextMin) : null;
-    const hi = nextMax ? Number(nextMax) : null;
+  // A bound settles once its box is left and drops the obce it now excludes: per key, typing a max of 5000 dropped every obec over 5.
+  const applyBounds = (lo: number | null, hi: number | null) => {
+    setMinN(lo);
+    setMaxN(hi);
     setSelected((prev) => {
       if (!built) return prev;
       const next = new Set<number>();
@@ -165,11 +163,11 @@ export default function CityPicker({ initialObecIds, initialMin, initialMax, onC
       <div className="px-5 py-3 border-b border-[var(--color-rule)] flex flex-wrap items-center gap-3 text-sm">
         <span className="text-xs uppercase tracking-[0.14em] text-[var(--color-ink-3)]">Population</span>
         <label className="flex items-center gap-1 text-[var(--color-ink-2)]">min
-          <input type="number" min={0} value={min}
-            onChange={(e) => { setMin(e.target.value); applyBounds(e.target.value, max); }} className={SELECT_CLS} /></label>
+          <DecimalField cell integer min={0} label="min" value={minN} onChange={setMinN}
+            onCommit={(v) => applyBounds(v, maxN)} className={SELECT_CLS} /></label>
         <label className="flex items-center gap-1 text-[var(--color-ink-2)]">max
-          <input type="number" min={0} value={max}
-            onChange={(e) => { setMax(e.target.value); applyBounds(min, e.target.value); }} className={SELECT_CLS} /></label>
+          <DecimalField cell integer min={0} label="max" value={maxN} onChange={setMaxN}
+            onCommit={(v) => applyBounds(minN, v)} className={SELECT_CLS} /></label>
         <div className="ml-auto flex gap-3">
           <button type="button" onClick={selectAllInRange} className="text-[var(--color-copper)] hover:text-[var(--color-copper-2)]">Select all in range</button>
           <button type="button" onClick={clearAll} className="text-[var(--color-ink-3)] hover:text-[var(--color-ink)]">Clear</button>

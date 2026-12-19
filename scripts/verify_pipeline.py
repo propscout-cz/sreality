@@ -146,9 +146,9 @@ THRESHOLDS: dict[str, Any] = {
     # A credit outage stays red after its callers back off: 72 h, never a 24 h window.
     "llm_lookback_h": 72,
     # --- scraping (portal alarm): is every portal still finding and fetching its ads ------
-    # Watch past 3 G (the median walk-start gap, 14 d: crawlers 7.15-7.33 h, sreality 4.42 h).
+    # Watch past 3 G (the median walk-start gap, 14 d: crawlers 7.15-7.33 h, sreality 4.42 h; ~1 h hourly, #2030).
     "scraping_walk_watch_gaps": 3,
-    # Problem past 6 G (crawlers ~43 h, sreality 26.5 h); no unit crossed it in the 14-day replay.
+    # Problem past 6 G (crawlers ~43 h, sreality 26.5 h, ~6 h hourly); no unit crossed it in the 14-day replay.
     "scraping_walk_fail_gaps": 6,
     # Under 10 finished gaps in 14 d a portal is scored on the slowest portal's G, never dropped.
     "scraping_walk_fallback_min_gaps": 10,
@@ -439,7 +439,8 @@ THRESHOLDS: dict[str, Any] = {
     # --- curation_sync (platform alarm, on the worker): does every curation change move the clock --
     # Migration 696 creates one deferred trigger per clocked table (tests/_tenant_registry.py CLOCKED_TABLES, pinned
     # equal by tests/test_curation_sync_census.py): exactly this many enabled and initially deferred, else Problem.
-    "CURATION_CLOCK_TRIGGERS": 14,
+    # 15 since migration 783 (the tips).
+    "CURATION_CLOCK_TRIGGERS": 15,
     # The browsers' clock read (W4): Watch when its pg_stat_statements calls stand still this long (a signed-in visible
     # window reads every 5-15 s), and when it takes this share of all statement time between two measurements (the
     # re-costing trigger of docs/design/curation-sync.md § 3.8; 0.2 % expected at today's load).

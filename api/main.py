@@ -24,13 +24,13 @@ from api import ingest as ingest_module
 from api import dismissals as dismissals_module
 from api import pipeline as pipeline_module
 from api import shares as shares_module
+from api import tips as tips_module
 from api import price_stats as price_stats_module
 from api import dependencies as deps
 from api import sreality_price_map
 from api import tenant_pool
 from api import schemas as s
 from api.building_runs import (
-    assert_editable_for_attachments,
     confirm_units,
     create_building_run,
     get_building_run,
@@ -81,7 +81,6 @@ from api.new_dedup_tags import router as new_dedup_tags_router
 from api.routes.autodedup import router as autodedup_router
 from api.routes.location_corrections import router as location_corrections_router
 from api.routes.new_dedup import router as new_dedup_router
-from api.routes.new_dedup_candidates import router as new_dedup_candidates_router
 from api.routes.notifications import router as notifications_router
 from api.routes.cadastre_prices import router as cadastre_prices_router
 from api.routes.cuzk_login import router as cuzk_login_router
@@ -350,13 +349,6 @@ app.include_router(new_dedup_bakeoff_router)
 # whole score map plus its winner. The tag is the ARGMAX over the model's heads;
 # there is no per-head yes/no. Writes come from scripts/tag_model.py.
 app.include_router(new_dedup_tags_router)
-# /new-dedup/candidates/* (Level 0 candidate audit, migration 492) — read-only,
-# admin-gated: the path registry, one generation's parameter set, and the audit
-# numbers computed onto that generation row. Never scans the pair table; answers
-# store_ready=false instead of failing when the migration is not applied. Writes
-# come from the generation lane (scripts/dedup_candidates_generate.py). See
-# toolkit/dedup_candidates.py and docs/design/new-dedup/PROGRAM.md (Wave 2).
-app.include_router(new_dedup_candidates_router)
 # /autodedup/* (the autonomous dedup engine's Progress + validation pages, migration
 # 528) — admin-gated: the program ledger `autodedup.iterations` one keyset page at a
 # time, the spend/wave rollup the header strip shows, and W5's proposed groups /
@@ -920,6 +912,38 @@ def get_listings_ingest(
     return ingest_module.ingest_state(conn, source, native_id)
 
 
+@app.post("/listings/ingest/file", response_model=s.IngestState)
+def post_listings_ingest_file(
+    file: UploadFile = File(...),
+    conn: Any = Depends(deps.get_db_conn),
+    claims: dict = Depends(deps.require_admin),
+) -> dict[str, Any]:
+    """An uploaded PDF → the same ingest state (spec #2491): the eleventh portal `file`, keyed on
+    the file's sha256; a PDF without a text layer or a non-PDF is refused, nothing stored."""
+    return ingest_module.ingest_file(conn, file, claims)
+
+
+@app.get("/documents/{sha256}")
+def get_document(
+    sha256: str,
+    conn: Any = Depends(deps.get_db_conn),
+    _: None = Depends(deps.require_token),
+) -> Response:
+    """A `file` ad's page: its PDF as a download, for any signed-in caller (market data)."""
+    return ingest_module.document_response(conn, sha256)
+
+
+@app.post("/documents/{sha256}/end", response_model=s.DocumentEnded)
+def post_document_end(
+    sha256: str,
+    conn: Any = Depends(deps.get_db_conn),
+    _: dict = Depends(deps.require_admin),
+) -> dict[str, Any]:
+    """"Inzerát skončil": the next walk no longer sees the document and the drain's gone step
+    closes its ad within 24-48 h (rule 3); a re-upload of the same file reopens it."""
+    return ingest_module.end_document(conn, sha256)
+
+
 @app.post("/buildings")
 def post_buildings(
     body: s.CreateBuildingIn,
@@ -997,62 +1021,6 @@ def patch_building_inputs(
     _: dict = Depends(deps.require_admin),
 ) -> dict[str, Any]:
     return update_building_inputs(conn, building_id, body)
-
-
-@app.post("/buildings/{building_id}/attachments")
-def post_building_attachment(
-    building_id: int,
-    file: UploadFile = File(...),
-    source: str = "ui",
-    conn: Any = Depends(deps.get_db_conn),
-    _: dict = Depends(deps.require_admin),
-) -> dict[str, Any]:
-    row = assert_editable_for_attachments(conn, building_id)
-    uploaded_by = source if source in ("ui", "api", "clickup") else None
-    return attachments_module.insert_building_attachment(
-        conn,
-        building_run_id=row["id"],
-        file=file,
-        uploaded_by=uploaded_by,
-    )
-
-
-@app.get("/buildings/{building_id}/attachments")
-def list_building_attachments(
-    building_id: int,
-    conn: Any = Depends(deps.get_db_conn),
-    _: dict = Depends(deps.require_admin),
-) -> dict[str, Any]:
-    # 404 if the parent doesn't exist; otherwise return rows (may be empty).
-    if get_building_run(conn, building_id) is None:
-        raise HTTPException(status_code=404, detail="building run not found")
-    return {"data": attachments_module.list_building_attachments(conn, building_id)}
-
-
-@app.delete("/buildings/{building_id}/attachments/{attachment_id}")
-def delete_building_attachment(
-    building_id: int,
-    attachment_id: int,
-    conn: Any = Depends(deps.get_db_conn),
-    _: dict = Depends(deps.require_admin),
-) -> dict[str, Any]:
-    assert_editable_for_attachments(conn, building_id)
-    attachments_module.delete_building_attachment(conn, building_id, attachment_id)
-    return {"ok": True}
-
-
-@app.get("/buildings/{building_id}/attachments/{attachment_id}/raw")
-def get_building_attachment_raw(
-    building_id: int,
-    attachment_id: int,
-    conn: Any = Depends(deps.get_db_conn),
-    _: dict = Depends(deps.require_admin),
-) -> Response:
-    """The preview proxy (the bucket is private): cached hard, as every attachment's bytes are,
-    because a row never changes them (without it each `AttachmentCard` mount re-pulled up to 25 MB
-    over two hops)."""
-    return attachments_module.file_response(*attachments_module.building_attachment_bytes(
-        conn, attachment_id, building_run_id=building_id))
 
 
 # --- curation -------------------------------------------------------------
@@ -1464,6 +1432,34 @@ def delete_pipeline_card(
     account_id: uuid.UUID = Depends(tenant_pool.require_acting_account_id),
 ) -> dict[str, Any]:
     return pipeline_module.remove_card(conn, property_id, account_id=account_id)
+
+
+# --- tips (migration 783, #2722): a private card for a property that has no ad yet ---------------
+# Creating one births its property, writes the tip and adds the card in one transaction (api/tips.py);
+# edit and delete are scoped by the table's policy, like a note's.
+
+@app.post("/pipeline/tips")
+def post_pipeline_tip(
+    body: s.CreateTipIn,
+    conn: tenant_pool.TenantConn,
+    account_id: uuid.UUID = Depends(tenant_pool.require_acting_account_id),
+) -> dict[str, Any]:
+    return tips_module.create_tip(conn, body, account_id=account_id)
+
+
+@app.get("/pipeline/tips/{tip_id}")
+def get_pipeline_tip(tip_id: int, conn: tenant_pool.TenantConn) -> dict[str, Any]:
+    return tips_module.get_tip(conn, tip_id)
+
+
+@app.patch("/pipeline/tips/{tip_id}")
+def patch_pipeline_tip(tip_id: int, body: s.UpdateTipIn, conn: tenant_pool.TenantConn) -> dict[str, Any]:
+    return tips_module.update_tip(conn, tip_id, body)
+
+
+@app.delete("/pipeline/tips/{tip_id}")
+def delete_pipeline_tip(tip_id: int, conn: tenant_pool.TenantConn) -> dict[str, Any]:
+    return tips_module.delete_tip(conn, tip_id)
 
 
 # --- pipeline sharing (migration 641) ----------------------------------------

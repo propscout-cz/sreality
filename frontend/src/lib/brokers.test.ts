@@ -94,9 +94,30 @@ describe('auth mode', () => {
     await b.searchBrokersByName('novak');
     await b.searchBrokerFirms('mmreality');
     await b.fetchListingBrokersByIds([1]);
-    await b.fetchBrokerProperties(7, { categoryMain: null, categoryType: null }, null);
+    await b.fetchBrokerProperties(7, { categoryMain: null, categoryType: null, districts: [] }, null);
     expect(calls).toHaveLength(4);
     for (const c of calls) expect(authHeader(c)).toBe('Bearer USER-JWT');
+  });
+});
+
+describe('fetchBrokerProperties', () => {
+  it("sends the place chips in Browse's one wire format and reads the first page's count", async () => {
+    const calls = stubFetch(() => ({ body: { data: [], metadata: { total: 37 }, next_cursor: null } }));
+    const b = await loadBrokers();
+    const out = await b.fetchBrokerProperties(7, {
+      categoryMain: 'byt',
+      categoryType: null,
+      districts: [
+        { name: 'Praha', context: null, level: 'kraj', id: 19 },
+        { name: 'Hostivař', context: 'Praha', level: 'cast_obce', id: 490181, excluded: true },
+      ],
+    }, null);
+    const sent = new URL(calls[0].url, 'http://x').searchParams;
+    expect([sent.get('districts_lvl'), sent.get('districts_id'), sent.get('districts_excl')]).toEqual([
+      'kraj,cast_obce', '19,490181', '0,1',
+    ]);
+    expect(sent.get('category_main')).toBe('byt');
+    expect(out).toEqual({ rows: [], nextCursor: undefined, total: 37 });
   });
 });
 

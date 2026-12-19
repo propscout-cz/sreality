@@ -25,7 +25,7 @@ export type PickResult = {
 
 export const LOCATION_SOURCES = [
   'bezrealitky', 'sreality', 'bazos', 'idnes', 'mmreality', 'remax',
-  'ceskereality', 'realitymix', 'maxima', 'web',
+  'ceskereality', 'realitymix', 'maxima', 'web', 'file',
 ] as const;
 
 /* Writes the pick on every ad of the property; `pick: null` hands them back to their own words. */

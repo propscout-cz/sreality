@@ -233,6 +233,31 @@ we do not crawl are the tenth portal `web`.
       `'on_demand'` arm of `portalPosture.ts`, the `# parser-only portal` arm in `api/routes/admin.py`, and the fake
       `'parser'` remax row in `tests/api/test_admin_portals.py`. Drop the kind (`portals.kind` itself stays, design
       §6), or keep the admin arm and rename its test case to "a portal with no baked default".
+### Phase U-FILE-PROPERTY: a property from a file (spec #2491, in progress 2026-11-17)
+
+North star: a document is an ordinary ad — the eleventh portal `file`, keyed on the file's sha256, its index the
+`documents` table, read by the one text grammar (W1a #2540), photos included (ruling 1 amended).
+- [ ] **W2 `feature/file-portal-2542`** (#2542, migration 782) — `scraper/file_{client,parser,main}.py`, the registry
+      rows, `POST /listings/ingest/file`, `GET /documents/{sha}`, `POST /documents/{sha}/end`; the walk on the job
+      runner, the probe skipping it (`index_is_ours`). Applies from the branch right before the merge, with the
+      coordinator's light.
+- [ ] **W3 `feature/file-dialog-2543`** (#2543, stacked on W2, no migration) — Nová nemovitost takes a dropped or
+      picked PDF (the link flow's steps, plus "Nahrávám soubor…" / "Čtu soubor…" and both refusals); the phone Odkaz
+      tab has an admin file pick; the property page names the PDF beside its "Soubor" chip (`lib/documents`);
+      `advertLink` opens `/dokument/:sha`, which fetches the PDF with the JWT; an admin ends a live file ad with
+      "Inzerát skončil" (one call, closes in a day or two). Every new piece is lazy-loaded.
+- [ ] **W5 `feature/pipeline-tip-2722`** (#2722, migration 783, stacked on W3): a tip, a private board card for a
+      property that has no ad yet (operator ruling 2026-12-02). "Nová nemovitost" gains a third way in, "Přidat tip".
+      Any signed-in user may create tips, up to 2,000 per account for life (a 409 past that). The link and the PDF stay
+      admin-only, so for anyone else the dialog opens on the tip form alone. Only the type is required; deal,
+      price, broker (search or typed), place (suggest or typed) and a note are optional. One route births the ad-less property (`birth_tip_property()`, rule 15's second birth path), writes
+      the tip and adds the card, all in one transaction. The card reads "Tip" and its label opens the tip to edit or
+      delete it. Nothing serves the property and no Health cell counts it; a merge with the ad's property keeps the
+      tip and the card. The board's Sdílení block moved to a lazy chunk to make room in the first visit.
+      Apply migration 783 just before the merge: between the apply and the deploy, Health's curation-sync trigger
+      cell expects 14 and reads 15.
+- [ ] **Next:** W4 #2544 (the building-attachments deletion) · gate #2545 · `file`'s census bless after its first
+      week #2546.
 ### Phase U-MERGE-LETTERS: merge mode as one statement of letters (live 2026-10-21 06:10Z, PR #1926 = 3e6a904d)
 - **Done (PR #1926, no migration):** Browse's merge mode marks cards with letters — a letter key marks the focused
   card (the pointer focuses the card it is over; Tab / Shift+Tab move card to card; ← → page the photos),

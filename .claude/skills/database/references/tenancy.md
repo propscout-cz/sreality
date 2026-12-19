@@ -138,15 +138,16 @@ unnamed working board), one `stats_dashboards_shared_read` `FOR SELECT` arm (nam
 
 Two questions, two functions. `current_account_ids()` answers **who the caller IS** and stays
 untouched; `acting_account_ids(for_board boolean default false)` (`SECURITY DEFINER`, `RETURNS TABLE (account_id
-uuid)`) answers **whom the caller acts FOR on curation**. Exactly eleven policies read the second, in
-`USING` and `WITH CHECK` (switched by `ALTER POLICY`; the three pipeline tables pass `true`): `collections`, `tags`, `property_notes`,
+uuid)`) answers **whom the caller acts FOR on curation**. Exactly twelve policies read the second, in
+`USING` and `WITH CHECK` (switched by `ALTER POLICY`; the four board tables pass `true`): `collections`, `tags`, `property_notes`,
 `collection_properties`, `property_tags`, `property_attachments`, `property_artifact_links`,
-`property_dismissals`, `property_pipeline`, `pipeline_stages`, `property_pipeline_events`. **Every
+`property_dismissals`, `property_pipeline`, `pipeline_stages`, `property_pipeline_events`, and `property_tips`
+(migration 783, a board table created with the policy already in place). **Every
 other table keeps `current_account_ids()`** — billing, estimations, watchdog, presets, notifications (their routes never act
 as another account; the push tables, `push_subscriptions` and `notification_deliveries`, are admin-only, migration 654),
 the three share tables, `share_party_emails()` — so a delegate never reads, writes or spends as the owner
 there (`docs/design/pipeline-sharing.md` §3.7; pinned offline by
-`test_exactly_the_eleven_curation_policies_act`).
+`test_exactly_the_twelve_curation_policies_act`).
 
 - **The header and the method.** `x-act-as: <owner account>` rides the request; PostgREST exposes it as
   the transaction-local GUC `request.headers` (JSON, lower-case keys) and the method as
@@ -155,12 +156,12 @@ there (`docs/design/pipeline-sharing.md` §3.7; pinned offline by
   `acting_account_ids()` returns exactly `current_account_ids()`'s rows (641's DO block checks up to
   50 members, all of them today). With it, the function returns the owner when a share from that
   owner to the caller exists — `edit` on any method and table; `read` on `GET`/`HEAD` only and on the
-  three pipeline tables only (`for_board`; ruling 2: a read share sees the board, never the owner's
+  four board tables only (`for_board`; ruling 2: a read share sees the board, never the owner's
   notes, files, tags, collections, dismissals or links; a missing method counts as a write) — and
   **nothing** otherwise. The API runs every GET/HEAD tenant transaction `READ ONLY` under `authenticated`'s 8 s
   `statement_timeout` (`tenant_pool.bound_read`), acting or not, as PostgREST runs the SPA's own. It sets the
   timeout itself because `SET ROLE` applies no role setting.
-- **Replace, never union.** While acting, the eleven tables show the owner's rows and none of the
+- **Replace, never union.** While acting, the twelve tables show the owner's rows and none of the
   caller's own, so the card map, the entry stage, the dismissal rule and Browse's curated scope stay
   single-account. The child triggers (292's shape) read the owner's parent under the acting identity
   and stamp the owner's account, which `WITH CHECK` accepts in edit mode.
@@ -173,7 +174,7 @@ there (`docs/design/pipeline-sharing.md` §3.7; pinned offline by
 - **The ledger.** `delegated_edits` (append-only; `actor_user_id` = the JWT `sub`, `actor_account_id`
   = the share's recipient, `owner_account_id`, `relation`, `row_key` = the PK values joined by `:`,
   `op`, `at`) is written only by `stamp_delegated_edit()`, ONE `SECURITY DEFINER` trigger function on
-  the eleven tables (`AFTER … FOR EACH ROW WHEN (acting())`, the PK column names as trigger
+  the twelve tables (`AFTER … FOR EACH ROW WHEN (acting())`, the PK column names as trigger
   arguments). `authenticated` holds SELECT only; the owner reads it (`delegated_edits_owner_read`),
   nobody else. A row's stamp is defined once, `latest_delegated_edit(relation, row_key, changed_at)`
   (invoker: its latest delegated edit, NULL when the row changed after it, so the owner's own later
@@ -198,7 +199,7 @@ there (`docs/design/pipeline-sharing.md` §3.7; pinned offline by
   function grants, else 403) or `require_account_id` (everything else: own account, 403 under the
   header). Sharing never delegates: every share-create route declares `require_account_id`, and a
   delegate may not switch on the owner's collection monitoring (403). `tests/api/test_acting_routes_census.py`
-  pins that the first writes only the eleven tables, the second none of them (or says why), and that an
+  pins that the first writes only the twelve tables, the second none of them (or says why), and that an
   RLS-only route that reaches the service role or mixes curation with other writes declares one.
 - **Tests** scope through ONE helper, `tests/_tenant_scope.scoped(sub, act_as=, method=, cur=)`; the
   four-tenant lane is `tests/test_pipeline_shares_live.py`.
@@ -220,8 +221,8 @@ never reset, never rendered.
   account then present all seven families at 1; a later account gains a family's row on its first bump (signup
   bumps `board` and `collections`).
 - **The idiom: one definer writer on deferred row triggers.** `bump_curation_clock()` (`SECURITY DEFINER`,
-  `search_path = ''`) runs on fourteen `<table>_curation_clock` constraint triggers (696's twelve, 715's two on the
-  notification tables, family `notifications`, own-only), `AFTER INSERT OR UPDATE OR DELETE
+  `search_path = ''`) runs on fifteen `<table>_curation_clock` constraint triggers (696's twelve, 715's two on the
+  notification tables, family `notifications`, own-only, and 783's one on `property_tips`, family `board`), `AFTER INSERT OR UPDATE OR DELETE
   … DEFERRABLE INITIALLY DEFERRED FOR EACH ROW`, the family as the trigger argument (`tests/_tenant_registry.py`
   `CLOCKED_TABLES`; every other tenant table is in `NOT_CLOCKED` with its reason). At COMMIT it skips a no-op UPDATE,
   bumps every account the row names (`account_id`, and on the two share tables `recipient_account_id`: both parties),
@@ -305,9 +306,9 @@ never reset, never rendered.
   refetch; the live tenancy cases that read the view go red until that PR also takes the view out of `_TENANT_VIEWS`. Re-enable with a migration that
   re-grants. *Writer* (a bump bug that fails curation commits): one migration carrying
   `-- ci-allow-clock-disable: <reason>` and `alter table public.<t> disable trigger <t>_curation_clock;` for the
-  fourteen; the `curation_sync` health alarm's `triggers` cell reads Problem while it is in force, by intent; census
+  fifteen; the `curation_sync` health alarm's `triggers` cell reads Problem while it is in force, by intent; census
   (a) and (d) do not read the enabled state and stay green. Re-enable with a forward migration's `enable trigger`.
-- **Rails.** The migration's `$post$` (twelve enabled deferred triggers, fourteen since 715's own `$post$`, definer bump, invoker audience until 709, the grants,
+- **Rails.** The migration's `$post$` (twelve enabled deferred triggers, fourteen since 715's own `$post$`, fifteen since 783's, definer bump, invoker audience until 709, the grants,
   the seed; under the apply's statement autocommit it rolls nothing back: a failed assert fails the apply and leaves
   the objects live, so the apply's exit status, the census and the health alarm are the gates);
   `tests/test_curation_sync_census.py` (a)-(k), each shown to bite, its blind spots named in its header; the live lane
@@ -403,7 +404,7 @@ four, or add it here with a reason, but do not leave it unnamed.
 
 **1. Reads on a tenant connection are scoped by RLS alone.** `current_account_ids()` — the
 SECURITY DEFINER function every per-account policy already calls — is the ONE definition of
-who the caller is (on the eleven curation tables the policies read `acting_account_ids()`, which
+who the caller is (on the twelve curation tables the policies read `acting_account_ids()`, which
 equals it without the `x-act-as` header; § Delegation). It is **plural**, because membership is plural: a user may belong to more
 than one account, and any code that picks "the" account re-defines the caller more narrowly
 than the database does. A read route on `tenant_conn` therefore takes **no account argument**

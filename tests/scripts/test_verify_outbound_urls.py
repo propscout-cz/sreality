@@ -370,8 +370,8 @@ def test_the_10_18_run_reads_ok_once_the_probe_stops_misreading_its_answers() ->
         for i in (6, 9):
             links[i] = (links[i][0], mod.OPENS if fixed else mod.BROKEN)
         walled = mod.REFUSED if fixed else mod.BROKEN
-        # That run's eight crawler portals: `web` joined the fleet on 2026-10-21.
-        then_fleet = tuple(p for p in mod.CRAWLER_SOURCES if p != "web")
+        # That run's eight crawler portals: `web` joined the fleet on 2026-10-21, `file` in 2026-11.
+        then_fleet = tuple(p for p in mod.CRAWLER_SOURCES if p not in ("web", "file"))
         return links + _crawlers(fleet=then_fleet, mmreality=walled, ceskereality=walled)
 
     then = _cells(mod.classify(week(fixed=False), T))["sample"]

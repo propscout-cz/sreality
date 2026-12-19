@@ -30,7 +30,8 @@ import { propertyPath } from '@/lib/listingUrl';
 import { useNewTabProps } from '@/lib/linkGestures';
 import { splitCardPlace } from '@/lib/cardPlace';
 import { useCardTags } from '@/lib/useCardTags';
-import { useActingReadOnly } from '@/lib/acting';
+import { useActing, useActingReadOnly } from '@/lib/acting';
+import { useNewPropertyDialog } from '@/components/NewPropertyProvider';
 import { TrashIcon } from '@/components/icons';
 import DelegatedStamp from '@/components/DelegatedStamp';
 import PriceDelta from '@/components/PriceDelta';
@@ -156,16 +157,21 @@ export function CardFace({
   const broker = brokerList?.brokers[0] ?? null;
   const others = brokerList?.brokers.slice(1) ?? [];
 
-  const inactive = !card.is_active;
+  /* A tip (migration 783): a property with no ad yet. Its card reads "Tip", not
+     inactive, and its place is the operator's own words. */
+  const tip = card.tip;
+  const newProperty = useNewPropertyDialog();
+  const acting = useActing();
+  const inactive = !card.is_active && !tip;
   const inkColor = inactive ? 'text-[var(--color-ink-2)]' : 'text-[var(--color-ink)]';
   /* ONE label, composed server-side from the property's display listing
      (migration 503) — the same string Browse, the map and the extension print.
      The board used to hand-roll `[street, district]`, then placePrimary(); both
      could disagree with what every other surface showed for the same card. */
-  const place = card.display_label;
+  const place = tip ? tip.place_text : card.display_label;
   /* The label split in two rows so the town can never be the part that truncates.
      `place` (whole) stays the link's hover title. */
-  const { head, town } = splitCardPlace(place, card.obec);
+  const { head, town } = splitCardPlace(place, tip ? null : card.obec);
   /* The per-m² measure with the basis the server published beside it, so a
      rent card and a sale card in the same column are readable against each
      other. fmtMeasuredPricePerM2 renders an em-dash when either half is
@@ -225,9 +231,22 @@ export function CardFace({
               a column; a dash rather than a collapsed row when it is unknown.
               No tooltip of its own: the card link's title is the whole place. */}
           <p
-            className={`mt-0.5 truncate text-xs ${town ? 'text-[var(--color-ink-2)]' : 'text-[var(--color-ink-4)]'}`}
+            className={`mt-0.5 truncate text-xs ${town || tip ? 'text-[var(--color-ink-2)]' : 'text-[var(--color-ink-4)]'}`}
           >
-            {town ?? '—'}
+            {/* A tip's label is its edit button: the dialog opens on the tip. */}
+            {tip ? (
+              <button
+                type="button"
+                disabled={readOnly || !newProperty}
+                onClick={() => newProperty?.open({ tip: tip.id, stay: true, acting })}
+                title="Upravit tip"
+                className="card-action hover:text-[var(--color-copper)] disabled:pointer-events-none"
+              >
+                Tip
+              </button>
+            ) : (
+              town ?? '—'
+            )}
           </p>
           {/* Price and its movement are one typographic unit — the delta sits on
               the price's own baseline rather than reading as a separate badge. */}
@@ -299,6 +318,8 @@ export function CardFace({
                 </span>
               )}
             </p>
+          ) : tip?.broker_name ? (
+            <p className="mt-0.5 truncate text-[0.7rem] text-[var(--color-ink-3)]">{tip.broker_name}</p>
           ) : brokersPending ? (
             <p className="mt-0.5 h-[0.95rem]" aria-hidden />
           ) : null}
@@ -331,7 +352,7 @@ export default function BoardCard({
   // Inactive cards recede via surface tint, matching Browse's "filed away"
   // treatment for delisted listings (rule: app-wide unification of the
   // is_active signal, not a bespoke Pipeline-only style).
-  const surface = !card.is_active
+  const surface = !card.is_active && !card.tip
     ? 'border-[var(--color-rule-soft)] bg-[var(--color-inset)]'
     : 'border-[var(--color-rule)] bg-[var(--color-paper-2)]';
 

@@ -545,6 +545,44 @@ probe lane (nothing to probe), the Chrome extension (its manifest `matches` are 
 portals' hosts) and the browser's id rules (`frontend/src/lib/portalIds.ts` sends every other
 host to the server).
 
+**Data source (file — any uploaded document, the eleventh portal).** Since 2026-11 (spec #2491,
+ticket #2542, migration 782), a PDF exposé an admin uploads (`POST /listings/ingest/file`) is an ordinary ad:
+`source = 'file'`, keyed on the file's sha256, its `source_url` the document's address in the app
+(`portal_identity.document_url`: `https://app.propscout.cz/dokument/<sha>`, opened through
+`GET /documents/{sha}`, any signed-in user, attachment / nosniff / private). An ordinary portal
+(rule 21): a client (`scraper/file_client.py`, R2 only — no egress, proxy or pacing), a parser
+(`scraper/file_parser.py`), an adapter (`scraper/file_main.py` `FilePortal`), a config row
+(`_DEFAULTS['file']`: one agenda-wide descriptor, `shared_rate_limiter`), a `portals` row, a
+text-only location contract (`contracts/portals/file.yaml`, the five `fl.txt.*` entries), a
+broker row (keyed on the contact, as `web`'s) and the "Soubor" chip. **Upload:** `read_upload`
+with a `{pdf}` set and its 25 MB cap; bytes without a `%PDF-` header are refused ("Soubor není
+PDF."), a PDF with fewer than 40 non-blank characters of text is refused ("PDF nemá textovou
+vrstvu, zatím ho neumíme přečíst.") — both before anything is stored; else the bytes go to R2
+`documents/<sha>.pdf` (private: never a photo key), the `documents` row is upserted (a re-upload
+clears `ended_at`) and the ad is armed through the link route's own `_arm` / `IngestState`.
+**Index:** the `documents` table. The walk (every 6 h, on the job runner: its timeout fits the
+cutoff) lists `ended_at IS NULL` as its seen set and reaches the end, so rule 3 runs verbatim: a live
+document is a sighting, an ended one (`POST /documents/{sha}/end`, "Inzerát skončil") leaves the
+index and its ad is an orphan the cycle's end nominates at VERIFY — even from an empty index
+(`index_is_ours`: the table is ours, so seeing nothing is a measurement) — and the drain's
+`fetch_detail` answers gone for an ended or missing row; the ordinary gone step closes the ad
+24–48 h later. **Parse:** deterministic, pypdf's text layer through the ONE text grammar
+(`text_grammar.parse_text`): title = the metadata title unless it is an editor's file name, else
+the first line, else the file name; description = the text (≤ 10 000 chars); labelled facts from
+"Label: value", "Label<tab>value", and — for a label the grammar knows — a short "Label value" row
+or a label above its value; contacts from the text (`text_phone`, `text_email`). The page the
+drain stages is that text as JSON (`ParsedDocument.staged`), so `scripts/reparse.py` re-derives
+from it (`parse_staged`) without R2. **Photos** (ruling 1, amended): each embedded image the
+byte sniff recognises (else re-encoded to JPEG) with a shorter side ≥ `media.MIN_PHOTO_SIDE_PX`
+(200), once per distinct bytes, is stored by the drain under `doc/<sha>/<n>.jpg` — the one extra
+alternative `LISTING_PHOTO_KEY_RE` carries — and its URL on the open photo route
+(`image_storage.photo_url`: `https://api.propscout.cz/images/doc/<sha>/<n>.jpg`) goes into
+`image_urls`, so the shared image lane downloads, sniffs, pHashes and stores it under
+`img/<listing>/` like any portal's photo. **Not reached:** the probe lane (`index_is_ours`: only
+the upload adds a document, and it arms the queue itself, so `realtime_worker._probed` leaves the
+portal out), the Chrome extension, the browser's id rules (`resolve_url` never names `file`).
+Drains LAST in `REALTIME_SOURCES`.
+
 **Data source (reas.cz sold transactions) — NOT a portal.** This source is not a portal (the
 tenth portal is `web`, above): it is a feed of **registered sales**, and a sale is an account-less external FACT, not a
 listing. Its north star: one row per sale under the sale's own cadastral identity, fetched per
@@ -1672,9 +1710,9 @@ on 2026-12-01, and until then a file of that name would override the applied set
   daily `property_sweep` (03:00 UTC) and `broker_sweep` (06:00 UTC) since #2027, which never run beside each other
   or any other DB-heavy job (`job_lease`'s heavy turn), of the hourly claim intake `location_intake` since #2028
   and the RÚIAN registry load `ruian_load` since #2033, daily (§ Location data), and of the walks whose
-  `walk_timeout_s` fits `jobs.RUNNER_WALK_TIMEOUT_S` (30 min: web, maxima and bezrealitky since #2029, each
-  `walk_<source>` every 6 h with no `--max-seconds`, the runner's SIGTERM at the timeout its one budget; the longer
-  walks wait on their workflows):
+  `walk_timeout_s` fits `jobs.RUNNER_WALK_TIMEOUT_S` (50 min: web, maxima and bezrealitky since #2029, each
+  `walk_<source>` every 6 h, and sreality hourly since #2030, with no `--max-seconds`, the runner's SIGTERM at the
+  timeout its one budget; the longer walks wait on their workflows):
   - two replicas in the worker's region, each 4 vCPU and 8 GB, restart policy ALWAYS, `checkSuites: false`. Railway
     counts decimal bytes, so 8e9 B is 7,629 MiB in the cgroup, `jobs.REPLICA_MEMORY_MB` (a test ties them); the BOOT
     line and every beat carry `memory_limit_mb` and `cpus` as the replica's cgroup reads them;
@@ -1859,7 +1897,10 @@ renumber.** Navigate by area:
    unit's (`<portal>/walks/orphans`; it declares no total, so no residual). A portal with NO index declares `indexless = True` (`web`, the tenth portal,
    since 2026-10-21): its one unit has no labels, so no scope, and its walk sees nothing by
    construction — every active `web` ad nothing sighted since the anchor is an orphan (the
-   empty-seen refusal stays for every other portal). The rail:
+   empty-seen refusal stays for every other portal). A portal whose index is a table of ours
+   declares `index_is_ours = True` (`file`, the eleventh, since 2026-11: the `documents` table):
+   its walk does see its live ads, and a cycle that saw none measured an empty index, so it still
+   nominates its orphans — each one's own record decides. The rail:
    `tests/test_nomination_scope_rail_live.py` (every active ad in exactly one scope, on the
    replayed schema). What a finished walk still means: a
    partial walk (`--limit N`, `--max-pages`, a deadline) cannot know which rows it never
@@ -2033,8 +2074,9 @@ renumber.** Navigate by area:
    close an ad 12 h after the first. The operator ruled on 2026-10-18 that 24 h becomes the one
    rule, in its own scraper PR (#1858). The `delisting` check's limits derive from this: its
    stuck arm counts the active ads whose first unrefuted verdict is older than the effective
-   dwell + 2 × the portal's p90 walk-start gap + 1 h. The ledger's 7-day retention bounds the
-   evidence; the gone-rate breaker is unchanged (ingest only). The same check's precision arm
+   dwell + 2 × the portal's p90 walk-start gap + 1 h. The evidence is the ledger's last 7 days
+   (`db.COMPLETION_EVIDENCE_DAYS`; it keeps 21 for late gate reads, #2665), the drain's and this
+   arm's alike; the gone-rate breaker is unchanged (ingest only). The same check's precision arm
    reads a day of `flipped` rows from 2 × the p90 walk gap + 1 h old (by then a walk has sighted any
    ad still listed; a later return is a re-list) whose ads are active again. Deleted with it: sreality's
    HTML "tato stránka neexistuje" body scan (the live listing page carries that string in its
@@ -2468,9 +2510,11 @@ renumber.** Navigate by area:
     advert of the broker on the property, bounded to the broker's own adverts, storing on the book
     the history of their most-repriced one (`first_price_czk`, `last_price_czk`, `price_changes`).
     A broker's price figures (`toolkit.brokers.price_change`: priced, repriced = at least one price
-    step, a price cut and restored included (operator ruling 2026-11-24); the share from `MIN_N`
-    priced up and the median change over the repriced from `MIN_N` up; all, active and inactive
-    book rows) read the book and ride in the dossier (`get_broker`). The book's pair is not the
+    step, a price cut and restored included (operator ruling 2026-11-24); the share and the plain
+    average change over the priced and over the repriced (ruling 2026-11-30, no median), each from
+    one row up beside its count, muted under `MIN_N` and ranked last; all, active and inactive book rows) read the
+    book and ride in the dossier (`get_broker`); the board reads the same definition
+    (`price_figures_sql`) over its cohort and orders by each. The book's pair is not the
     property's figure: another broker's predecessors are left out (ruling 2, own adverts only).
     The broker page's inventory is that book too, one row per property (#2654,
     `toolkit.brokers.broker_properties`, `GET /brokers/{id}/properties`: `docs/design/broker-board.md`):
@@ -2489,9 +2533,41 @@ renumber.** Navigate by area:
     `location_listing_ref_id` is still the one the run read, so a run that races a change writes
     nothing stale (that guard replaced 588's `< repr_since` repair). The job reads only a point:
     a location advert without one keeps the figures of an earlier point (or none) until it gains
-    one. A property is born one way, `scraper.db.NEW_SINGLETONS_SQL`
-    (a bare row linked in the same statement) then that recompute, in the straggler-attach. A
-    linked advert's change reaches its property through `dirty_properties` (rule #20).
+    one. A property is born one of two ways. The usual way is the straggler-attach:
+    `scraper.db.NEW_SINGLETONS_SQL` inserts a bare row and links the ad in the same statement,
+    then that recompute runs. A linked advert's change reaches its property through
+    `dirty_properties` (rule #20).
+    **The second and last way is a tip's property (operator ruling 2026-12-02, spec #2491,
+    ticket #2722, migration 783).** A broker often mentions a property before any ad exists, and
+    the user wants it on the board at once. Any signed-in user may keep tips, not only admins.
+    `POST /pipeline/tips` (`api/tips.py`) does three things in one tenant transaction: it calls
+    `birth_tip_property(account, limit)`, writes the `property_tips` row, and adds the card at the
+    entry stage through `api.pipeline.add_card` itself. The function counts the account's births
+    in `tip_births` and refuses past `TIP_BIRTHS_PER_ACCOUNT` (2,000 for life, an abuse limit the
+    operator may change; a 409). The bound is on tips ever created, not held: a deleted tip leaves
+    its property (rule 3), so a held-tips limit would let one script add dead rows without end.
+    Why each part is shaped the way it is:
+    - *Why a function, and why only the pool may call it.* The tenant role `authenticated` cannot
+      insert into `properties`, and PostgREST exposes every function that role may run. So the
+      function is SECURITY DEFINER and refuses any login but `tenant_pool` (712's gate): a browser
+      cannot birth a property.
+    - *Why the row is born "with no ads".* It is inserted in the exact shape the daily sweep's
+      no-ads reset leaves (`is_active=false`, `source_count=0`, no sources, no pointers). So the
+      sweep writes nothing to it, and no Health cell counts it as a live property missing from
+      Browse. Nothing serves it: every surface places a property by its location ad, and it has none.
+    - *Why it is never published.* `_SETTLE_SQL` does not stamp a tip's property while it has no
+      ad. Otherwise a merge would hand an early stamp to the ad's property (`_CARRY_SETTLED_SQL`).
+    - *Why the ad's property survives a merge.* `_LOCK_SET_SQL` treats the first sighting of a
+      property with no ad as unknown, and `survivor_of` puts unknown last. So merging a tip's
+      property with the ad's property keeps the ad's history, and the tip and its card move across
+      (`property_tips` is an APPEND carrier with no carry row, so a split leaves it in place).
+    - *Why the place stays on the tip (rule 25).* The place is the operator's own text, plus the
+      level and code of a suggestion they picked. It is stored on the tip, never in
+      `listing_location`.
+
+    `tests/test_recompute_property_stats.py::test_a_property_is_born_two_ways` pins both paths and
+    the tip route as the function's only caller; `tests/test_783_property_tips_live.py` proves the
+    rest on the replayed schema.
     **The SPA shows it one way (decision 11): ONE property page, `/property/:propertyId`**
     (`frontend/src/pages/PropertyDetail.tsx`). Its header is the `properties_public` row
     (`PROPERTY_COLS`, pinned to the view by `tests/test_property_page_read_contract.py`) -- the
@@ -3773,7 +3849,7 @@ renumber.** Navigate by area:
     stored in R2 under the private `custom-attachments/property/` prefix as uploaded (EXIF intact)
     and served back only through the API — the bucket sends no CORS header; `?w=1080` serves an
     image's display copy, made once under `thumb/w1080/`, never presigned. One module
-    (`api/attachments.py`, the building run's files too; mirrored in `frontend/src/lib/attachments.ts`)
+    (`api/attachments.py`; mirrored in `frontend/src/lib/attachments.ts`)
     admits nothing active and no HEIC, an image by its own header. R2 objects are never deleted (an
     orphan sweep is owed). **Every property-grain operator write (curation here, the
     pipeline in rule #22) carries exactly ONE account, resolved once at the route edge; reads take
@@ -3841,7 +3917,7 @@ renumber.** Navigate by area:
     naming no live share yields an EMPTY identity (fail closed). Every other table — billing,
     estimations, watchdog, presets, notifications, dashboards, the share tables — stays the caller's own. A
     tenant write route declares which account it writes: `tenant_pool.require_acting_account_id`
-    (the eleven tables only, pinned by `tests/api/test_acting_routes_census.py`) or
+    (the twelve tables only, pinned by `tests/api/test_acting_routes_census.py`, which reads a route's own SQL: a write made inside a database function, the tip's `birth_tip_property()`, is outside its sight) or
     `require_account_id` (always the caller's own; 403 under the header — watchdog, presets, the stats
     board, every share-create route: sharing itself; a delegate may not set the owner's collection
     monitoring either). Every write made while acting is stamped in `delegated_edits` (actor user
@@ -3946,8 +4022,9 @@ renumber.** Navigate by area:
     ink not copper), its state riding on `POST /listings/lookup` as `dismissed` (RLS-only, like
     the pipeline and collection state beside it) and its writes on the same `/dismissals` routes.
 19. **The sreality scrape is split by cadence (Phase 2): a fast index-walk feeds an async
-    batched detail-drain through `listing_detail_queue` (migration 105).** `index_walk.yml`
-    (`scraper.main --index-only`, `run_type='index'`) walks the full index,
+    batched detail-drain through `listing_detail_queue` (migration 105).** The job runner's hourly
+    `walk_sreality` (`scraper.sreality_main --index-only`, `run_type='index'`; `index_walk.yml` until
+    #2030) walks the full index,
     `portal_runner.reconcile_sightings` (touch every sighted known row) + nominates unseen rows for a page check (rule #3, 2026-09-07), and **enqueues** new/price-changed
     ids — classified by the ONE shared verdict rule, `portal.classify_index_sighting`, which
     every portal including sreality routes through (a rail in `tests/scraper/test_portal.py`
@@ -4234,7 +4311,10 @@ renumber.** Navigate by area:
     (bazos — a one-section dispatch proves no orphan); `indexless` (web — its walk sees
     nothing BY CONSTRUCTION, its unit has no scope, so its ads are all orphans nominated with
     no seen set; since 2026-10-22 the slice buffers of ceskereality and realitymix, remax's
-    and maxima's agenda queries and web's own query are the runner's);
+    and maxima's agenda queries and web's own query are the runner's); `index_is_ours` (file —
+    its index is our `documents` table, so an empty walk is a measurement and its cycle still
+    nominates, and the worker's probe skips it: nothing enters that index without our own write
+    arming the queue);
     `coverage_denominator_is_upper_bound` (ceskereality — its declared total is national, wider
     than its kraj slices); `total_is_count` (remax, maxima — the "total" they report is the
     count of what they saw; `False` on `PortalDefaults`), both written into every
@@ -4993,17 +5073,9 @@ renumber.** Navigate by area:
     mmreality's `builtUpArea`) with no column to put it in — a schema decision for the operator,
     not a parser fix. bazos has no labelled parcel in its free text, so it gains no side columns.
 
-    **`area_m2` is what every consumer reads — the dedup rule included.** NEW DEDUP path C used
-    to spell its own choice (`estate_area` for pozemek, else `usable_area`), a second answer to
-    "which area is this listing's area" that disagreed with the headline on every one of those
-    52,183 rows and on every dwelling measured only by a floor/total label. W17 deleted it:
-    `toolkit/dedup_candidates_sql.py` reads `area_m2 > 0` for every category, and the per-category
-    IDENTITY ATTRIBUTES are one vocabulary (`dedup_candidates.IDENTITY_ATTRS` — `pozemek`: area
-    only, everything else disposition + area) rendered into both the pairing SQL and the Python
-    oracle, so C1 never joins two parcels on a room count. That changed what the generator PAIRS,
-    so `GENERATOR_VERSION` moved `c3 -> c4` (a new `inputs_id`; the pilot's pair rows are
-    orphaned deliberately) and the SHA-256 ledger of the pairing statements in
-    `tests/toolkit/test_dedup_candidates_sql.py` was re-pinned in the same commit.
+    **`area_m2` is what every consumer reads.** NEW DEDUP path C once spelled its own choice
+    (`estate_area` for pozemek, else `usable_area`); W17 moved it onto `area_m2`, and the lane
+    itself was deleted 2026-11-26 (#2681).
 
     **The basis is resolved from `(category_main, category_type)`, rent-first, and NEVER from
     `listings.price_unit`** — that column is two values (`za nemovitost` / `za mesic`; W5
@@ -5986,8 +6058,7 @@ surface, `browse_projection` (keyed on the property's location advert since 636,
 `browse_stats_properties` and `browse_map_cells` all inherit it), plus,
 in code, the watchdog matcher (`api/notifications._build_match_clauses`,
 which reads `properties_public` and so cannot inherit; keyed on the `location_listing_ref_id`
-that view appends since 636) and path C candidate generation
-(`toolkit/dedup_candidates_sql`); `toolkit/comparables._shared_filter_where` needs no clause because
+that view appends since 636); `toolkit/comparables._shared_filter_where` needs no clause because
 its `ll.geom IS NOT NULL` is the same rule minus the foreign arm. **DETAIL STAYS REACHABLE**:
 `listings_public`, `properties_public` and `pipeline_board_public` are read by id, so a direct link,
 the extension and an operator's pipeline card (rule 22 operator state)
@@ -6186,17 +6257,11 @@ counted `unresolved`: 99 % of its 12,272 were delisted ads with no claims.)
 (migrations 523/524/526) was the chain behind this page: every listing → judged → located → hidden.
 W1 (ruling Q7) folded its numbers into the `{portal}/town` facts and deleted the panel; migration 719
 (ruling W1-c) dropped the table, its producer, `location_pin_audit_summary()` and
-`refresh_location_pin_audit_mv()`. **W16's ONE vocabulary outlives it.** The NEW DEDUP candidates funnel
-once called *judged* "Known to the location engine", and cut its town step with no consumer rule, so
-its single "lost 99,889" silently added three unlike things together (≈53,374
-judged-but-not-located, 45,619 **abroad, an ANSWER**, ≈895 a Czech point with no town). The four
-booleans are rendered from `location_data/location_steps.py`, which also declares a run's step keys,
-their order and each key's shape; `has_town` carries dedup's obec RANK floor and `located_no_town` is
-the plain complement. Wording lives in `frontend/src/lib/locationSteps.ts`, one file holding Czech and
-English for every key, so a better sentence costs no migration and a step cannot be renamed on one
-page only.
-A candidate run stamps those keys into `candidate_generations.stats.waterfall` with the losses and
-shares already computed by the lane. The rail is `tests/test_location_steps_vocabulary.py`.
+`refresh_location_pin_audit_mv()`. **W16's ONE spelling outlives it** (and the NEW DEDUP candidates
+funnel, deleted with its lane in #2681): the four booleans are rendered from
+`location_data/location_steps.py`, where `has_town` carries the obec RANK floor and `town_missing_sql()`
+is the set the scorecard view and the refetch lane share. The rail is
+`tests/test_location_steps_vocabulary.py`.
 `quality` bucketed the set on active/delisted × `has_claims` — and since W15 `listings.is_active` was
 the page's ONLY live/delisted notion; the SPA page `/new-dedup/pin-audit` filtered on those four axes
 plus the sibling flag; W1 deleted its overview matrix, state totals and split (read from

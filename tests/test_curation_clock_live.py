@@ -189,6 +189,9 @@ def _write(w: _World, svc: psycopg.Connection, table: str) -> tuple[uuid.UUID, s
         "property_attachments": (_ATTACH, (w.note, a, _note_property(svc, w.note))),
         "property_artifact_links": ("INSERT INTO property_artifact_links (account_id, property_id, url) "
                                     "VALUES (%s, %s, 'https://example.test/x')", (a, p[5])),
+        # A tip (migration 783); no unique key, so any of the world's properties will do.
+        "property_tips": ("INSERT INTO property_tips (account_id, property_id, category_main) VALUES (%s, %s, 'byt')",
+                          (a, p[0])),
         "notification_subscriptions": ("INSERT INTO notification_subscriptions (account_id, name, filter_spec) "
                                        "VALUES (%s, %s, '{}')", (a, nonce)),
     }[table]
@@ -931,7 +934,8 @@ def test_the_board_bumps_read_finds_every_card_change_bumped_and_bites_on_an_unb
                         "VALUES (%s, %s, %s, 'operator')", (a, world.props[10], world.entry))
     out = plat.check_curation_sync(svc, THRESHOLDS)
     cells = {c["subject"]: c for c in out["details"]["cells"]}
-    assert (out["status"], cells["triggers"]["value"], cells["board_bumps"]["value"]) == ("ok", 14, 0), out
+    # 15 clock triggers since migration 783 (the tips).
+    assert (out["status"], cells["triggers"]["value"], cells["board_bumps"]["value"]) == ("ok", 15, 0), out
     assert cells["board_bumps"]["facts"]["events_24h"] >= 1
     conn = psycopg.connect(db_url())
     try:

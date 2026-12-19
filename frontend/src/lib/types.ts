@@ -653,6 +653,18 @@ export interface PipelineShares {
 
 /* A board card = the property_pipeline row joined to its property's display
  * fields (from properties_public) for rendering on the kanban. */
+/* A tip (migration 783, #2722): the account's private note of a property coming
+ * to market before any ad exists. What the board's `tip` column carries. */
+export interface PipelineTip {
+  id: number;
+  category_main: string;
+  category_type: string | null;
+  price_czk: number | null;
+  broker_id: number | null;
+  broker_name: string | null;
+  place_text: string | null;
+}
+
 export interface PipelineBoardCard {
   property_id: number;
   stage_id: number;
@@ -726,6 +738,9 @@ export interface PipelineBoardCard {
    * when none, or when the owner changed it since. */
   edited_by_account_id?: string | null;
   edited_at?: string | null;
+  /* A tip (migration 783): set only while the card's property has no ad yet,
+   * so the card shows the tip in place of the ad it does not have. */
+  tip?: PipelineTip | null;
   /* No image_url and no broker here on purpose. Both are DECORATIONS: they are
    * fetched by lib/hydration keyed on `listing_id` and reach the card through
    * CardHydrationProvider, so nothing on the board's critical path waits for
@@ -873,24 +888,6 @@ export interface BuildingRun {
   contextual_text: string | null;
   /* Only present on GET /buildings/{id}, not on the list endpoint. */
   children?: BuildingChildRun[];
-  /* Migration 042 — operator-uploaded images (photos / floor plans /
-   * technical drawings). Only present on the detail endpoint. */
-  attachments?: BuildingAttachment[];
-}
-
-/* Migration 042 — one operator-uploaded image attached to a building_run. */
-export interface BuildingAttachment {
-  id: number;
-  building_run_id: number;
-  filename: string;
-  mime_type: 'image/png' | 'image/jpeg' | 'image/webp';
-  byte_size: number;
-  width_px: number | null;
-  height_px: number | null;
-  storage_key: string;
-  sha256_hex: string;
-  uploaded_by: EstimationSource | null;
-  created_at: string;
 }
 
 export interface CreateBuildingIn {

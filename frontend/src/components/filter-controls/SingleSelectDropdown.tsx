@@ -1,4 +1,4 @@
-/* SingleSelectDropdown — <select> styled to match the inset NumberCell.
+/* SingleSelectDropdown — <select> styled to match the filter forms' inset number box.
  *
  * Used for enum filters with too many options for a pill grid
  * (category_sub_cb, dispositions if the form is too narrow, etc.).
