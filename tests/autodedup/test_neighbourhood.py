@@ -369,3 +369,67 @@ def test_a_decision_never_reads_the_probe_labels() -> None:
 
     assert reads(decide._decide_layers) == 0
     assert reads(decide.decide_pair) == 1, "handed on once, to `_decide_layers`"
+
+
+# ------------------------------------------------------------------ E1003: the keys that moved
+
+
+def test_a_changed_advert_moves_only_the_neighbours_of_the_keys_it_gained_or_lost() -> None:
+    """Flips, re-prices, new bodies, new galleries, new areas and whole new adverts over a
+    drained world, re-claimed in random batches: the state is the fresh drain's of the changed
+    corpus. A flip keeps its keys and its guard row, so its pass retrieves it alone."""
+    alone = 0
+    for seed in range(80):
+        rng = random.Random(seed)
+        listings, images = world(rng, 8, 18)
+        ids = sorted(listings)
+        after, after_images = dict(listings), dict(images)
+        changed = rng.sample(ids, rng.randint(1, 6))
+        flips = set()
+        for i in changed:
+            how = rng.choice(["flip", "flip", "cheaper", "price", "body", "photos", "area", "all"])
+            new, new_images = advert(rng, i)
+            if how == "flip":
+                flips.add(i)
+                after[i] = replace(listings[i], is_active=False,
+                                   inactive_at="2026-03-05T08:00:00+00:00")
+            elif how == "photos":
+                after_images[i] = new_images
+            elif how == "all":
+                after[i], after_images[i] = new, new_images
+            else:
+                after[i] = replace(listings[i], **{
+                    "cheaper": {"price": (listings[i].price or 0.0) + 1000.0},
+                    "price": {"price": new.price}, "body": {"description": new.description},
+                    "area": {"area_m2": new.area_m2}}[how])
+        final = dataset(after, after_images)
+        settings = tight(rng, seed)
+        calibration = _calibration(final, settings)
+        fresh = MemoryStore()
+        drain(fresh, final, settings, calibration, [(i, False) for i in ids], 500)
+        store = MemoryStore()
+        drain(store, dataset(listings, images), settings, calibration,
+              [(i, False) for i in rng.sample(ids, len(ids))], rng.choice([1, 3, 500]))
+        for i in rng.sample(changed, len(changed)):
+            (done,) = drain(store, final, settings, calibration, [(i, False)], 1)
+            if i in flips:
+                assert done.dirty == 1, (seed, i)
+                alone += 1
+        assert _state(store) == _state(fresh), seed
+    assert alone > 40
+
+
+def test_a_changed_advert_of_another_cut_moves_every_key_it_holds() -> None:
+    rng = random.Random(5)
+    listings, images = world(rng, 14, 14)
+    ds, settings = dataset(listings, images), _settings()
+    calibration = _calibration(ds, settings)
+    other = replace(calibration, n_listings=calibration.n_listings + 1)
+    ids = sorted(listings)
+    store = MemoryStore()
+    drain(store, ds, settings, calibration, [(i, False) for i in ids], 500)
+    flipped = dict(listings)
+    flipped[ids[0]] = replace(listings[ids[0]], is_active=False,
+                              inactive_at="2026-03-05T08:00:00+00:00")
+    (done,) = drain(store, dataset(flipped, images), settings, other, [(ids[0], False)], 1)
+    assert done.dirty > 1, "its row was retrieved under another calibration"

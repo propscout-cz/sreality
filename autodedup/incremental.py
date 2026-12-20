@@ -1507,6 +1507,8 @@ def run_pass(
     # yet, written once the budget has agreed.
     stamps: dict[int, str] = {}
 
+    cut = calibration.digest()
+
     # --- 1a. E79: retire what the scope no longer holds ------------------------------------
     # A retired listing's keys are TOUCHED keys, so step 2 widens to everything that could
     # retrieve it; its stored pairs are then absent from the wanted set, which is what deletes
@@ -1572,12 +1574,22 @@ def run_pass(
             new_keys, old_keys,
         )
         view.bump_cell(listing)
-        touched_keys.extend(old_keys)
-        touched_keys.extend(new_keys)
         if old is None:
+            touched_keys.extend(new_keys)
             for key in new_keys:
                 arrivals.setdefault(key, []).append(listing_id)
+        elif old.cut == cut and old.guard == guard_row(fp):
+            # E1003: a neighbour's retrieval reads this listing's postings and its guard row.
+            # Under the keys it keeps, with the row it had, it stands where it stood: only the
+            # keys it gained or lost can move a neighbour (a flip, a re-price inside its decile
+            # and a body edit the SimHash keeps move none). Its own pairs are re-decided off
+            # its digest, whichever side retrieves them.
+            moved = sorted(set(old_keys) ^ set(new_keys))
+            touched_keys.extend(moved)
+            moved_keys.extend(moved)
         else:
+            touched_keys.extend(old_keys)
+            touched_keys.extend(new_keys)
             moved_keys.extend(old_keys)
             moved_keys.extend(new_keys)
         touched_blocks.add(cell[0])
@@ -1596,7 +1608,6 @@ def run_pass(
     # pairs are not read. Only one whose retrieval was computed under THIS calibration: a re-cut
     # moves exploded keys and price deciles under every listing, so a row of another cut is
     # recomputed once, as before, and stamped.
-    cut = calibration.digest()
     maybe = sorted(dirty - changed - neighbourhood(keyer, view, set(moved_keys))) if arrivals else []
     arrival_guards = {i: guard_row(working.fps[i]) for ids in arrivals.values() for i in ids}
     for start in range(0, len(maybe), KEY_CHUNK):
