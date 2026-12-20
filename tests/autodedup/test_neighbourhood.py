@@ -447,3 +447,56 @@ def test_a_changed_advert_of_another_cut_moves_every_key_it_holds() -> None:
                               inactive_at="2026-03-05T08:00:00+00:00")
     (done,) = drain(store, dataset(flipped, images), settings, other, [(ids[0], False)], 1)
     assert done.dirty > 1, "its row was retrieved under another calibration"
+
+
+def test_a_pair_only_the_clean_side_holds_is_decided_again_when_the_other_sides_evidence_moves(
+        monkeypatch: pytest.MonkeyPatch) -> None:
+    """The cap is per advert. With a cap of one, A holds C (one address, met first) and never
+    X; X holds A through the body they share. A's photographs then arrive unhashed and its
+    price moves inside its decile, so no key and no guard field of A moves, and the sweep
+    re-claims it: the pass retrieves A alone, and the pair A-X, which only X's retrieval
+    holds, is decided again on A's new facts and kept with X's probes."""
+    a, c, x = 1000, 1001, 1002
+    here = Location(obec_kod=554782, cast_obce_kod=490245, street_key="s1",
+                    house_number_cp="1", lat=50.1, lon=14.4, ruian_adm_kod=101)
+    there = replace(here, street_key="s2", house_number_cp="9", ruian_adm_kod=102)
+    own = " ".join(letter * 5 + str(n) for n, letter in enumerate("abcdefghijklmnop" * 3))
+    listings = {
+        a: _listing(a, location=here, description=TEMPLATE, broker_key=None, price=5e6),
+        c: _listing(c, location=here, description=own, broker_key=None, price=7e6),
+        x: _listing(x, location=there, description=TEMPLATE, broker_key=None, price=5e6,
+                    source="idnes")}
+    settings = replace(_settings(), max_candidates_per_listing=1)
+    before = dataset(listings, {})
+    calibration = _calibration(before, settings)
+    store = MemoryStore()
+    drain(store, before, settings, calibration, [(i, False) for i in (a, c, x)], 500)
+    held = store.pairs[(a, x)]
+    assert (a, c) in store.pairs and "addr" not in held.probes, "X's direction alone"
+    stamped = store.fp[x]
+
+    moved = dict(listings)
+    moved[a] = replace(listings[a], price=5e6 + 1000.0)
+    photos = {a: [Image(listing_id=a, image_id=a * 10 + seq, seq=seq, phash=None, pop=1)
+                  for seq in range(3)]}
+    after = dataset(moved, photos)
+    seen: list[tuple[int, int]] = []
+    real = incremental.decide_pair
+
+    def spy(fa: Any, fb: Any, *args: Any, **kwargs: Any) -> Any:
+        seen.append(tuple(sorted((fa.listing_id, fb.listing_id))))
+        return real(fa, fb, *args, **kwargs)
+
+    monkeypatch.setattr(incremental, "decide_pair", spy)
+    done = run_pass(store, CohortFacts(after), Schedule([a], redecide=True), settings,
+                    hand_initialised(), calibration,
+                    limits=Limits(max_listings=1, max_pairs=10 ** 9, max_component=400))
+    monkeypatch.setattr(incremental, "decide_pair", real)
+    assert done.dirty == 1 and store.fp[x] == stamped, "X is neither retrieved nor rewritten"
+    assert (a, x) in seen and (a, c) in seen
+    again = store.pairs[(a, x)]
+    assert sorted(again.probes) == sorted(held.probes)
+    assert float(again.score) != float(held.score), "decided on A's new facts"
+    fresh = MemoryStore()
+    drain(fresh, after, settings, calibration, [(i, False) for i in (a, c, x)], 500)
+    assert _state(store) == _state(fresh)

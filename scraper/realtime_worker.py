@@ -2110,6 +2110,28 @@ def _autodedup_store_present(conn: Any) -> bool:
     return bool(rows and rows[0][0])
 
 
+# E1003: the adverts each feed gave the committed passes of the last 24 hours, one entry per
+# pass, held in this process (a restart starts it again; `feeds_24h_hours` says how much of the
+# day it covers). The store keeps no per-pass history, and which feed fills the claim decides
+# what a pass costs: a flip or a sweep re-claim retrieves one advert, an arrival its neighbours.
+AUTODEDUP_FEED_WINDOW_S = 86_400.0
+_AUTODEDUP_FEED_LOG: list[tuple[float, dict[str, int]]] = []
+
+
+def _autodedup_feeds_24h(feeds: dict[str, Any] | None, now: float) -> dict[str, Any]:
+    if feeds:
+        _AUTODEDUP_FEED_LOG.append((now, {str(k): int(v) for k, v in feeds.items()}))
+    while _AUTODEDUP_FEED_LOG and _AUTODEDUP_FEED_LOG[0][0] < now - AUTODEDUP_FEED_WINDOW_S:
+        _AUTODEDUP_FEED_LOG.pop(0)
+    total: dict[str, int] = {}
+    for _at, counted in _AUTODEDUP_FEED_LOG:
+        for feed, count in counted.items():
+            total[feed] = total.get(feed, 0) + count
+    hours = (now - _AUTODEDUP_FEED_LOG[0][0]) / 3600 if _AUTODEDUP_FEED_LOG else 0.0
+    return {"feeds_24h": total, "feeds_24h_passes": len(_AUTODEDUP_FEED_LOG),
+            "feeds_24h_hours": round(hours, 1)}
+
+
 def _autodedup_outcome(
     started: float,
     *,
@@ -2219,6 +2241,7 @@ def _autodedup_outcome(
             # adverts each feed gave it: seconds per advert is refresh + retrieve over the claim.
             timings=summary.get("timings"),
             feeds=summary.get("feeds"),
+            **_autodedup_feeds_24h(None if aborted else summary.get("feeds"), time.monotonic()),
             # The pass's slowest statements: name -> [calls, seconds, rows].
             sql=summary.get("sql"),
             # E952: the claims the pass made (each the pair budget refused re-claims a quarter
