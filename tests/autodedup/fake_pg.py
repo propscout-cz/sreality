@@ -495,7 +495,7 @@ def _dispatch(db: FakePg, sql: str, p: Mapping[str, Any]) -> list[tuple]:  # noq
             "ev_clip": p["ev_clip"], "ev_tags": p["ev_tags"],
             "ev_complete": p["ev_complete"], "dd": p["dd"],
             "source": p["source"], "area_basis": p["area_basis"], "block_key": p["block_key"],
-            "ref_codes": p["ref_codes"],
+            "ref_codes": p["ref_codes"], "cut": held.get("cut"),
             "first_decided_at": held.get("first_decided_at") or db.now,
             "updated_at": db.now,
         }

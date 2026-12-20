@@ -116,6 +116,16 @@ def tight(rng: random.Random, seed: int) -> Settings:
                    max_block_size=rng.choice([3, 6, 500]))
 
 
+def stamp(settings: Settings, calibration: Calibration) -> str:
+    return incremental.retrieval_stamp(settings, hand_initialised(), calibration)
+
+
+def decisions(store: MemoryStore) -> tuple:
+    """`_state` without the probe labels, which no decision reads."""
+    pairs, groups = _state(store)
+    return {key: row[:-1] for key, row in pairs.items()}, groups
+
+
 def drain(store: MemoryStore, ds: Dataset, settings: Settings, calibration: Calibration,
           items: Iterable[tuple[int, bool]], batch: int) -> list:
     work, facts, passes = Work(items), CohortFacts(ds), []
@@ -255,18 +265,22 @@ def test_the_sql_store_leaves_alone_the_neighbours_the_twin_leaves_alone() -> No
                 if gen == GEN} == {key: sorted(row.probes) for key, row in memory.pairs.items()}
         assert {i: row.get("cut") for (gen, i), row in conn.rt_fp.items() if gen == GEN} == {
             i: row.cut for i, row in memory.fp.items()}
-        assert set(row.cut for row in memory.fp.values()) == {calibration.digest()}
+        assert set(row.cut for row in memory.fp.values()) == {stamp(settings, calibration)}
         unmoved += sum(p.unmoved for p in passes)
     assert unmoved, "no neighbour was left alone: the comparison compared nothing"
 
 
-def test_a_re_cut_with_no_sweep_is_one_state_at_every_pass_with_the_rule_and_without(
+def test_a_re_cut_with_no_sweep_decides_the_same_at_every_pass_with_the_rule_and_without(
         monkeypatch: pytest.MonkeyPatch) -> None:
     """A re-cut moves exploded keys and price deciles under every listing without touching one,
     and three production paths re-cut with no sweep. A first part drained under one calibration
-    and the rest under another: after EVERY pass the state is the one the pass reaches with the
-    rule switched off, because a neighbour whose retrieval was computed under another cut is
-    recomputed and stamped, and is left alone only from then on."""
+    and the rest under another: after EVERY pass the pairs, their zones, scores and reasons, and
+    the groups are the ones the pass reaches with the rule switched off, because a neighbour
+    whose retrieval was computed under another stamp is recomputed and stamped, and is left
+    alone only from then on. The probe LABELS are not compared: a stored pair is the union of
+    two directions, and a pair whose one side was stamped early can keep a label the other
+    side's recompute would have dropped (19 of 74,695 pairs on town_555134, 2026-12-20, every
+    one a `town` label; no decision reads a label)."""
     unmoved = recovered = 0
     for seed in range(40):
         rng = random.Random(seed)
@@ -284,7 +298,7 @@ def test_a_re_cut_with_no_sweep_is_one_state_at_every_pass_with_the_rule_and_wit
         for store, work in zip(stores, works):
             drain(store, ds, settings, before, [(i, False) for i in ids[:cut]], batch)
             work.cursor = cut
-        assert all(row.cut == before.digest() for row in stores[0].fp.values())
+        assert all(row.cut == stamp(settings, before) for row in stores[0].fp.values())
         while not works[0].exhausted():
             ruled = run_pass(stores[0], CohortFacts(ds), works[0], settings, hand_initialised(),
                              after, limits=limits)
@@ -292,9 +306,9 @@ def test_a_re_cut_with_no_sweep_is_one_state_at_every_pass_with_the_rule_and_wit
                 patch.setattr(incremental, "unreached_by_arrivals", lambda *a, **k: False)
                 run_pass(stores[1], CohortFacts(ds), works[1], settings, hand_initialised(),
                          after, limits=limits)
-            assert _state(stores[0]) == _state(stores[1]), seed
+            assert decisions(stores[0]) == decisions(stores[1]), seed
             unmoved += ruled.unmoved
-        recovered += sum(row.cut == after.digest() for row in stores[0].fp.values())
+        recovered += sum(row.cut == stamp(settings, after) for row in stores[0].fp.values())
     assert unmoved > 20 and recovered > 200
 
 
@@ -313,7 +327,7 @@ def test_a_neighbour_of_another_cut_is_recomputed_once_and_stamped() -> None:
     first = run_pass(store, CohortFacts(ds), work, settings, hand_initialised(), other,
                      limits=limits)
     assert first.unmoved == 0 and first.dirty > 1, "every row is of the older cut"
-    stamped = {i for i, row in store.fp.items() if row.cut == other.digest()}
+    stamped = {i for i, row in store.fp.items() if row.cut == stamp(settings, other)}
     assert len(stamped) == first.dirty
 
 

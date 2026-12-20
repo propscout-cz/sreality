@@ -710,6 +710,23 @@ def test_a_database_without_604_is_store_absent(tmp_path) -> None:
     assert rw._autodedup_store_present(world) is True
     out = incremental_lane.run_incremental(lambda: world)
     assert not out["aborted"] and set(out["counts"]["reads"]) <= READS
+
+
+def test_a_database_without_784_is_store_absent(tmp_path) -> None:
+    """As 604: code deployed before `rt_fp.cut` exists skips its passes and names 784."""
+    from autodedup import incremental_lane
+    from scraper import realtime_worker as rw
+    from tests.autodedup.test_reject_ledger import _seeded_reject_world
+
+    assert "attname = 'cut'" in S.RT_STORE_PRESENT_SQL
+    world = _seeded_reject_world(tmp_path)
+    world.absent_columns = {"rt_fp.cut"}
+    assert rw._autodedup_store_present(world) is False
+    with pytest.raises(SystemExit, match="784"):
+        incremental_lane.run_incremental(lambda: world)
+    world.absent_columns = set()
+    assert rw._autodedup_store_present(world) is True
+    assert not incremental_lane.run_incremental(lambda: world)["aborted"]
     assert all(row["dd"] for row in world.rt_fp.values())
 
 
