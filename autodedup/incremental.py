@@ -1195,6 +1195,12 @@ def engine_digest(settings: Settings, model: LogisticModel) -> str:
     return hashlib.sha1(payload.encode("utf-8")).hexdigest()[:16]
 
 
+def retrieval_stamp(settings: Settings, model: LogisticModel, calibration: Calibration) -> str:
+    """What `rt_fp.cut` holds: the engine and the calibration a listing's retrieval was computed
+    under (E1002). Either one moving makes the row another stamp's."""
+    return f"{engine_digest(settings, model)}:{calibration.digest()}"
+
+
 class _Working:
     """Fingerprints, listings and galleries of one pass's working set, fetched once."""
 
@@ -1507,7 +1513,7 @@ def run_pass(
     # yet, written once the budget has agreed.
     stamps: dict[int, str] = {}
 
-    cut = calibration.digest()
+    cut = retrieval_stamp(settings, model, calibration)
 
     # --- 1a. E79: retire what the scope no longer holds ------------------------------------
     # A retired listing's keys are TOUCHED keys, so step 2 widens to everything that could
@@ -1605,21 +1611,28 @@ def run_pass(
     dirty &= view.known(dirty)
     # E1002: a neighbour no changed or departed listing reaches, and every arrival under whose
     # keys the rule floor refuses, keeps its retrieval: it is not recomputed and its stored
-    # pairs are not read. Only one whose retrieval was computed under THIS calibration: a re-cut
-    # moves exploded keys and price deciles under every listing, so a row of another cut is
-    # recomputed once, as before, and stamped.
+    # pairs are not read. Only one whose retrieval was computed under THIS engine and THIS
+    # calibration: a re-cut moves exploded keys and price deciles under every listing, and a
+    # deploy or a walk-back may have left a neighbour stale under other code, so a row of
+    # another stamp is recomputed once, as before, and stamped. A stored guard row from before
+    # its source was kept (NULL) is not trusted either: a read of the advert would differ.
     maybe = sorted(dirty - changed - neighbourhood(keyer, view, set(moved_keys))) if arrivals else []
+    # The posted keys of a neighbour the rule read and did not release: retrieval reads them once.
+    checked_keys: dict[int, list[tuple[str, str]]] = {}
     arrival_guards = {i: guard_row(working.fps[i]) for ids in arrivals.values() for i in ids}
     for start in range(0, len(maybe), KEY_CHUNK):
         _in_time(deadline, stopping)
         chunk = maybe[start:start + KEY_CHUNK]
-        posted_keys = view.keys_many(chunk)
-        for listing_id, row in view.rows(chunk).items():
-            if row.cut == cut and unreached_by_arrivals(
-                    row.guard, posted_keys.get(listing_id, ()), arrivals, arrival_guards,
-                    keyer, settings):
+        current = {i: row for i, row in view.rows(chunk).items()
+                   if row.cut == cut and row.guard.source is not None}
+        posted_keys = view.keys_many(sorted(current))
+        for listing_id, row in current.items():
+            if unreached_by_arrivals(row.guard, posted_keys.get(listing_id, ()), arrivals,
+                                     arrival_guards, keyer, settings):
                 dirty.discard(listing_id)
                 result.unmoved += 1
+            elif listing_id in posted_keys:
+                checked_keys[listing_id] = posted_keys[listing_id]
     result.dirty = len(dirty)
 
     # --- 3. retrieval for every dirty listing, against the CURRENT corpus ------------------
@@ -1637,7 +1650,9 @@ def run_pass(
         for start in range(0, len(order), KEY_CHUNK):
             _in_time(deadline, stopping)
             chunk = order[start:start + KEY_CHUNK]
-            posted = view.keys_many([i for i in chunk if i not in local_guards])
+            posted = view.keys_many([i for i in chunk
+                                     if i not in local_guards and i not in checked_keys])
+            posted.update((i, checked_keys.pop(i)) for i in chunk if i in checked_keys)
             probe_keys: set[tuple[str, str]] = set()
             for listing_id in chunk:
                 fp = working.fps.get(listing_id)

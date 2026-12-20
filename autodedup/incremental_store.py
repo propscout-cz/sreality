@@ -96,7 +96,10 @@ class MemoryStore:
             stamped = self.now
         for code in (held.ref_codes if held is not None else ()):
             self.code_ids.get(code, set()).discard(listing_id)
-        self.fp[listing_id] = replace(row, first_decided_at=stamped)
+        # `cut` likewise: the upsert does not name the column, so a refresh keeps the stamp
+        # until `put_cuts` writes the pass's.
+        self.fp[listing_id] = replace(row, first_decided_at=stamped,
+                                      cut=held.cut if held is not None else row.cut)
         self.refreshes += 1
         self.refreshed[listing_id] = self.refreshes
         for code in row.ref_codes:
