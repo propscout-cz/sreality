@@ -33,8 +33,8 @@ from typing import Any
 
 from autodedup.fingerprint import Fingerprint
 from autodedup.guards import (
-    PHOTO_PROBE, exemption_window_quota, gallery_window_only, in_exemption_window, pair_veto,
-    photo_key_still_possible,
+    WINDOW_KEY_PROBES, exemption_window_quota, gallery_window_only, in_exemption_window, pair_veto,
+    window_key_still_possible,
 )
 from autodedup.settings import Settings
 
@@ -251,8 +251,8 @@ class BlockIndex:
             by_probe[probe].append((probe, key))
         out: dict[int, set[str]] = {}
         window: dict[int, set[str]] = {}
-        # E1000, as `incremental._fill` seats them: `waiting` holds a place in the fill order
-        # and none in the quota until a photo key confirms it.
+        # E1001, as `incremental._fill` seats them: `waiting` holds a place in the fill order
+        # and none in the quota until a key of `WINDOW_KEY_PROBES` confirms it.
         waiting: set[int] = set()
         cap = self.settings.max_candidates_per_listing
         quota = exemption_window_quota(cap)
@@ -268,15 +268,15 @@ class BlockIndex:
                         hit = window.get(other)
                     if hit is not None:
                         hit.add(probe)
-                        if probe == PHOTO_PROBE:
+                        if probe in WINDOW_KEY_PROBES:
                             waiting.discard(other)
                     elif len(out) < cap and not self._guarded(fp, other):
                         mate = self.fingerprints[other]
                         if not in_exemption_window(fp, mate, self.settings):
                             out[other] = {probe}
                         elif (gallery_window_only(fp, mate, self.settings)
-                              and probe != PHOTO_PROBE):
-                            if photo_key_still_possible(probe, self.probes):
+                              and probe not in WINDOW_KEY_PROBES):
+                            if window_key_still_possible(probe, self.probes):
                                 window[other] = {probe}
                                 waiting.add(other)
                         elif len(window) - len(waiting) < quota:

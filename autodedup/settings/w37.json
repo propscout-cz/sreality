@@ -202,7 +202,7 @@
     "floor_camps_reads": "joint",
     "floor_feed_unknown_closed": true,
     "floor_same_source_feed": "firm",
-    "gallery_window_photo_key": true,
+    "gallery_window_key_gate": true,
     "live_window_from_sighting": true,
     "max_cluster_size": 256,
     "min_evidence_families": 1,

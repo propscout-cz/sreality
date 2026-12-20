@@ -106,22 +106,28 @@ def in_exemption_window(a: GuardSide, b: GuardSide, cfg: Settings) -> bool:
 
 
 def gallery_window_only(a: GuardSide, b: GuardSide, cfg: Settings) -> bool:
-    """E1000: whether a window pair is the gallery exemption's alone, so that under
-    `gallery_window_photo_key` a photo-hash key must also reach it. Read of a pair
+    """E1001: whether a window pair is the gallery exemption's alone, so that under
+    `gallery_window_key_gate` a key of `WINDOW_KEY_PROBES` must also reach it. Read of a pair
     `in_exemption_window` holds: basis-exempt pairs are not gated."""
-    if not cfg.gallery_window_photo_key:
+    if not cfg.gallery_window_key_gate:
         return False
     gap = area_rel_diff(a.area_m2, b.area_m2)
     return gap is not None and not area_basis_exempt(a, b, gap, cfg)
 
 
-PHOTO_PROBE: str = "phash"
+# E1001: the probes whose key confirms a gallery-window candidate. One advert reposted shares
+# its photographs or its text: the photo-hash key alone missed the 12 of 236 window merge pairs
+# of nine blocks whose galleries are all catalogue frames or share no anchor band; the text
+# key reaches every one of them.
+WINDOW_KEY_PROBES: tuple[str, ...] = ("phash", "text")
 
 
-def photo_key_still_possible(probe: str, probes: Sequence[str]) -> bool:
-    """E1000: whether a candidate first met under `probe` can still be reached by a photo-hash
-    key: the probes fill in priority order, so one first met after the photo probe was not."""
-    return PHOTO_PROBE in probes and probes.index(probe) <= probes.index(PHOTO_PROBE)
+def window_key_still_possible(probe: str, probes: Sequence[str]) -> bool:
+    """E1001: whether a candidate first met under `probe` can still be reached by a key of
+    `WINDOW_KEY_PROBES`: the probes fill in priority order, so one first met after the last of
+    them was not."""
+    last = max((probes.index(key) for key in WINDOW_KEY_PROBES if key in probes), default=-1)
+    return probes.index(probe) <= last
 
 
 def exemption_window_quota(cap: int) -> int:
