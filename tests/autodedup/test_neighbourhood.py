@@ -32,7 +32,7 @@ from autodedup.incremental import (
     unreached_by_arrivals,
 )
 from autodedup.incremental_lane import SqlStore
-from autodedup.incremental_store import CohortFacts, MemoryStore
+from autodedup.incremental_store import CohortFacts, MemoryStore, Schedule
 from autodedup.model import hand_initialised
 from autodedup.settings import Settings
 from tests.autodedup.fake_pg import LEDGER_KEY, FakePg
@@ -254,3 +254,43 @@ def test_the_sql_store_leaves_alone_the_neighbours_the_twin_leaves_alone() -> No
                 if gen == GEN} == {key: sorted(row.probes) for key, row in memory.pairs.items()}
         unmoved += sum(p.unmoved for p in passes)
     assert unmoved, "no neighbour was left alone: the comparison compared nothing"
+
+
+def test_a_calibration_that_changes_ends_where_a_fresh_drain_does_once_every_advert_is_reread(
+        monkeypatch: pytest.MonkeyPatch) -> None:
+    """`pair_veto` reads the two guard rows and the settings, nothing a later pass can change
+    without touching an advert. A re-cut does change every retrieval (exploded keys, price
+    deciles), which is why it is followed by a re-read of every advert (the rescore sweep): a
+    first part drained under one calibration, the rest under another and then every advert
+    re-read ends in the fresh drain's state, with the rule and without. (Before the re-read
+    the two differ: a neighbour the rule leaves alone keeps the old cut's retrieval a pass
+    longer than one recomputed by chance.)"""
+    unmoved = 0
+    for seed in range(40):
+        rng = random.Random(seed)
+        listings, images = world(rng, 10, 18)
+        ids = rng.sample(sorted(listings), len(listings))
+        cut = len(ids) // 2
+        early = dataset({i: listings[i] for i in ids[:cut]}, images)
+        ds, settings = dataset(listings, images), tight(rng, seed)
+        before, after = _calibration(early, settings), _calibration(ds, settings)
+        assert before.digest() != after.digest()
+        batch = rng.choice([1, 3, 500])
+        limits = Limits(max_listings=batch, max_pairs=10 ** 9, max_component=400)
+        fresh = MemoryStore()
+        drain(fresh, ds, settings, after, [(i, False) for i in sorted(ids)], 500)
+        for rule in (True, False):
+            with monkeypatch.context() as patch:
+                if not rule:
+                    patch.setattr(incremental, "unreached_by_arrivals", lambda *a, **k: False)
+                store = MemoryStore()
+                drain(store, ds, settings, before, [(i, False) for i in ids[:cut]], batch)
+                work = Work([(i, False) for i in ids])
+                work.cursor = cut
+                reread = Schedule(sorted(ids), redecide=True)
+                for source in (work, reread):
+                    while not source.exhausted():
+                        unmoved += run_pass(store, CohortFacts(ds), source, settings,
+                                            hand_initialised(), after, limits=limits).unmoved
+                assert _state(store) == _state(fresh), (seed, rule)
+    assert unmoved > 50
