@@ -252,6 +252,7 @@ def test_the_ledger_engine_reaches_todays_state_after_every_pass(
             mutate(target)
         listing = ds.listings[trigger]
         listing.price = (listing.price or 0) + 10_000
+        listing.floor = (listing.floor or 0) + 1
         claims = [trigger] if target is None else [trigger, target]
         _ref, out, ref_scored, led_scored, stored = _lockstep(
             today, ledger, ds, calibration, scored, claims, twin_is_sql)
@@ -317,7 +318,8 @@ def test_a_deploy_voids_no_reject_and_the_sweep_carries_it(
                    generation=GEN)
     assert ledgered <= set(scored), "the swept advert's rejects are decided again"
     assert ledgered <= {key[1:] for key in db.pairs}, "and stored under the deployed code"
-    assert out.ledger_skipped > 0 and not others & set(scored), (
+    # E1003: the sweep's claim kept its keys and its guard row, so no neighbour is retrieved.
+    assert out.dirty == 1 and not others & set(scored), (
         "no other reject was voided by the deploy")
     assert others <= {key[1:] for key in db.reject_ledger}
 
@@ -681,9 +683,10 @@ def test_a_refreshed_side_is_never_answered(scored: list[tuple[int, int]],
                    CohortFacts(ds), Schedule([target], redecide=True), _settings(), MODEL,
                    calibration, limits=Limits(max_listings=CLAIM, max_pairs=10 ** 9),
                    generation=GEN)
-    assert asked and not _touching([key[:2] for key in asked], {target})
+    assert not _touching([key[:2] for key in asked], {target})
     assert _touching(scored, {target}) and ledgered <= set(scored)
-    assert out.ledger_skipped > 0, "the neighbours' rejects are still answered"
+    # E1003: it kept its keys and its guard row, so its pass retrieves no neighbour.
+    assert out.dirty == 1 and out.ledger_skipped == 0
 
 
 def test_the_budget_counts_the_pairs_a_pass_decides() -> None:
@@ -693,6 +696,7 @@ def test_the_budget_counts_the_pairs_a_pass_decides() -> None:
     db, calibration = _drained(ds)
     trigger = sorted(i for i in ds.listings if i >= 7000)[0]
     ds.listings[trigger].price = (ds.listings[trigger].price or 0) + 10_000
+    ds.listings[trigger].floor = (ds.listings[trigger].floor or 0) + 1
     state = db.snapshot()
 
     def attempt(max_pairs: int) -> PassResult:
@@ -801,6 +805,7 @@ def test_the_statement_bound_holds_with_the_ledger() -> None:
     assert db.reject_ledger and store.statements < 120, store.statements
     trigger = sorted(i for i in ds.listings if i >= 7000)[0]
     ds.listings[trigger].price = (ds.listings[trigger].price or 0) + 10_000
+    ds.listings[trigger].floor = (ds.listings[trigger].floor or 0) + 1
     again = SqlStore(db, GEN, store_floor=FLOOR, **_key(calibration))
     out = run_pass(again, CohortFacts(ds), Schedule([trigger]), _settings(), MODEL,
                    calibration, limits=Limits(max_listings=CLAIM, max_pairs=10 ** 9),

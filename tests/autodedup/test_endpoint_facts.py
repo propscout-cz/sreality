@@ -172,6 +172,7 @@ def test_the_narrow_read_reaches_the_full_reads_state_after_every_pass(
         if target is not None:
             mutate(ds, target)
         ds.listings[trigger].price = (ds.listings[trigger].price or 0) + 10_000
+        ds.listings[trigger].floor = (ds.listings[trigger].floor or 0) + 1
         claims = [trigger] if target is None else [trigger, target]
         _ref, out, asked = _lockstep(full, narrow, ds, settings, calibration, monkeypatch,
                                      claims)
@@ -221,6 +222,7 @@ def test_a_pass_reads_its_claim_and_the_sides_it_decides(monkeypatch: pytest.Mon
         _lockstep(full, narrow, ds, settings, calibration, monkeypatch)
     trigger = sorted(i for i in ds.listings if i >= 7000)[0]
     ds.listings[trigger].price = (ds.listings[trigger].price or 0) + 10_000
+    ds.listings[trigger].floor = (ds.listings[trigger].floor or 0) + 1
     seen: list[tuple[int, int]] = []
     real = incremental.decide_pair
 
@@ -760,6 +762,7 @@ def test_a_change_no_feed_claims_is_seen_when_its_advert_is_claimed(
     monkeypatch.setattr(incremental, "decide_pair", spy)
     ds.listings[target].broker_identity_id = 4242
     ds.listings[trigger].price = (ds.listings[trigger].price or 0) + 10_000
+    ds.listings[trigger].floor = (ds.listings[trigger].floor or 0) + 1
     out, _asked = narrow.run(ds, settings, calibration, monkeypatch, [trigger])
     assert out.ledger_skipped > 0
     assert not {pair for pair in seen if target in pair} - {
