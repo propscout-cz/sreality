@@ -676,6 +676,7 @@ class Store(Protocol):
     def delete_pairs(self, keys: Sequence[tuple[int, int]]) -> None: ...
     def rejected(self, keys: Sequence[tuple[int, int, str, str]]) -> set[tuple[int, int]]: ...
     def ledgered(self, keys: Sequence[tuple[int, int]]) -> set[tuple[int, int]]: ...
+    def uncut(self, ids: Sequence[int], cut: str) -> set[int]: ...
     def clusters_touching(self, members: Iterable[int]) -> dict[int, list[int]]: ...
     def write_clusters(self, drop_keys: Sequence[int], rows: Sequence[dict[str, Any]],
                        conflicts: Sequence[dict[str, Any]]) -> None: ...
@@ -935,8 +936,8 @@ def stands(old: FpRow, guard: GuardRow, cut: str) -> bool:
     which reads its postings and its guard row and nothing else of it. Under the keys it keeps,
     with the row it had, only the keys it gained or lost can move a neighbour (a flip, a
     re-price inside its decile and a body edit the SimHash keeps move none). Only a row this
-    engine and this calibration stamped: the first claim after a deploy recomputes the
-    neighbours once, as before."""
+    engine and this calibration stamped. That is the claimed side alone: a neighbour of
+    another stamp is found and recomputed by the pass (`Store.uncut` over the reach)."""
     return old.cut == cut and old.guard == guard
 
 
@@ -1658,6 +1659,21 @@ def run_pass(
                 result.unmoved += 1
             elif listing_id in posted_keys:
                 checked_keys[listing_id] = posted_keys[listing_id]
+    # E1003: who can hold a standing listing: everything that probes a key it keeps. One of
+    # them retrieved under another stamp (a deploy, a walk-back, a re-cut since) or stored
+    # without its guard source is recomputed, as before: its stored pairs and its ledger rows
+    # say what another engine's retrieval held, so neither can witness for it.
+    reach: dict[int, set[int]] = {}
+    if standing:
+        posters = view.lookup_many(sorted({key for keys in standing.values()
+                                           for key in probers(keyer, keys)}))
+        for listing_id, keys in standing.items():
+            reach[listing_id] = {other for key in probers(keyer, keys)
+                                 for other in posters.get(key, ())} - {listing_id}
+        others = sorted(set().union(*reach.values()) - dirty)
+        for start in range(0, len(others), KEY_CHUNK):
+            _in_time(deadline, stopping)
+            dirty |= store.uncut(others[start:start + KEY_CHUNK], cut)
     result.dirty = len(dirty)
     result.stood = len(standing)
 
@@ -1670,20 +1686,24 @@ def run_pass(
     vetoed: dict[tuple[int, int], str] = {}
     cand: dict[int, dict[int, set[str]]] = {}
 
-    def fill(ids: Iterable[int], into: dict[int, dict[int, set[str]]]) -> None:
+    def fill(ids: Iterable[int], into: dict[int, dict[int, set[str]]],
+             posted: bool = False) -> None:
+        """`posted`: a witness is retrieved off its stored keys and guard row, as a neighbour
+        is, whatever facts of it the pass has read since (they are its facts of today, which
+        the store learns only when it is claimed)."""
         unordered: list[int] = []
         order = sorted(ids)
         for start in range(0, len(order), KEY_CHUNK):
             _in_time(deadline, stopping)
             chunk = order[start:start + KEY_CHUNK]
-            posted = view.keys_many([i for i in chunk
+            keys_of = view.keys_many([i for i in chunk
                                      if i not in local_guards and i not in checked_keys])
-            posted.update((i, checked_keys.pop(i)) for i in chunk if i in checked_keys)
+            keys_of.update((i, checked_keys.pop(i)) for i in chunk if i in checked_keys)
             probe_keys: set[tuple[str, str]] = set()
             for listing_id in chunk:
-                fp = working.fps.get(listing_id)
+                fp = None if posted else working.fps.get(listing_id)
                 probe_keys.update(keyer.probe_keys(fp) if fp is not None
-                                  else keyer.probe_keys_of(posted.get(listing_id, ())))
+                                  else keyer.probe_keys_of(keys_of.get(listing_id, ())))
             reachable: set[int] = set()
             for found_ids in view.lookup_many(sorted(
                     key for key in probe_keys
@@ -1693,14 +1713,14 @@ def run_pass(
                                        - set(lookup.cache)))
             lookup.cache.update({i: row.guard for i, row in fetched.items()})
             for listing_id in chunk:
-                fp = working.fps.get(listing_id)
+                fp = None if posted else working.fps.get(listing_id)
                 if fp is not None:
                     into[listing_id] = retrieve(fp, keyer, view, lookup, settings, vetoed)
                     continue
                 guard = lookup.cache.get(listing_id)
                 if guard is None:
                     continue
-                found = retrieve_posted(guard, posted.get(listing_id, ()), keyer, view,
+                found = retrieve_posted(guard, keys_of.get(listing_id, ()), keyer, view,
                                         lookup, settings, vetoed)
                 if found is None:
                     unordered.append(listing_id)
@@ -1752,20 +1772,28 @@ def run_pass(
             wanted[(lo, hi)] = entry
     # E1002: a stored pair keeps both directions' probes in one set. Where the recomputed side
     # stopped retrieving the pair and the clean side keeps it, that set still names the lost
-    # direction's probes, so the clean side's retrieval is read once more for its own.
+    # direction's probes, so the clean side's retrieval is read once more for its own. E1003:
+    # likewise where the recomputed side was last retrieved under another stamp: the set names
+    # that engine's probes for it, and a standing listing would carry them for ever.
+    restamped = store.uncut(sorted(cand), cut)
     lost = [(lo, hi, lo if lo in cand else hi) for (lo, hi), row in stored.items()
             if (lo in cand) != (hi in cand) and row.from_lo and row.from_hi
             and lo not in retired and hi not in retired
-            and (hi if lo in cand else lo) not in cand[lo if lo in cand else hi]]
+            and ((hi if lo in cand else lo) not in cand[lo if lo in cand else hi]
+                 or (lo if lo in cand else hi) in restamped)]
     if lost:
         again: dict[int, dict[int, set[str]]] = {}
         fill({hi if moved == lo else lo for lo, hi, moved in lost}, again)
         for lo, hi, moved in lost:
-            kept = again.get(hi if moved == lo else lo, {}).get(moved)
-            if kept is None:
+            clean = hi if moved == lo else lo
+            kept = again.get(clean, {}).get(moved)
+            own = cand[moved].get(clean)
+            if kept is None and own is None:
                 wanted.pop((lo, hi), None)
-            else:
+            elif own is None:
                 wanted[(lo, hi)]["probes"] = set(kept)
+            elif kept is not None:
+                wanted[(lo, hi)]["probes"] = set(own) | set(kept)
 
     # E1003: a standing listing is retrieved alone, so a pair only the OTHER side's retrieval
     # holds is found off the store: a stored row keeps that side's direction (above); a pair
@@ -1774,19 +1802,12 @@ def run_pass(
     # the ones it names is read for that one pair (a witness: nothing else of theirs moved).
     witness: dict[int, dict[int, set[str]]] = {}
     if standing:
-        reach = view.lookup_many(sorted({key for keys in standing.values()
-                                         for key in probers(keyer, keys)}))
-        asked_of: set[tuple[int, int]] = set()
-        for listing_id, keys in standing.items():
-            for key in probers(keyer, keys):
-                for other in reach.get(key, ()):
-                    pair = (listing_id, other) if listing_id < other else (other, listing_id)
-                    if other != listing_id and other not in cand and pair not in stored:
-                        asked_of.add(pair)
-        asked_of -= set(wanted)
+        asked_of = {(min(listing_id, other), max(listing_id, other))
+                    for listing_id, others in reach.items() for other in others
+                    if other not in cand} - set(stored) - set(wanted)
         held = sorted(store.ledgered(sorted(asked_of)))
         result.ledger_probed, result.ledger_held = len(asked_of), len(held)
-        fill({side for pair in held for side in pair if side not in cand}, witness)
+        fill({side for pair in held for side in pair if side not in cand}, witness, posted=True)
         for lo, hi in held:
             clean = hi if lo in cand else lo
             probes = witness.get(clean, {}).get(lo if clean == hi else hi)
@@ -1803,7 +1824,8 @@ def run_pass(
                 if side in standing and other not in cand and not known
                 and storable({"zone": row.zone, "score": row.score, "evidence": row.evidence},
                              settings.store_floor)]
-        fill({other for _row, _side, other in owed if other not in witness}, witness)
+        fill({other for _row, _side, other in owed if other not in witness}, witness,
+             posted=True)
         for row, side, other in owed:
             probes = witness.get(other, {}).get(side)
             if probes is not None:

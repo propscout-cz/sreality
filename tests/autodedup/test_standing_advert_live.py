@@ -5,7 +5,9 @@ Postgres, which answers each statement the way its author read it. Here the same
 through `SqlStore` on the replayed schema, so the statements themselves answer: the ledger probe
 (`RT_REJECT_LEDGER_HELD_SQL`), the eviction below `store_floor` and the pair rows' directions.
 After every pass the rows, the ledger and the groups are the ones reached with the rule off, and
-the rows and groups those of a fresh drain. DB_RAILS_REQUIRED=1 turns a missing
+the rows and groups those of a fresh drain. A last round runs under a second calibration, so
+the stamp moves and `RT_FP_UNCUT_SQL` names the neighbours of the old one. The three
+generations are emptied before and after each world. DB_RAILS_REQUIRED=1 turns a missing
 TEST_DATABASE_URL in the migrations lane into a failure instead of a green skip.
 """
 
@@ -22,7 +24,7 @@ import pytest
 from autodedup import incremental
 from autodedup.dataset import Image, Listing
 from autodedup.incremental import Limits, run_pass
-from autodedup.incremental_lane import SqlStore
+from autodedup.incremental_lane import SqlStore, reset_generation
 from autodedup.incremental_store import CohortFacts
 from autodedup.model import hand_initialised
 from tests.autodedup.fake_pg import LEDGER_KEY
@@ -79,16 +81,18 @@ def _groups(conn: Any, generation: str) -> set:
 
 def test_on_postgres_a_standing_advert_owes_no_pair(
         conn: Any, monkeypatch: pytest.MonkeyPatch) -> None:
-    stood = witnessed = evicted = stored = fresh_no = 0
+    stood = held = uncut = evicted = stored = 0
+    on, off, fresh = "e1003-on", "e1003-off", "e1003-fresh"
     for seed in range(WORLDS):
         rng = random.Random(seed)
         listings, images = world(rng, 12, 24)
         ids = sorted(listings)
         settings = replace(tight(rng, seed), max_candidates_per_listing=rng.randint(1, 3),
                            store_floor=FLOOR)
-        calibration = _calibration(dataset(listings, images), settings)
-        rounds = [(listings, images, rng.sample(ids, len(ids)))]
-        for step in range(1, 4):
+        first = _calibration(dataset(listings, images), settings)
+        second = _calibration(dataset({i: listings[i] for i in ids[::2]}, images), settings)
+        rounds = [(listings, images, rng.sample(ids, len(ids)), first)]
+        for step in range(1, 5):
             listings, images = dict(listings), dict(images)
             moved = rng.sample(ids, 5)
             for i in moved:
@@ -99,41 +103,50 @@ def test_on_postgres_a_standing_advert_owes_no_pair(
                 if rng.random() < 0.4:
                     images[i] = [Image(listing_id=i, image_id=i * 10 + seq + 3 * step, seq=seq,
                                        phash=None, pop=1) for seq in range(3)]
-            rounds.append((listings, images, moved + rng.sample(ids, 2)))
-        on, off = f"e1003-on-{seed}", f"e1003-off-{seed}"
+            rounds.append((listings, images, moved + rng.sample(ids, 2),
+                           first if step < 4 else second))
         batch = rng.choice([1, 3, 5])
         limits = Limits(max_listings=batch, max_pairs=10 ** 9, max_component=400)
         seen: tuple[dict[int, Listing], dict[int, list[Image]]] = ({}, {})
 
-        def drained(generation: str, work: Work, limits: Limits = limits) -> Any:
+        def drained(generation: str, work: Work, calibration: Any,
+                    limits: Limits = limits) -> Any:
             # One transaction a pass, as the lane runs it: the ledger reads `now()`.
             with conn.transaction():
                 return run_pass(SqlStore(conn, generation, store_floor=FLOOR, **LEDGER_KEY),
                                 CohortFacts(dataset(*seen)), work, settings, hand_initialised(),
                                 calibration, limits=limits, generation=generation)
 
-        for listings, images, claim in rounds:
-            works = [Work([(i, False) for i in claim]) for _ in (on, off)]
-            while not works[0].exhausted():
-                for item in works[0].claim(batch):
-                    seen[0][item.listing_id] = listings[item.listing_id]
-                    seen[1][item.listing_id] = images[item.listing_id]
-                out = drained(on, works[0])
-                with monkeypatch.context() as patch:
-                    patch.setattr(incremental, "stands", lambda *a, **k: False)
-                    drained(off, works[1])
-                stood += out.stood
-                witnessed += out.witnessed
-                rows = _pairs(conn, on)
-                assert rows == _pairs(conn, off), seed
-                assert _ledger(conn, on) == _ledger(conn, off), seed
-                assert _groups(conn, on) == _groups(conn, off), seed
-                fresh_no += 1
-                fresh = f"e1003-fresh-{fresh_no}"
-                drained(fresh, Work([(i, False) for i in sorted(seen[0])]),
-                        Limits(max_listings=500, max_pairs=10 ** 9, max_component=400))
-                assert rows == _pairs(conn, fresh), seed
-                assert _groups(conn, on) == _groups(conn, fresh), seed
-        evicted += len(_ledger(conn, on))
-        stored += len(_pairs(conn, on))
-    assert stood > 100 and witnessed > 0 and evicted > 50 and stored > 50
+        for generation in (on, off, fresh):
+            reset_generation(conn, generation)
+        try:
+            for listings, images, claim, calibration in rounds:
+                works = [Work([(i, False) for i in claim]) for _ in (on, off)]
+                while not works[0].exhausted():
+                    for item in works[0].claim(batch):
+                        seen[0][item.listing_id] = listings[item.listing_id]
+                        seen[1][item.listing_id] = images[item.listing_id]
+                    out = drained(on, works[0], calibration)
+                    with monkeypatch.context() as patch:
+                        patch.setattr(incremental, "stands", lambda *a, **k: False)
+                        drained(off, works[1], calibration)
+                    stood += out.stood
+                    held += out.ledger_held
+                    if calibration is second and out.stood:
+                        uncut += out.dirty - len(out.claimed)
+                    rows = _pairs(conn, on)
+                    assert rows == _pairs(conn, off), seed
+                    assert _ledger(conn, on) == _ledger(conn, off), seed
+                    assert _groups(conn, on) == _groups(conn, off), seed
+                    if calibration is first:
+                        reset_generation(conn, fresh)
+                        drained(fresh, Work([(i, False) for i in sorted(seen[0])]), first,
+                                Limits(max_listings=500, max_pairs=10 ** 9, max_component=400))
+                        assert rows == _pairs(conn, fresh), seed
+                        assert _groups(conn, on) == _groups(conn, fresh), seed
+            evicted += len(_ledger(conn, on))
+            stored += len(_pairs(conn, on))
+        finally:
+            for generation in (on, off, fresh):
+                reset_generation(conn, generation)
+    assert stood > 100 and held > 0 and uncut > 0 and evicted > 50 and stored > 50

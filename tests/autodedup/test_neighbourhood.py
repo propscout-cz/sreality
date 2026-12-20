@@ -53,15 +53,16 @@ def shortcut(request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPatch) ->
 
 
 class Work:
-    """Claims of (listing, retire) in a fixed order."""
+    """Claims of (listing, retire) or (listing, retire, redecide) in a fixed order."""
 
-    def __init__(self, items: Iterable[tuple[int, bool]]) -> None:
+    def __init__(self, items: Iterable[tuple]) -> None:
         self.items = list(items)
         self.cursor = 0
 
     def claim(self, limit: int) -> list[WorkItem]:
-        return [WorkItem(listing_id, "new", None, position, retire=gone)
-                for position, (listing_id, gone) in enumerate(
+        return [WorkItem(item[0], "new", None, position, retire=item[1],
+                         redecide=len(item) > 2 and item[2])
+                for position, item in enumerate(
                     self.items[self.cursor:self.cursor + limit], start=self.cursor + 1)]
 
     def commit(self, done: Iterable[WorkItem]) -> dict[str, Any]:
@@ -588,7 +589,7 @@ def test_on_a_store_that_evicts_its_rejects_a_standing_advert_owes_no_pair(
     re-prices and photographs that arrive. An advert's facts move when it is
     claimed, so after EVERY pass the pair rows with their directions, the ledger and the groups
     are the ones reached with the rule off, and the rows and groups those of a fresh drain."""
-    stood = witnessed = evicted = stored = 0
+    stood = held = evicted = stored = 0
     for seed in range(60):
         rng = random.Random(seed)
         listings, images = world(rng, 12, 24)
@@ -631,7 +632,7 @@ def test_on_a_store_that_evicts_its_rejects_a_standing_advert_owes_no_pair(
                     patch.setattr(incremental, "stands", lambda *a, **k: False)
                     drained(conns[1], works[1])
                 stood += out.stood
-                witnessed += out.witnessed
+                held += out.ledger_held
                 on, off = conns
                 assert _rows(on) == _rows(off), seed
                 assert _ledger(on) == _ledger(off), seed
@@ -643,4 +644,114 @@ def test_on_a_store_that_evicts_its_rejects_a_standing_advert_owes_no_pair(
                 assert on.cluster_members == fresh.cluster_members, seed
         evicted += len(conns[0].reject_ledger)
         stored += len(conns[0].pairs)
-    assert stood > 300 and witnessed > 0 and evicted > 100 and stored > 100
+    assert stood > 300 and held > 0 and evicted > 100 and stored > 100
+
+
+def test_a_standing_advert_beside_arrivals_retirements_sweeps_rollbacks_and_a_stamp_move(
+        monkeypatch: pytest.MonkeyPatch) -> None:
+    """The same store, with everything a live claim mixes: adverts that arrive beside the ones
+    that stand (so E1002's rule runs in the same pass), retirements, the sweep's re-claims,
+    score chunks of one or two pairs, a pass its deadline stops (rolled back, its rejects
+    salvaged) and one the pair budget refuses, both then run again. Half way the calibration
+    is cut again, so the stamp moves: an advert stamped as somebody's neighbour then stands
+    among neighbours of the old stamp, which the pass recomputes. After EVERY pass the rows,
+    the ledger and the groups are the rule-off arm's; after a re-read of every advert the rows
+    and the groups are a fresh drain's."""
+    stood = held = uncut = stopped = refused = 0
+    for seed in range(60):
+        rng = random.Random(1000 + seed)
+        listings, images = world(rng, 14, 24)
+        ids = sorted(listings)
+        late = rng.sample(ids, len(ids) // 4)
+        early = [i for i in rng.sample(ids, len(ids)) if i not in late]
+        settings = replace(tight(rng, seed), max_candidates_per_listing=rng.randint(1, 3),
+                           store_floor=0.02)
+        cuts = [_calibration(dataset({i: listings[i] for i in early}, images), settings),
+                _calibration(dataset(listings, images), settings)]
+        assert stamp(settings, cuts[0]) != stamp(settings, cuts[1])
+        rounds: list[tuple[dict, dict, list[tuple], Calibration]] = [
+            (listings, images, [(i, False) for i in early], cuts[0])]
+        gone: set[int] = set()
+        for step in range(1, 5):
+            listings, images = dict(listings), dict(images)
+            known = [i for i in ids if i not in late and i not in gone]
+            moved = rng.sample(known, 5)
+            for i in moved:
+                listings[i] = replace(
+                    listings[i], is_active=rng.random() < 0.5,
+                    price=rng.choice([listings[rng.choice(ids)].price,
+                                      (listings[i].price or 0.0) + 500.0]))
+                if rng.random() < 0.4:
+                    images[i] = [Image(listing_id=i, image_id=i * 10 + seq + 3 * step, seq=seq,
+                                       phash=None, pop=1) for seq in range(3)]
+            arrive, late = late[:2], late[2:]
+            retire = rng.choice([i for i in known if i not in moved])
+            gone.add(retire)
+            claim = ([(i, False) for i in moved + arrive] + [(retire, True)]
+                     + [(i, False, True) for i in rng.sample(known, 2) if i != retire])
+            rounds.append((listings, images, rng.sample(claim, len(claim)), cuts[step > 2]))
+        rounds.append((listings, images,
+                       [(i, False, True) for i in ids if i not in late and i not in gone],
+                       cuts[1]))
+        conns = FakePg(), FakePg()
+        batch = rng.choice([1, 3, 5])
+        limits = Limits(max_listings=batch, max_pairs=10 ** 9, max_component=400,
+                        score_chunk=rng.choice([1, 2, 5_000]))
+        seen: tuple[dict[int, Listing], dict[int, list[Image]]] = ({}, {})
+
+        def drained(conn: FakePg, work: Work, calibration: Calibration, limits: Limits = limits,
+                    stop_after: int | None = None) -> Any:
+            conn.now += timedelta(seconds=60)
+            store = SqlStore(conn, GEN, store_floor=0.02, **LEDGER_KEY)
+            checks = iter(range(stop_after or 0))
+            before = conn.snapshot()
+            try:
+                return run_pass(store, CohortFacts(dataset(*seen)), work, settings,
+                                hand_initialised(), calibration, limits=limits, generation=GEN,
+                                stopping=(lambda: next(checks, None) is None)
+                                if stop_after is not None else None)
+            except incremental.PassStopped:
+                conn.restore(before)
+                store.salvage()
+                return None
+
+        for listings, images, claim, calibration in rounds:
+            works = [Work(claim) for _ in conns]
+            while not works[0].exhausted():
+                for item in works[0].claim(batch):
+                    if item.retire:
+                        seen[0].pop(item.listing_id, None)
+                        seen[1].pop(item.listing_id, None)
+                    else:
+                        seen[0][item.listing_id] = listings[item.listing_id]
+                        seen[1][item.listing_id] = images[item.listing_id]
+                trouble = rng.random()
+                outs = []
+                for ruled, (conn, work) in zip((True, False), zip(conns, works)):
+                    with monkeypatch.context() as patch:
+                        if not ruled:
+                            patch.setattr(incremental, "stands", lambda *a, **k: False)
+                        out = None
+                        if trouble < 0.15:
+                            out = drained(conn, work, calibration,
+                                          stop_after=int(trouble * 100))
+                            stopped += out is None
+                        elif trouble < 0.3:
+                            out = drained(conn, work, calibration,
+                                          replace(limits, max_pairs=0))
+                            refused += bool(out.aborted)
+                            out = None if out.aborted else out
+                        outs.append(out or drained(conn, work, calibration))
+                stood += outs[0].stood
+                held += outs[0].ledger_held
+                uncut += outs[0].dirty - len(outs[0].claimed) if outs[0].stood else 0
+                on, off = conns
+                assert _rows(on) == _rows(off), seed
+                assert _ledger(on) == _ledger(off), seed
+                assert on.cluster_members == off.cluster_members, seed
+        fresh = FakePg()
+        drained(fresh, Work([(i, False) for i in sorted(seen[0])]), cuts[1],
+                Limits(max_listings=500, max_pairs=10 ** 9, max_component=400))
+        assert _rows(conns[0]) == _rows(fresh), seed
+        assert conns[0].cluster_members == fresh.cluster_members, seed
+    assert stood > 300 and held > 0 and uncut > 0 and stopped > 20 and refused > 20

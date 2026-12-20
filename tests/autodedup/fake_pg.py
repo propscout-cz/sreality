@@ -521,6 +521,12 @@ def _dispatch(db: FakePg, sql: str, p: Mapping[str, Any]) -> list[tuple]:  # noq
             if row is not None:
                 row["cut"] = p["cut"]
         return []
+    if sql == S.RT_FP_UNCUT_SQL:
+        text = " ".join(sql.split())
+        assert "f.cut is distinct from %(cut)s::text or f.source is null" in text
+        return [(int(i),) for i in p["ids"]
+                if (row := db.rt_fp.get((gen, int(i)))) is not None
+                and (row.get("cut") != p["cut"] or row.get("source") is None)]
     if sql == S.RT_FP_DD_SQL:
         for listing_id, dd in zip(p["ids"], p["dds"]):
             row = db.rt_fp.get((gen, int(listing_id)))

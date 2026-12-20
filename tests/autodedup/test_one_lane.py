@@ -3110,3 +3110,16 @@ def test_the_pass_readout_names_its_slowest_statements() -> None:
     book = {f"S{i}": [1, float(i), i] for i in range(20)}
     top = lane.top_sql(book, {"S19": [2, 1.0, 5]})
     assert len(top) == lane.SQL_TOP and next(iter(top.items())) == ("S19", [3, 20.0, 24])
+
+
+def test_a_rate_learned_under_another_engine_starts_again_at_the_default() -> None:
+    """E1003: a pass of a standing claim retrieves one advert a claim, so the stored rate
+    outruns the first passes after a deploy, a switch or a walk-back, which retrieve every
+    neighbour once. The rate is kept while the engine is the recorded one, and never raised."""
+    from autodedup.incremental_lane import PASS_RATE_PER_S, _rate_under
+
+    recorded = {"digest": "engine-a", "since": "2026-12-20T00:00:00+00:00"}
+    assert _rate_under(recorded, "engine-a", 4.0) == 4.0
+    assert _rate_under(recorded, "engine-b", 4.0) == PASS_RATE_PER_S
+    assert _rate_under(None, "engine-a", 4.0) == 4.0, "no engine recorded yet: nothing moved"
+    assert _rate_under(recorded, "engine-b", PASS_RATE_PER_S / 4) == PASS_RATE_PER_S / 4

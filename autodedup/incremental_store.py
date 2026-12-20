@@ -196,6 +196,10 @@ class MemoryStore:
                 out.add((lo, hi))
         return out
 
+    def uncut(self, ids: Sequence[int], cut: str) -> set[int]:
+        return {i for i in ids if i in self.fp
+                and (self.fp[i].cut != cut or self.fp[i].guard.source is None)}
+
     def ledgered(self, keys: Sequence[tuple[int, int]]) -> set[tuple[int, int]]:
         return {key for key in keys if key in self.ledger}
 

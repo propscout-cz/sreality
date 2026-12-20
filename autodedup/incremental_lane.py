@@ -161,6 +161,7 @@ from autodedup.incremental_sql import (
     RT_FRESH_SCOPE_SCAN_SQL,
     RT_ENGINE_WRITE_SQL,
     RT_FP_CUT_SQL,
+    RT_FP_UNCUT_SQL,
     RT_FP_DD_SQL,
     RT_FP_READ_SQL,
     RT_FP_UPSERT_SQL,
@@ -1068,6 +1069,11 @@ class SqlStore:
                     "los": [key[0] for key in chunk], "his": [key[1] for key in chunk],
                     "dd_los": [key[2] for key in chunk], "dd_his": [key[3] for key in chunk]}))
         return out
+
+    def uncut(self, ids: Sequence[int], cut: str) -> set[int]:
+        self._barrier()
+        return {int(row[0]) for row in self._query(RT_FP_UNCUT_SQL, {
+            "generation": self.generation, "ids": [int(i) for i in ids], "cut": cut})}
 
     def ledgered(self, keys: Sequence[tuple[int, int]]) -> set[tuple[int, int]]:
         out: set[tuple[int, int]] = set()
@@ -3404,6 +3410,16 @@ def _engine_since(conn: Any, generation: str, recorded: Any, digest: str) -> str
         "updated_by": f"{LANE_NAME}:engine"})[0][0])
 
 
+def _rate_under(recorded: Any, digest: str, rate_per_s: float) -> float:
+    """The claim rate a pass starts from: the stored one while the engine is the recorded one,
+    else no more than the default. A rate learned on passes that retrieved one advert a claim
+    (E1003) says nothing of the first passes of another engine, which retrieve every
+    neighbour once; the doubling finds the new rate again."""
+    if not isinstance(recorded, Mapping) or recorded.get("digest") in (None, digest):
+        return rate_per_s
+    return min(rate_per_s, PASS_RATE_PER_S)
+
+
 def _stale_budget(conn: Any, generation: str, record: Mapping[str, Any], why: str) -> None:
     _exec(conn, RT_SETTING_WRITE_SQL, {
         "key": reconcile.budget_key(generation), "value": json.dumps(dict(record)),
@@ -3799,6 +3815,7 @@ def run_incremental(conn_factory: Callable[[], Any], *,
                          store_floor=settings.store_floor, model_version=model.version)
         facts = SqlFacts(conn, deadline=deadline, stopping=stopping)
         engine = engine_digest(settings, model)
+        rate_per_s = _rate_under(control.get(engine_key(generation)), engine, rate_per_s)
         engine_since = _engine_since(conn, generation, control.get(engine_key(generation)),
                                      engine)
         handed = reconcile.handed_groups(control.get(reconcile.redecide_key(generation)))
