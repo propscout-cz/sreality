@@ -318,8 +318,9 @@ def test_a_deploy_voids_no_reject_and_the_sweep_carries_it(
                    generation=GEN)
     assert ledgered <= set(scored), "the swept advert's rejects are decided again"
     assert ledgered <= {key[1:] for key in db.pairs}, "and stored under the deployed code"
-    # E1003: the sweep's claim kept its keys and its guard row, so no neighbour is retrieved.
-    assert out.dirty == 1 and not others & set(scored), (
+    # The deploy moved the retrieval stamp, so the claim's neighbours are retrieved once more
+    # (E1002) and the ledger answers their rejects.
+    assert out.ledger_skipped > 0 and not others & set(scored), (
         "no other reject was voided by the deploy")
     assert others <= {key[1:] for key in db.reject_ledger}
 
