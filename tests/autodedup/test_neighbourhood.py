@@ -252,8 +252,68 @@ def test_the_sql_store_leaves_alone_the_neighbours_the_twin_leaves_alone() -> No
         assert [p.unmoved for p in passes] == [p.unmoved for p in twin]
         assert {(lo, hi): sorted(row["probes"]) for (gen, lo, hi), row in conn.pairs.items()
                 if gen == GEN} == {key: sorted(row.probes) for key, row in memory.pairs.items()}
+        assert {i: row.get("cut") for (gen, i), row in conn.rt_fp.items() if gen == GEN} == {
+            i: row.cut for i, row in memory.fp.items()}
+        assert set(row.cut for row in memory.fp.values()) == {calibration.digest()}
         unmoved += sum(p.unmoved for p in passes)
     assert unmoved, "no neighbour was left alone: the comparison compared nothing"
+
+
+def test_a_re_cut_with_no_sweep_is_one_state_at_every_pass_with_the_rule_and_without(
+        monkeypatch: pytest.MonkeyPatch) -> None:
+    """A re-cut moves exploded keys and price deciles under every listing without touching one,
+    and three production paths re-cut with no sweep. A first part drained under one calibration
+    and the rest under another: after EVERY pass the state is the one the pass reaches with the
+    rule switched off, because a neighbour whose retrieval was computed under another cut is
+    recomputed and stamped, and is left alone only from then on."""
+    unmoved = recovered = 0
+    for seed in range(40):
+        rng = random.Random(seed)
+        listings, images = world(rng, 10, 18)
+        ids = rng.sample(sorted(listings), len(listings))
+        cut = len(ids) // 2
+        early = dataset({i: listings[i] for i in ids[:cut]}, images)
+        ds, settings = dataset(listings, images), tight(rng, seed)
+        before, after = _calibration(early, settings), _calibration(ds, settings)
+        assert before.digest() != after.digest()
+        batch = rng.choice([1, 3, 500])
+        limits = Limits(max_listings=batch, max_pairs=10 ** 9, max_component=400)
+        stores = MemoryStore(), MemoryStore()
+        works = [Work([(i, False) for i in ids]) for _ in stores]
+        for store, work in zip(stores, works):
+            drain(store, ds, settings, before, [(i, False) for i in ids[:cut]], batch)
+            work.cursor = cut
+        assert all(row.cut == before.digest() for row in stores[0].fp.values())
+        while not works[0].exhausted():
+            ruled = run_pass(stores[0], CohortFacts(ds), works[0], settings, hand_initialised(),
+                             after, limits=limits)
+            with monkeypatch.context() as patch:
+                patch.setattr(incremental, "unreached_by_arrivals", lambda *a, **k: False)
+                run_pass(stores[1], CohortFacts(ds), works[1], settings, hand_initialised(),
+                         after, limits=limits)
+            assert _state(stores[0]) == _state(stores[1]), seed
+            unmoved += ruled.unmoved
+        recovered += sum(row.cut == after.digest() for row in stores[0].fp.values())
+    assert unmoved > 20 and recovered > 200
+
+
+def test_a_neighbour_of_another_cut_is_recomputed_once_and_stamped() -> None:
+    rng = random.Random(7)
+    listings, images = world(rng, 14, 14)
+    ds, settings = dataset(listings, images), _settings()
+    calibration = _calibration(ds, settings)
+    other = replace(calibration, n_listings=calibration.n_listings + 1)
+    ids = sorted(listings)
+    limits = Limits(max_listings=1, max_pairs=10 ** 9, max_component=400)
+    store = MemoryStore()
+    drain(store, ds, settings, calibration, [(i, False) for i in ids[:-2]], 500)
+    work = Work([(i, False) for i in ids])
+    work.cursor = len(ids) - 2
+    first = run_pass(store, CohortFacts(ds), work, settings, hand_initialised(), other,
+                     limits=limits)
+    assert first.unmoved == 0 and first.dirty > 1, "every row is of the older cut"
+    stamped = {i for i, row in store.fp.items() if row.cut == other.digest()}
+    assert len(stamped) == first.dirty
 
 
 def test_a_calibration_that_changes_ends_where_a_fresh_drain_does_once_every_advert_is_reread(

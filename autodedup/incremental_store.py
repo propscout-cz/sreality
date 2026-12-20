@@ -116,6 +116,11 @@ class MemoryStore:
             if listing_id in self.fp:
                 self.fp[listing_id] = replace(self.fp[listing_id], dd=dd)
 
+    def put_cuts(self, ids: Sequence[int], cut: str) -> None:
+        for listing_id in ids:
+            if listing_id in self.fp and self.fp[listing_id].cut != cut:
+                self.fp[listing_id] = replace(self.fp[listing_id], cut=cut)
+
     def _drop_keys(self, listing_id: int) -> None:
         for key in self.keys.pop(listing_id, ()):
             bucket = self.postings.get(key)

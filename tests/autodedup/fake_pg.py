@@ -515,6 +515,12 @@ def _dispatch(db: FakePg, sql: str, p: Mapping[str, Any]) -> list[tuple]:  # noq
                         row.get("category_main"), row.get("category_type"),
                         (db.locations.get(listing_id) or {}).get("obec_kod")))
         return out
+    if sql == S.RT_FP_CUT_SQL:
+        for listing_id in p["ids"]:
+            row = db.rt_fp.get((gen, int(listing_id)))
+            if row is not None:
+                row["cut"] = p["cut"]
+        return []
     if sql == S.RT_FP_DD_SQL:
         for listing_id, dd in zip(p["ids"], p["dds"]):
             row = db.rt_fp.get((gen, int(listing_id)))
@@ -539,7 +545,7 @@ def _dispatch(db: FakePg, sql: str, p: Mapping[str, Any]) -> list[tuple]:  # noq
                         row.get("ev_tags"),
                         stamp.timestamp() if hasattr(stamp, "timestamp") else stamp,
                         row.get("dd"), row.get("source"), row.get("area_basis"),
-                        row.get("block_key")))
+                        row.get("block_key"), row.get("cut")))
         return out
     if sql == S.RT_CODE_CARRIERS_SQL:
         out = []

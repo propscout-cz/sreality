@@ -293,6 +293,9 @@ class FpRow:
     # the COLUMN that became a crowd after the cut stops certifying (a body code keeps the cut's
     # verdict, as on main). Empty on a row written before migration 769.
     ref_codes: tuple[str, ...] = ()
+    # E1002: the calibration digest its retrieval was last computed under, stamped by the pass
+    # that computed it. None on a row no pass has retrieved since migration 784.
+    cut: str | None = None
 
     @property
     def cell(self) -> tuple[str, str]:
@@ -659,6 +662,7 @@ class Store(Protocol):
     def put_listing(self, listing_id: int, row: FpRow,
                     keys: Sequence[tuple[str, str]]) -> None: ...
     def put_decision_digests(self, dds: Mapping[int, str]) -> None: ...
+    def put_cuts(self, ids: Sequence[int], cut: str) -> None: ...
     def drop_listing(self, listing_id: int) -> None: ...
     def keys_many(self, ids: Iterable[int]) -> dict[int, list[tuple[str, str]]]: ...
     def rows(self, ids: Iterable[int]) -> dict[int, FpRow]: ...
@@ -1589,7 +1593,10 @@ def run_pass(
     dirty &= view.known(dirty)
     # E1002: a neighbour no changed or departed listing reaches, and every arrival under whose
     # keys the rule floor refuses, keeps its retrieval: it is not recomputed and its stored
-    # pairs are not read.
+    # pairs are not read. Only one whose retrieval was computed under THIS calibration: a re-cut
+    # moves exploded keys and price deciles under every listing, so a row of another cut is
+    # recomputed once, as before, and stamped.
+    cut = calibration.digest()
     maybe = sorted(dirty - changed - neighbourhood(keyer, view, set(moved_keys))) if arrivals else []
     arrival_guards = {i: guard_row(working.fps[i]) for ids in arrivals.values() for i in ids}
     for start in range(0, len(maybe), KEY_CHUNK):
@@ -1597,8 +1604,9 @@ def run_pass(
         chunk = maybe[start:start + KEY_CHUNK]
         posted_keys = view.keys_many(chunk)
         for listing_id, row in view.rows(chunk).items():
-            if unreached_by_arrivals(row.guard, posted_keys.get(listing_id, ()), arrivals,
-                                     arrival_guards, keyer, settings):
+            if row.cut == cut and unreached_by_arrivals(
+                    row.guard, posted_keys.get(listing_id, ()), arrivals, arrival_guards,
+                    keyer, settings):
                 dirty.discard(listing_id)
                 result.unmoved += 1
     result.dirty = len(dirty)
@@ -1756,6 +1764,7 @@ def run_pass(
         view.fp[listing_id] = replace(
             view.fp[listing_id], evidence=evidence_of(working.images.get(listing_id, ())))
     view.apply()
+    store.put_cuts(sorted(cand), cut)
     dropped = [key for key in stored if key not in wanted]
     if dropped:
         store.delete_pairs(dropped)

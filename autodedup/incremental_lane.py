@@ -160,6 +160,7 @@ from autodedup.incremental_sql import (
     RT_FRESH_SCOPE_IDS_SQL,
     RT_FRESH_SCOPE_SCAN_SQL,
     RT_ENGINE_WRITE_SQL,
+    RT_FP_CUT_SQL,
     RT_FP_DD_SQL,
     RT_FP_READ_SQL,
     RT_FP_UPSERT_SQL,
@@ -826,6 +827,18 @@ class SqlStore:
         self._touched.add(int(listing_id))
         self._fp[int(listing_id)] = row
 
+    def put_cuts(self, ids: Sequence[int], cut: str) -> None:
+        stale = sorted(int(i) for i in ids
+                       if (self._fp.get(int(i)) is None or self._fp[int(i)].cut != cut))
+        if not stale:
+            return
+        self._barrier()
+        self._run(RT_FP_CUT_SQL, {"generation": self.generation, "ids": stale, "cut": cut})
+        for listing_id in stale:
+            row = self._fp.get(listing_id)
+            if row is not None:
+                self._fp[listing_id] = replace(row, cut=cut)
+
     def put_decision_digests(self, dds: Mapping[int, str]) -> None:
         ids = sorted(int(i) for i in dds)
         if not ids:
@@ -886,6 +899,7 @@ class SqlStore:
                 float(row[14]) if row[14] is not None else None,
                 str(row[15] or ""),
                 row[18],
+                cut=row[19],
             ) for row in self._query(RT_FP_READ_SQL,
                                      {"generation": self.generation, "ids": missing})}
             for listing_id in missing:
