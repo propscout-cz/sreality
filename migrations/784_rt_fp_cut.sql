@@ -18,11 +18,12 @@
 -- Additive and idempotent; schema `autodedup` only (ruling D8). A nullable column with no
 -- default rewrites nothing.
 --
--- APPLY UNDER THE LANE'S BRAKE, BEFORE THE CODE MERGES (as 769):
--- `realtime_autodedup_interval_seconds` 0 and `autodedup.rt_lease` clear. The ALTER needs
--- ACCESS EXCLUSIVE on `rt_fp`, and a running pass holds row locks on it for up to 1,050 s, past
--- the 5 s lock_timeout below. Until it is applied the code that reads the column skips every
--- pass (`store_absent`).
+-- APPLY BEFORE THE CODE MERGES, between two passes: the ALTER needs ACCESS EXCLUSIVE on `rt_fp`
+-- for a catalogue change only, and a running pass holds row locks on it, so the 5 s
+-- lock_timeout below fails the statement whole when a pass is in flight; run it again (every
+-- statement here is safe to repeat). The brake only if the lock is never free. The code on
+-- main names its columns in every read and write of `rt_fp`, so it does not see the column.
+-- Until it is applied the code that reads the column skips every pass (`store_absent`).
 --
 -- ROLLBACK: alter table autodedup.rt_fp drop column cut; (only with the code reverted first).
 

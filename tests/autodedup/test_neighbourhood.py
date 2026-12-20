@@ -13,13 +13,14 @@ passes over a vetoed candidate wherever it meets it.
 
 from __future__ import annotations
 
+import dis
 import random
 from dataclasses import replace
 from typing import Any, Iterable
 
 import pytest
 
-from autodedup import harness, incremental
+from autodedup import decide, harness, incremental
 from autodedup.dataset import Dataset, Image, Listing, Location, Meta
 from autodedup.incremental import (
     Calibration,
@@ -354,3 +355,17 @@ def test_a_calibration_that_changes_ends_where_a_fresh_drain_does_once_every_adv
                                             hand_initialised(), after, limits=limits).unmoved
                 assert _state(store) == _state(fresh), (seed, rule)
     assert unmoved > 50
+
+
+def test_a_decision_never_reads_the_probe_labels() -> None:
+    """A stored pair keeps both directions' probes in one set, so a pair with one clean side can
+    keep a label of an older cut until its other side is read again (19 of 74,695 pairs in the
+    re-cut trial). The label is a record of how the pair was found: `decide_pair` hands it to
+    `_decide_layers`, which never loads it, so no zone and no score can follow it."""
+    def reads(function: Any) -> int:
+        return sum(1 for op in dis.get_instructions(function)
+                   if op.argval == "probes"
+                   or (isinstance(op.argval, tuple) and "probes" in op.argval))
+
+    assert reads(decide._decide_layers) == 0
+    assert reads(decide.decide_pair) == 1, "handed on once, to `_decide_layers`"
