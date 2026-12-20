@@ -1184,6 +1184,7 @@ def source_digest(root: Path, modules: Sequence[str]) -> str:
 
 # Read once, at import: the code a running process decides with cannot change under it.
 DECISION_SOURCE_DIGEST: str = source_digest(Path(__file__).resolve().parent, DECISION_MODULES)
+RETRIEVAL_SOURCE_DIGEST: str = source_digest(Path(__file__).resolve().parent, ("blocking",))
 
 
 def engine_digest(settings: Settings, model: LogisticModel) -> str:
@@ -1196,9 +1197,10 @@ def engine_digest(settings: Settings, model: LogisticModel) -> str:
 
 
 def retrieval_stamp(settings: Settings, model: LogisticModel, calibration: Calibration) -> str:
-    """What `rt_fp.cut` holds: the engine and the calibration a listing's retrieval was computed
-    under (E1002). Either one moving makes the row another stamp's."""
-    return f"{engine_digest(settings, model)}:{calibration.digest()}"
+    """What `rt_fp.cut` holds: the engine, the retrieval code and the calibration a listing's
+    retrieval was computed under (E1002). Any one moving makes the row another stamp's.
+    `blocking` (the probes and their fill order) is no decision module, so it is hashed here."""
+    return f"{engine_digest(settings, model)}:{RETRIEVAL_SOURCE_DIGEST}:{calibration.digest()}"
 
 
 class _Working:

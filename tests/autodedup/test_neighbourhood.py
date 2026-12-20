@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import dis
 import random
+from datetime import timedelta
 from dataclasses import replace
 from typing import Any, Iterable
 
@@ -383,3 +384,70 @@ def test_a_decision_never_reads_the_probe_labels() -> None:
 
     assert reads(decide._decide_layers) == 0
     assert reads(decide.decide_pair) == 1, "handed on once, to `_decide_layers`"
+
+
+def test_on_a_store_that_evicts_its_rejects_the_rule_owes_no_pair(
+        monkeypatch: pytest.MonkeyPatch) -> None:
+    """Production keeps a pair decided below `store_floor` only in the reject ledger, so a pair
+    a pass does not want again cannot be found from the store. The neighbours the rule leaves
+    alone are those whose every new arrival the rule floor refuses in both directions: no pair
+    of theirs is owed. Drained through `SqlStore` at the production floor with caps of one to
+    three, changes and flips among the claims: after every pass the pairs, the ledger and the
+    groups are the ones reached with the rule switched off."""
+    unmoved = evicted = stored = 0
+    for seed in range(40):
+        rng = random.Random(seed)
+        listings, images = world(rng, 12, 20)
+        ids = sorted(listings)
+        settings = replace(_settings(), max_candidates_per_listing=rng.randint(1, 3),
+                           store_floor=0.02)
+        changed = dict(listings)
+        for i in rng.sample(ids, 4):
+            changed[i] = replace(listings[i], price=(listings[i].price or 0.0) + 1000.0,
+                                 is_active=rng.random() < 0.5)
+        first, second = dataset(listings, images), dataset(changed, images)
+        calibration = _calibration(first, settings)
+        order = rng.sample(ids, len(ids))
+        claims = [(first, order[:len(order) // 2]), (second, order[len(order) // 2:]),
+                  (second, rng.sample(ids, 6))]
+        conns = FakePg(), FakePg()
+        batch = rng.choice([1, 3, 5])
+        limits = Limits(max_listings=batch, max_pairs=10 ** 9, max_component=400)
+        for ds, claim in claims:
+            works = [Work([(i, False) for i in claim]) for _ in conns]
+            while not works[0].exhausted():
+                for ruled, (conn, work) in zip((True, False), zip(conns, works)):
+                    conn.now += timedelta(seconds=60)
+                    with monkeypatch.context() as patch:
+                        if not ruled:
+                            patch.setattr(incremental, "unreached_by_arrivals",
+                                          lambda *a, **k: False)
+                        out = run_pass(SqlStore(conn, GEN, store_floor=0.02, **LEDGER_KEY),
+                                       CohortFacts(ds), work, settings, hand_initialised(),
+                                       calibration, limits=limits, generation=GEN)
+                    unmoved += out.unmoved if ruled else 0
+                on, off = conns
+                assert {k: (r["zone"], r["score"], sorted(r["probes"]))
+                        for k, r in on.pairs.items()} == {
+                    k: (r["zone"], r["score"], sorted(r["probes"]))
+                    for k, r in off.pairs.items()}, seed
+                assert set(on.reject_ledger) == set(off.reject_ledger), seed
+                assert on.cluster_members == off.cluster_members, seed
+        evicted += len(conns[0].reject_ledger)
+        stored += len(conns[0].pairs)
+    assert unmoved > 20 and evicted > 100 and stored > 100
+
+
+def test_the_stamp_moves_with_the_engine_the_retrieval_code_and_the_calibration(
+        monkeypatch: pytest.MonkeyPatch) -> None:
+    ds = dataset(*world(random.Random(3), 8, 8))
+    settings = _settings()
+    calibration = _calibration(ds, settings)
+    base = stamp(settings, calibration)
+    assert stamp(settings, replace(calibration, n_listings=calibration.n_listings + 1)) != base
+    assert stamp(replace(settings, max_candidates_per_listing=7), calibration) != base
+    for name in ("DECISION_SOURCE_DIGEST", "RETRIEVAL_SOURCE_DIGEST"):
+        with monkeypatch.context() as patch:
+            patch.setattr(incremental, name, "deployed")
+            assert stamp(settings, calibration) != base, name
+    assert stamp(settings, calibration) == base
