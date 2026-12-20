@@ -2122,6 +2122,32 @@ def _autodedup_store_present(conn: Any) -> bool:
     return bool(rows and rows[0][0])
 
 
+# The adverts each feed gave the committed passes of the last 24 hours, one entry per pass,
+# held in this process: the store keeps no per-pass history, and which feed fills the claim
+# decides what a pass costs. A restart starts it again, so `feeds_24h_hours` is how much of the
+# day this process has watched (from its first autodedup tick, capped at 24). Blind spot: a
+# pass that commits and then raises (the reconcile) hands back no summary and is not counted.
+AUTODEDUP_FEED_WINDOW_S = 86_400.0
+_AUTODEDUP_FEED_LOG: list[tuple[float, dict[str, int]]] = []
+_AUTODEDUP_FEED_SINCE: list[float] = []
+
+
+def _autodedup_feeds_24h(feeds: dict[str, Any] | None, now: float) -> dict[str, Any]:
+    if not _AUTODEDUP_FEED_SINCE:
+        _AUTODEDUP_FEED_SINCE.append(now)
+    if feeds:
+        _AUTODEDUP_FEED_LOG.append((now, {str(k): int(v) for k, v in feeds.items()}))
+    while _AUTODEDUP_FEED_LOG and _AUTODEDUP_FEED_LOG[0][0] < now - AUTODEDUP_FEED_WINDOW_S:
+        _AUTODEDUP_FEED_LOG.pop(0)
+    total: dict[str, int] = {}
+    for _at, counted in _AUTODEDUP_FEED_LOG:
+        for feed, count in counted.items():
+            total[feed] = total.get(feed, 0) + count
+    watched = min(now - _AUTODEDUP_FEED_SINCE[0], AUTODEDUP_FEED_WINDOW_S)
+    return {"feeds_24h": total, "feeds_24h_passes": len(_AUTODEDUP_FEED_LOG),
+            "feeds_24h_hours": round(watched / 3600, 1)}
+
+
 def _autodedup_outcome(
     started: float,
     *,
@@ -2138,6 +2164,10 @@ def _autodedup_outcome(
         "ran": False, "claimed": 0, "scored": 0, "grouped": 0, "merged": 0, "skipped": 0,
         "errors": 0, "seconds": round(time.monotonic() - started, 1),
     }
+    # On every path, so a skipped or refused tick still shows the day's mix.
+    committed = (summary.get("feeds") if summary is not None and not summary.get("skipped")
+                 and not summary.get("aborted") else None)
+    last.update(_autodedup_feeds_24h(committed, time.monotonic()))
     if skipped is not None:
         last.update(skipped=1, reason=skipped)
     elif refused is not None:
