@@ -1,15 +1,14 @@
-"""E1002: a pass leaves alone the neighbours whose retrieval a new advert cannot move, and the
-final state stays a function of the corpus.
+"""E1002: a pass re-probes every listing that PROBES a claimed advert's key, leaves alone the
+ones a new advert cannot reach, and the final state stays a function of the corpus.
 
 Three rules, each pinned here. (A) The neighbourhood of a changed advert is every listing that
 PROBES one of its keys, which a listing one area band away does without posting the key: read
 as the posters of the key alone, 12 of 400 random worlds ended in a state that followed the
 arrival order. (B) A stored pair keeps both directions' probes in one set, so when the
 recomputed side lets the pair go and the clean side keeps it, the clean side's retrieval is
-read again for its own probes. (C) A neighbour whose fan-out cap is full, reached only through
-the keys of adverts the pass first stores, is not recomputed when every one of them is vetoed,
-sits in the exemption window or is first met after the place where the cap filled (its
-frontier, kept by the store under the stamp it was read under).
+read again for its own probes. (C) A neighbour reached only through the keys of adverts the
+pass first stores is not recomputed when the rule floor refuses every one of them: retrieval
+passes over a vetoed candidate wherever it meets it.
 """
 
 from __future__ import annotations
@@ -20,19 +19,17 @@ from typing import Any, Iterable
 
 import pytest
 
-from autodedup import harness
+from autodedup import harness, incremental
 from autodedup.dataset import Dataset, Image, Listing, Location, Meta
 from autodedup.incremental import (
     Calibration,
-    Frontier,
     GuardRow,
     Keyer,
     Limits,
     WorkItem,
-    frontier_stamp,
     probers,
     run_pass,
-    unmoved_by_arrivals,
+    unreached_by_arrivals,
 )
 from autodedup.incremental_lane import SqlStore
 from autodedup.incremental_store import CohortFacts, MemoryStore
@@ -46,11 +43,11 @@ GEN = "rt"
 TEMPLATE = "Prodej bytu v cihlovem dome po rekonstrukci s balkonem a sklepem. " * 6
 
 
-class NoFrontier(MemoryStore):
-    """A store that never answers a frontier: every neighbour is recomputed."""
-
-    def frontiers(self, stamp: str, ids: Iterable[int]) -> dict[int, Frontier]:
-        return {}
+@pytest.fixture(params=[True, False], ids=["shortcut", "every neighbour recomputed"])
+def shortcut(request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPatch) -> bool:
+    if not request.param:
+        monkeypatch.setattr(incremental, "unreached_by_arrivals", lambda *a, **k: False)
+    return bool(request.param)
 
 
 class Work:
@@ -128,11 +125,10 @@ def drain(store: MemoryStore, ds: Dataset, settings: Settings, calibration: Cali
     return passes
 
 
-def test_the_final_state_is_one_whatever_the_order_the_claim_and_the_frontier() -> None:
-    """Random worlds drained in id, reversed and shuffled order, in claims of 1, 3 and 500,
-    with the frontier and without: one state. (Rule A alone: 12 of 400 such worlds differed
-    on the posters' neighbourhood; rule B: seed-99-like worlds, whose pair kept a probe of a
-    direction it had lost.)"""
+def test_the_final_state_is_one_whatever_the_order_and_the_claim(shortcut: bool) -> None:
+    """Random worlds drained in id, reversed and shuffled order, in claims of 1, 3 and 500:
+    one state, the bulk drain's. (Rule A alone: 12 of 400 such worlds differed on the posters'
+    neighbourhood; rule B: worlds whose pair kept a probe of a direction it had lost.)"""
     unmoved = 0
     for seed in range(60):
         rng = random.Random(seed)
@@ -140,26 +136,24 @@ def test_the_final_state_is_one_whatever_the_order_the_claim_and_the_frontier() 
         ds, settings = dataset(listings, images), tight(rng, seed)
         calibration = _calibration(ds, settings)
         ids = sorted(listings)
-        reference = NoFrontier()
+        reference = MemoryStore()
         drain(reference, ds, settings, calibration, [(i, False) for i in ids], 500)
         want = _state(reference)
         for order in (ids, list(reversed(ids)), rng.sample(ids, len(ids))):
             for batch in (1, 3, 500):
-                for kind in (MemoryStore, NoFrontier):
-                    store = kind()
-                    passes = drain(store, ds, settings, calibration,
-                                   [(i, False) for i in order], batch)
-                    assert _state(store) == want, (seed, order, batch, kind.__name__)
-                    unmoved += sum(p.unmoved for p in passes)
-    assert unmoved > 500, "a shortcut that never fires proves nothing"
+                store = MemoryStore()
+                passes = drain(store, ds, settings, calibration,
+                               [(i, False) for i in order], batch)
+                assert _state(store) == want, (seed, order, batch)
+                unmoved += sum(p.unmoved for p in passes)
+    assert (unmoved > 500) is shortcut, "a shortcut that never fires proves nothing"
 
 
-def test_a_corpus_that_changes_ends_where_a_fresh_drain_of_it_does() -> None:
+def test_a_corpus_that_changes_ends_where_a_fresh_drain_of_it_does(shortcut: bool) -> None:
     """First a part of the corpus, then adverts that change their area band, disposition or
     body, adverts the scope drops and late arrivals, in random batches: the state is the fresh
-    drain's of the final corpus, and a frontier written under another calibration is never
-    used."""
-    unmoved = stale = 0
+    drain's of the final corpus."""
+    unmoved = 0
     for seed in range(60):
         rng = random.Random(seed)
         listings, images = world(rng, 8, 14)
@@ -180,7 +174,7 @@ def test_a_corpus_that_changes_ends_where_a_fresh_drain_of_it_does() -> None:
         final = dataset({i: row for i, row in after.items() if i not in retired}, after_images)
         settings = tight(rng, seed)
         calibration = _calibration(final, settings)
-        fresh = NoFrontier()
+        fresh = MemoryStore()
         drain(fresh, final, settings, calibration, [(i, False) for i in sorted(final.listings)],
               500)
         first = [(i, False) for i in rng.sample(sorted(set(listings) - late),
@@ -188,41 +182,14 @@ def test_a_corpus_that_changes_ends_where_a_fresh_drain_of_it_does() -> None:
         second = ([(i, False) for i in sorted(changed | late)]
                   + [(i, True) for i in sorted(retired)])
         rng.shuffle(second)
-        batches = rng.choice([1, 3, 500]), rng.choice([1, 2, 500])
-        for kind in (NoFrontier, MemoryStore):
-            store = kind()
-            passes = drain(store, dataset(listings, images), settings, calibration, first,
-                           batches[0])
-            passes += drain(store, dataset(after, after_images), settings, calibration, second,
-                            batches[1])
-            assert _state(store) == _state(fresh), (seed, kind.__name__)
-            unmoved += sum(p.unmoved for p in passes)
-        # The same store under a calibration of another digest: every stored frontier was
-        # written under another stamp, so the next arrival's neighbours are all recomputed.
-        extra, extra_images = advert(rng, 5000)
-        third = dataset({**final.listings, 5000: extra},
-                        {**final.images_by_listing, 5000: extra_images})
-        other = replace(calibration, n_listings=calibration.n_listings + 1)
-        stale += sum(p.unmoved for p in drain(store, third, settings, other, [(5000, False)], 1))
-    assert unmoved > 50 and stale == 0
-
-
-def test_the_stamp_moves_with_the_calibration_the_settings_and_the_model() -> None:
-    ds = dataset(*world(random.Random(1), 6, 6))
-    settings, model = _settings(), hand_initialised()
-    calibration = _calibration(ds, settings)
-    stamp = frontier_stamp(settings, model, calibration)
-    assert stamp == frontier_stamp(settings, model, replace(calibration, built_at="later"))
-    assert stamp != frontier_stamp(settings, model,
-                                   replace(calibration, n_listings=calibration.n_listings + 1))
-    assert stamp != frontier_stamp(replace(settings, max_candidates_per_listing=7), model,
-                                   calibration)
-    store = MemoryStore()
-    store.put_frontiers(stamp, {1: ("addr", "k", 2), 3: ("text", "t", 4)})
-    assert store.frontiers(stamp, [1, 3, 5]) == {1: ("addr", "k", 2), 3: ("text", "t", 4)}
-    assert store.frontiers("another", [1, 3]) == {}
-    store.put_frontiers(stamp, {1: None})
-    assert store.frontiers(stamp, [1, 3]) == {3: ("text", "t", 4)}
+        store = MemoryStore()
+        passes = drain(store, dataset(listings, images), settings, calibration, first,
+                       rng.choice([1, 3, 500]))
+        passes += drain(store, dataset(after, after_images), settings, calibration, second,
+                        rng.choice([1, 2, 500]))
+        assert _state(store) == _state(fresh), seed
+        unmoved += sum(p.unmoved for p in passes)
+    assert (unmoved > 50) is shortcut
 
 
 def test_the_probers_of_a_banded_key_sit_one_band_either_side() -> None:
@@ -241,45 +208,24 @@ def _row(listing_id: int, area: float = 60.0, disposition: str = "2+kk") -> Guar
     return GuardRow(listing_id, "byt", "prodej", area, disposition, 3, "idnes", None)
 
 
-def test_what_a_new_advert_can_and_cannot_move() -> None:
-    """A neighbour that posts an address key and one text band, its cap filled by listing 50
-    under the text key. Behind the frontier, vetoed or in the exemption window: unmoved.
-    Ahead of it, under an earlier probe or under the same key with a lower id: recomputed."""
+def test_what_a_new_advert_can_and_cannot_reach() -> None:
+    """A neighbour that posts an address key, one text band and a disposition key."""
     ds = dataset(*world(random.Random(3), 6, 6))
     settings = harness.named_settings("w37")
     keyer = Keyer(settings, _calibration(ds, settings))
     posted = [("addr", "a"), ("text", "0\x1f7"), ("attr_dispo", "d")]
-    frontier: Frontier = ("text", "0\x1f7", 50)
     side = _row(1)
 
-    def unmoved(key: tuple[str, str], other: GuardRow) -> bool:
-        return unmoved_by_arrivals(side, posted, frontier, {key: [other.listing_id]},
-                                   {other.listing_id: other}, keyer, settings)
+    def unreached(key: tuple[str, str], other: GuardRow) -> bool:
+        return unreached_by_arrivals(side, posted, {key: [other.listing_id]},
+                                     {other.listing_id: other}, keyer, settings)
 
-    assert unmoved(("attr_dispo", "d"), _row(40)), "a later probe is behind the frontier"
-    assert unmoved(("text", "0\x1f7"), _row(60)), "the frontier's key, a higher id"
-    assert not unmoved(("text", "0\x1f7"), _row(40)), "the frontier's key, a lower id"
-    assert not unmoved(("addr", "a"), _row(60)), "an earlier probe"
-    assert unmoved(("addr", "a"), _row(60, disposition="3+1")), "the rule floor refuses it"
-    assert unmoved(("addr", "a"), _row(60, area=70.0)), "a full cap leaves the window no seat"
-    assert unmoved(("broker", "elsewhere"), _row(40)), "a key the neighbour does not probe"
-    assert not unmoved_by_arrivals(side, posted, ("text", "gone", 50), {("addr", "a"): [60]},
-                                   {60: _row(60)}, keyer, settings), "an unknown frontier key"
-
-
-def test_a_frontier_inside_a_loose_photo_probe_is_not_judged() -> None:
-    ds = dataset(*world(random.Random(4), 6, 6))
-    settings = harness.named_settings("w37")
-    keyer = Keyer(settings, _calibration(ds, settings))
-    one = [("phash", "0\x1f5"), ("text", "0\x1f7")]
-    two = [("phash", "0\x1f5"), ("phash", "0\x1f6"), ("text", "0\x1f7")]
-    arrivals, guards = {("phash", "0\x1f5"): [60]}, {60: _row(60)}
-    assert unmoved_by_arrivals(_row(1), one, ("phash", "0\x1f5", 50), arrivals, guards, keyer,
-                               settings)
-    assert not unmoved_by_arrivals(_row(1), two, ("phash", "0\x1f5", 50), arrivals, guards,
-                                   keyer, settings), "two anchors on one band: order unknown"
-    assert unmoved_by_arrivals(_row(1), two, ("phash", "0\x1f5", 50),
-                               {("text", "0\x1f7"): [60]}, guards, keyer, settings)
+    assert not unreached(("addr", "a"), _row(60)), "one the rule floor lets in"
+    assert not unreached(("attr_dispo", "d"), _row(40)), "under any probe, full cap or not"
+    assert unreached(("addr", "a"), _row(60, disposition="3+1")), "the rule floor refuses it"
+    assert unreached(("addr", "a"), _row(60, area=90.0)), "an area gap past every exemption"
+    assert not unreached(("addr", "a"), _row(60, area=70.0)), "the exemption window may seat it"
+    assert unreached(("broker", "elsewhere"), _row(40)), "a key the neighbour does not probe"
 
 
 # ------------------------------------------------------------------ the SQL store's half
@@ -294,45 +240,17 @@ def _sql_world(seed: int) -> tuple[Dataset, Settings, Calibration, list[tuple[in
     return ds, settings, _calibration(ds, settings), order
 
 
-def test_the_sql_store_keeps_the_frontiers_the_twin_keeps() -> None:
-    kept = 0
+def test_the_sql_store_leaves_alone_the_neighbours_the_twin_leaves_alone() -> None:
+    unmoved = 0
     for seed in range(6):
         ds, settings, calibration, order = _sql_world(seed)
         memory = MemoryStore()
-        drain(memory, ds, settings, calibration, order, batch=3)
+        twin = drain(memory, ds, settings, calibration, order, batch=3)
         conn = FakePg()
         store = SqlStore(conn, GEN, store_floor=0.0, **LEDGER_KEY)
         passes = drain(store, ds, settings, calibration, order, batch=3)
-        assert {i: row for (gen, i), row in conn.frontier.items() if gen == GEN} == {
-            i: (stamp, *frontier) for i, (stamp, frontier) in memory.frontier.items()}
-        stamp = frontier_stamp(settings, hand_initialised(), calibration)
-        assert store.frontiers(stamp, sorted(ds.listings)) == memory.frontiers(
-            stamp, sorted(ds.listings))
-        assert store.frontiers("another stamp", sorted(ds.listings)) == {}
-        assert sum(p.unmoved for p in passes) == sum(
-            p.unmoved for p in drain(MemoryStore(), ds, settings, calibration, order, batch=3))
-        kept += len(conn.frontier)
-    assert kept, "no world filled a cap: the comparison compared nothing"
-
-
-class _DiesAtTheFrontier(SqlStore):
-    def put_frontiers(self, stamp: str, rows: Any) -> None:
-        raise RuntimeError("the worker died between the pairs and the frontier")
-
-
-def test_a_pass_that_dies_before_its_frontier_is_written_leaves_the_store_as_it_was() -> None:
-    """The pass is one transaction (E75): the fingerprints it stored and the frontier rows read
-    off them go together or not at all, so no frontier ever describes postings the store lost
-    and no posting sits beside the frontier of the retrieval before it."""
-    ds, settings, calibration, order = _sql_world(1)
-    conn = FakePg()
-    drain(SqlStore(conn, GEN, store_floor=0.0, **LEDGER_KEY), ds, settings, calibration,
-          order[:-4], batch=3)
-    before = conn.snapshot()
-    dying = _DiesAtTheFrontier(conn, GEN, store_floor=0.0, **LEDGER_KEY)
-    work, limits = Work(order), Limits(max_listings=3, max_pairs=10 ** 9, max_component=400)
-    work.cursor = len(order) - 4
-    with pytest.raises(RuntimeError), conn.transaction():
-        run_pass(dying, CohortFacts(ds), work, settings, hand_initialised(), calibration,
-                 limits=limits)
-    assert conn.snapshot() == before
+        assert [p.unmoved for p in passes] == [p.unmoved for p in twin]
+        assert {(lo, hi): sorted(row["probes"]) for (gen, lo, hi), row in conn.pairs.items()
+                if gen == GEN} == {key: sorted(row.probes) for key, row in memory.pairs.items()}
+        unmoved += sum(p.unmoved for p in passes)
+    assert unmoved, "no neighbour was left alone: the comparison compared nothing"

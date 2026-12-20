@@ -79,8 +79,6 @@ class FakePg:
         self.absent_columns: set[str] = set()
         # `autodedup.rt_reject_ledger` (migration 596, E943), keyed as its primary key.
         self.reject_ledger: dict[tuple[str, int, int], dict[str, Any]] = {}
-        # E1002 (migration 784): (generation, listing) -> (stamp, probe, key_token, other_id).
-        self.frontier: dict[tuple[str, int], tuple[str, str, str, int]] = {}
         self.clusters: dict[tuple[str, int], dict[str, Any]] = {}
         self.cluster_members: set[tuple[str, int, int]] = set()
         self.cluster_conflicts: list[dict[str, Any]] = []
@@ -171,7 +169,6 @@ class FakePg:
             "rt_fp": {k: dict(v) for k, v in self.rt_fp.items()},
             "pairs": {k: dict(v) for k, v in self.pairs.items()},
             "reject_ledger": {k: dict(v) for k, v in self.reject_ledger.items()},
-            "frontier": dict(self.frontier),
             "clusters": {k: dict(v) for k, v in self.clusters.items()},
             "cluster_members": set(self.cluster_members),
             "cluster_conflicts": [dict(row) for row in self.cluster_conflicts],
@@ -196,7 +193,6 @@ class FakePg:
         self.rt_fp = state["rt_fp"]
         self.pairs = state["pairs"]
         self.reject_ledger = state["reject_ledger"]
-        self.frontier = state["frontier"]
         self.clusters = state["clusters"]
         self.cluster_members = state["cluster_members"]
         self.cluster_conflicts = state["cluster_conflicts"]
@@ -389,7 +385,6 @@ def _dispatch(db: FakePg, sql: str, p: Mapping[str, Any]) -> list[tuple]:  # noq
             "rt_scope_scan": [row["generation"] for row in db.scope_scans],
             "rt_retire_event": [row["generation"] for row in db.retire_events],
             "rt_reject_ledger": [key[0] for key in db.reject_ledger],
-            "rt_frontier": [key[0] for key in db.frontier],
         }
         return [(name, int(db.table_bytes.get(name, 0)), len(gens),
                  sum(1 for g in gens if g == gen)) for name, gens in held.items()]
@@ -529,18 +524,6 @@ def _dispatch(db: FakePg, sql: str, p: Mapping[str, Any]) -> list[tuple]:  # noq
     if sql == S.RT_FP_DELETE_SQL:
         for listing_id in p["ids"]:
             db.rt_fp.pop((gen, int(listing_id)), None)
-        return []
-    if sql == S.RT_FRONTIER_READ_SQL:
-        return [(int(i), *db.frontier[(gen, int(i))][1:]) for i in p["ids"]
-                if (gen, int(i)) in db.frontier and db.frontier[(gen, int(i))][0] == p["stamp"]]
-    if sql == S.RT_FRONTIER_UPSERT_SQL:
-        for listing_id, probe, token, other in zip(p["ids"], p["probes"], p["tokens"],
-                                                   p["others"]):
-            db.frontier[(gen, int(listing_id))] = (p["stamp"], probe, token, int(other))
-        return []
-    if sql == S.RT_FRONTIER_DELETE_SQL:
-        for listing_id in p["ids"]:
-            db.frontier.pop((gen, int(listing_id)), None)
         return []
     if sql == S.RT_FP_READ_SQL:
         out = []
@@ -935,11 +918,6 @@ def _dispatch(db: FakePg, sql: str, p: Mapping[str, Any]) -> list[tuple]:  # noq
         gone = len(db.scope_scans) - len(keep)
         db.scope_scans[:] = keep
         return [(gone,)]
-    if sql == S.RT_FRESH_FRONTIER_SQL:
-        gone = [key for key in db.frontier if key[0] == gen]
-        for key in gone:
-            db.frontier.pop(key)
-        return [(len(gone),)]
     if sql == S.RT_FRESH_REJECT_LEDGER_SQL:
         gone = [key for key in db.reject_ledger if key[0] == gen]
         for key in gone:

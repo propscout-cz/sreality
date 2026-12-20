@@ -23,7 +23,6 @@ from autodedup.incremental import (
     SET_CAP,
     CellRow,
     FpRow,
-    Frontier,
     PairRow,
     WorkItem,
     key_token,
@@ -62,8 +61,6 @@ class MemoryStore:
         self.postings: dict[tuple[str, str], list[int]] = {}
         self.keys: dict[int, list[tuple[str, str]]] = {}
         self.fp: dict[int, FpRow] = {}
-        # E1002: listing -> (stamp, frontier), as `autodedup.rt_frontier` keeps them.
-        self.frontier: dict[int, tuple[str, Frontier]] = {}
         self.code_ids: dict[str, set[int]] = {}
         self.pairs: dict[tuple[int, int], PairRow] = {}
         self.clusters: dict[int, list[int]] = {}
@@ -127,20 +124,8 @@ class MemoryStore:
                 if not bucket:
                     self.postings.pop(key, None)
 
-    def frontiers(self, stamp: str, ids: Iterable[int]) -> dict[int, Frontier]:
-        return {i: self.frontier[i][1] for i in ids
-                if i in self.frontier and self.frontier[i][0] == stamp}
-
-    def put_frontiers(self, stamp: str, rows: Mapping[int, Frontier | None]) -> None:
-        for listing_id, frontier in rows.items():
-            if frontier is None:
-                self.frontier.pop(listing_id, None)
-            else:
-                self.frontier[listing_id] = (stamp, frontier)
-
     def drop_listing(self, listing_id: int) -> None:
         self._drop_keys(listing_id)
-        self.frontier.pop(listing_id, None)
         held = self.fp.pop(listing_id, None)
         for code in (held.ref_codes if held is not None else ()):
             self.code_ids.get(code, set()).discard(listing_id)

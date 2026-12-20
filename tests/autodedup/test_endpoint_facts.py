@@ -155,13 +155,13 @@ def test_the_narrow_read_reaches_the_full_reads_state_after_every_pass(
     calibration = _calibration(ds, settings)
     order = arrival_order(ds) if order_name == "arrival" else list(reversed(arrival_order(ds)))
     full, narrow = _Engine(order, True), _Engine(order, False)
-    unread = 0
     while not narrow.work.exhausted():
-        _ref, out, asked = _lockstep(full, narrow, ds, settings, calibration, monkeypatch)
-        unread += out.dirty - len(asked)
+        _lockstep(full, narrow, ds, settings, calibration, monkeypatch)
     if world == "quarter":
         return
-    assert unread > 0, "the neighbourhood is re-retrieved without being read"
+    # E1002: a neighbour only new adverts reach is left alone or gains a pair, so a build's
+    # passes may read every listing they retrieve; the disturbances below are changes, whose
+    # neighbourhood is re-retrieved without being read.
 
     # The disturbances E943 pins, each claimed as its feed claims it: a re-price (`trigger`),
     # a body edit that keeps the SimHash, a broker identity, tags arriving; then a re-cut.

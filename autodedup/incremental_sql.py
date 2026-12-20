@@ -43,7 +43,6 @@ select to_regclass('autodedup.fp_key')         is not null
    and to_regclass('autodedup.rt_block_cell')  is not null
    and to_regclass('autodedup.rt_lease')       is not null
    and to_regclass('autodedup.rt_reject_ledger') is not null
-   and to_regclass('autodedup.rt_frontier')    is not null
    and exists (select 1 from pg_attribute
                 where attrelid = to_regclass('autodedup.rt_fp')
                   and attname = 'dd' and not attisdropped)
@@ -802,12 +801,6 @@ select 'rt_reject_ledger',
        count(*)::bigint,
        count(*) filter (where generation = %(generation)s::text)::bigint
   from autodedup.rt_reject_ledger
-union all
-select 'rt_frontier',
-       pg_total_relation_size('autodedup.rt_frontier'::regclass)::bigint,
-       count(*)::bigint,
-       count(*) filter (where generation = %(generation)s::text)::bigint
-  from autodedup.rt_frontier
 """
 
 RT_SETTINGS_MANY_SQL = """
@@ -1055,35 +1048,6 @@ select w.listing_id, f.updated_at,
          on f.generation = %(generation)s::text and f.listing_id = w.listing_id
   left join public.listing_location ll on ll.listing_id = w.listing_id
  order by w.listing_id
-"""
-
-# E1002: where each listing's fan-out cap filled (`incremental.Frontier`), one row a listing
-# whose cap is full, read only under the stamp it was written under (migration 784).
-RT_FRONTIER_READ_SQL = """
-select r.listing_id, r.probe, r.key_token, r.other_id
-  from autodedup.rt_frontier r
- where r.generation = %(generation)s::text
-   and r.stamp = %(stamp)s::text
-   and r.listing_id = any(%(ids)s::bigint[])
-"""
-
-# A row that already says the same is left alone: no dead tuple for an unmoved frontier.
-RT_FRONTIER_UPSERT_SQL = """
-insert into autodedup.rt_frontier (generation, listing_id, stamp, probe, key_token, other_id)
-select %(generation)s::text, w.listing_id, %(stamp)s::text, w.probe, w.key_token, w.other_id
-  from unnest(%(ids)s::bigint[], %(probes)s::text[], %(tokens)s::text[], %(others)s::bigint[])
-       as w(listing_id, probe, key_token, other_id)
-    on conflict (generation, listing_id) do update
-   set stamp = excluded.stamp, probe = excluded.probe, key_token = excluded.key_token,
-       other_id = excluded.other_id
- where (rt_frontier.stamp, rt_frontier.probe, rt_frontier.key_token, rt_frontier.other_id)
-       is distinct from (excluded.stamp, excluded.probe, excluded.key_token, excluded.other_id)
-"""
-
-RT_FRONTIER_DELETE_SQL = """
-delete from autodedup.rt_frontier
- where generation = %(generation)s::text
-   and listing_id = any(%(ids)s::bigint[])
 """
 
 RT_FP_DELETE_SQL = """
@@ -1725,15 +1689,6 @@ select count(*)::bigint from gone
 RT_FRESH_RETIRE_EVENT_SQL = """
 with gone as (
     delete from autodedup.rt_retire_event
-     where generation = %(generation)s::text
- returning 1
-)
-select count(*)::bigint from gone
-"""
-
-RT_FRESH_FRONTIER_SQL = """
-with gone as (
-    delete from autodedup.rt_frontier
      where generation = %(generation)s::text
  returning 1
 )

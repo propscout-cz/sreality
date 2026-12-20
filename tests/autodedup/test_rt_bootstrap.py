@@ -116,7 +116,7 @@ def test_the_reset_empties_this_generation_and_nothing_else() -> None:
     assert deleted == {"pairs": 1, "cluster_members": 2, "cluster_conflicts": 1,
                        "clusters": 1, "rt_fp": 2, "fp_key": 1, "rt_block_cell": 1,
                        "rt_scope_ids": 1, "rt_scope_scan": 1, "rt_retire_event": 1,
-                       "rt_reject_ledger": 1, "rt_frontier": 0, "scan_cursor": len(RESET_CURSORS),
+                       "rt_reject_ledger": 1, "scan_cursor": len(RESET_CURSORS),
                        "settings": 2}
     assert set(db.settings) >= {"rt_engine:other"} and f"rt_redecide:{GEN}" not in db.settings
     assert not [key for key in db.pairs if key[0] == GEN]

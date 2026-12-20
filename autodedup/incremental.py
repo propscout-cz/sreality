@@ -662,8 +662,6 @@ class Store(Protocol):
     def drop_listing(self, listing_id: int) -> None: ...
     def keys_many(self, ids: Iterable[int]) -> dict[int, list[tuple[str, str]]]: ...
     def rows(self, ids: Iterable[int]) -> dict[int, FpRow]: ...
-    def frontiers(self, stamp: str, ids: Iterable[int]) -> dict[int, Frontier]: ...
-    def put_frontiers(self, stamp: str, rows: Mapping[int, Frontier | None]) -> None: ...
     def code_carriers(self, codes: Sequence[str]
                       ) -> dict[str, list[tuple[str | None, float | None]]]: ...
     def known(self, ids: Iterable[int]) -> set[int]: ...
@@ -742,7 +740,6 @@ def retrieve(
     guards: Mapping[int, GuardRow],
     settings: Settings,
     vetoed: dict[tuple[int, int], str],
-    mark: list[Frontier] | None = None,
 ) -> dict[int, set[str]]:
     """`BlockIndex.candidates` over SQL postings — the same order, the same cap, the same guards.
 
@@ -753,7 +750,7 @@ def retrieve(
     asserts this against `BlockIndex.candidates` over the whole cohort rather than trusting the
     restatement."""
     return _fill(fp.listing_id, fp, keyer.probe_keys(fp), keyer, store, guards, settings,
-                 vetoed, mark=mark) or {}
+                 vetoed) or {}
 
 
 def retrieve_posted(
@@ -764,7 +761,6 @@ def retrieve_posted(
     guards: Mapping[int, GuardRow],
     settings: Settings,
     vetoed: dict[tuple[int, int], str],
-    mark: list[Frontier] | None = None,
 ) -> dict[int, set[str]] | None:
     """`retrieve` for a listing whose facts the pass does not read (E960): its keys as the store
     posts them and its guard columns as its row keeps them. None when its `phash` bands came
@@ -775,7 +771,7 @@ def retrieve_posted(
     keys = keyer.probe_keys_of(posted)
     bands = [band_of(token) for probe, token in keys if probe == "phash"]
     return _fill(side.listing_id, side, keys, keyer, store, guards, settings, vetoed,
-                 loose="phash" if len(bands) != len(set(bands)) else None, mark=mark)
+                 loose="phash" if len(bands) != len(set(bands)) else None)
 
 
 def _fill(
@@ -788,7 +784,6 @@ def _fill(
     settings: Settings,
     vetoed: dict[tuple[int, int], str],
     loose: str | None = None,
-    mark: list[Frontier] | None = None,
 ) -> dict[int, set[str]] | None:
     # `index.probes` is `PROBE_PRIORITY`, plus E300's town and E936's quarter probes last when
     # the row asks for them.
@@ -858,8 +853,6 @@ def _fill(
                     continue
                 if not in_exemption_window(side, row, settings):
                     out[other] = {probe}
-                    if mark is not None and len(out) == cap:
-                        mark.append((probe, token, other))
                 elif (gallery_window_only(side, row, settings)
                       and probe not in WINDOW_KEY_PROBES):
                     if window_key_still_possible(probe, probes):
@@ -884,12 +877,6 @@ def _fill(
     for other in confirmed[:seats]:
         out[other] = window[other]
     return out
-
-
-# E1002: where a listing's fan-out cap filled — the probe, the key and the candidate that took
-# its last base slot. A listing first met after that place is not retrieved, and one whose cap
-# never filled has no frontier.
-Frontier = tuple[str, str, int]
 
 
 def probers(keyer: Keyer, keys: Iterable[tuple[str, str]]) -> set[tuple[str, str]]:
@@ -917,59 +904,24 @@ def neighbourhood(
     return out
 
 
-def _fill_place(probes: Sequence[str], probe_keys: Sequence[tuple[str, str]]
-                ) -> dict[tuple[str, str], tuple[int, int]]:
-    """Where each of a listing's probe keys stands in its fill order: the probe's priority,
-    then the key's place among that probe's keys."""
-    seen: dict[str, int] = {}
-    place: dict[tuple[str, str], tuple[int, int]] = {}
-    for probe, token in probe_keys:
-        if (probe, token) not in place:
-            place[(probe, token)] = (probes.index(probe), seen.get(probe, 0))
-        seen[probe] = seen.get(probe, 0) + 1
-    return place
-
-
-def unmoved_by_arrivals(
+def unreached_by_arrivals(
     guard: GuardRow,
     posted: Iterable[tuple[str, str]],
-    frontier: Frontier,
     arrivals: Mapping[tuple[str, str], Sequence[int]],
     arrival_guards: Mapping[int, GuardRow],
     keyer: Keyer,
     settings: Settings,
 ) -> bool:
-    """E1002: whether the retrieval of a listing whose cap is full provably stays what it was
-    when every change under the keys it probes is a NEW listing (`arrivals`: posted key ->
-    the new listings under it). A new listing moves a full retrieval only by taking a base
-    slot ahead of the frontier: one the rule floor refuses, one only an area exemption admits
-    (a full cap leaves the window no seat) or one first met after the frontier does not. The
-    photo probe of a listing with two anchors or more has no known band order, so an arrival
-    met inside the frontier's own photo probe is not judged here."""
-    probes = keyer.index.probes
-    keys = keyer.probe_keys_of(posted)
-    place = _fill_place(probes, keys)
-    edge = place.get((frontier[0], frontier[1]))
-    if edge is None:
-        return False
-    bands = [band_of(token) for probe, token in keys if probe == "phash"]
-    loose = len(bands) != len(set(bands))
-    first: dict[int, tuple[int, int]] = {}
-    for key, at in place.items():
+    """E1002: whether the retrieval of a listing provably stays what it was when every change
+    under the keys it probes is a NEW listing (`arrivals`: posted key -> the new listings under
+    it). `_fill` passes over a candidate the rule floor refuses wherever it meets it, full cap
+    or not, so a listing every one of whose arrivals `pair_veto` refuses fills exactly as before."""
+    for key in keyer.probe_keys_of(posted):
         if keyer.is_exploded(key[0], key[1]):
             continue
         for other in arrivals.get(key, ()):
-            if other not in first or at < first[other]:
-                first[other] = at
-    for other, at in first.items():
-        row = arrival_guards[other]
-        if pair_veto(guard, row, settings) is not None or in_exemption_window(guard, row,
-                                                                              settings):
-            continue
-        if at[0] == edge[0] and loose and frontier[0] == "phash":
-            return False
-        if (*at, other) < (*edge, frontier[2]):
-            return False
+            if pair_veto(guard, arrival_guards[other], settings) is None:
+                return False
     return True
 
 
@@ -1228,15 +1180,6 @@ def source_digest(root: Path, modules: Sequence[str]) -> str:
 
 # Read once, at import: the code a running process decides with cannot change under it.
 DECISION_SOURCE_DIGEST: str = source_digest(Path(__file__).resolve().parent, DECISION_MODULES)
-
-
-def frontier_stamp(settings: Settings, model: LogisticModel, calibration: Calibration) -> str:
-    """What a stored frontier was read under: the decision code, the settings and the
-    calibration (its exploded keys and price deciles order every fill). One read under
-    another stamp answers nothing."""
-    return hashlib.sha256(
-        f"{engine_digest(settings, model)}:{calibration.digest()}".encode("utf-8")
-    ).hexdigest()[:16]
 
 
 def engine_digest(settings: Settings, model: LogisticModel) -> str:
@@ -1644,27 +1587,21 @@ def run_pass(
     clock = time.perf_counter()
     dirty = set(changed) | neighbourhood(keyer, view, set(touched_keys))
     dirty &= view.known(dirty)
-    # E1002: a neighbour no changed or departed listing reaches, whose cap is full and whose
-    # frontier every arrival stands behind, keeps its retrieval: it is not recomputed, its
-    # stored pairs are not read, and the arrival's own retrieval decides their pair.
-    stamp = frontier_stamp(settings, model, calibration)
+    # E1002: a neighbour no changed or departed listing reaches, and every arrival under whose
+    # keys the rule floor refuses, keeps its retrieval: it is not recomputed and its stored
+    # pairs are not read.
     maybe = sorted(dirty - changed - neighbourhood(keyer, view, set(moved_keys))) if arrivals else []
-    held = view.frontiers(stamp, maybe)
-    if held:
-        arrival_guards = {i: guard_row(working.fps[i])
-                          for ids in arrivals.values() for i in ids}
-        for start in range(0, len(maybe), KEY_CHUNK):
-            _in_time(deadline, stopping)
-            chunk = [i for i in maybe[start:start + KEY_CHUNK] if i in held]
-            posted_keys = view.keys_many(chunk)
-            for listing_id, row in view.rows(chunk).items():
-                if unmoved_by_arrivals(row.guard, posted_keys.get(listing_id, ()),
-                                       held[listing_id], arrivals, arrival_guards, keyer,
-                                       settings):
-                    dirty.discard(listing_id)
-                    result.unmoved += 1
+    arrival_guards = {i: guard_row(working.fps[i]) for ids in arrivals.values() for i in ids}
+    for start in range(0, len(maybe), KEY_CHUNK):
+        _in_time(deadline, stopping)
+        chunk = maybe[start:start + KEY_CHUNK]
+        posted_keys = view.keys_many(chunk)
+        for listing_id, row in view.rows(chunk).items():
+            if unreached_by_arrivals(row.guard, posted_keys.get(listing_id, ()), arrivals,
+                                     arrival_guards, keyer, settings):
+                dirty.discard(listing_id)
+                result.unmoved += 1
     result.dirty = len(dirty)
-    frontiers: dict[int, Frontier | None] = {}
 
     # --- 3. retrieval for every dirty listing, against the CURRENT corpus ------------------
     # A slice of `KEY_CHUNK` dirty listings at a time (E960): its posted keys, postings and
@@ -1697,31 +1634,24 @@ def run_pass(
             lookup.cache.update({i: row.guard for i, row in fetched.items()})
             for listing_id in chunk:
                 fp = working.fps.get(listing_id)
-                mark: list[Frontier] = []
                 if fp is not None:
-                    into[listing_id] = retrieve(fp, keyer, view, lookup, settings, vetoed,
-                                                mark)
-                    frontiers[listing_id] = mark[0] if mark else None
+                    into[listing_id] = retrieve(fp, keyer, view, lookup, settings, vetoed)
                     continue
                 guard = lookup.cache.get(listing_id)
                 if guard is None:
                     continue
                 found = retrieve_posted(guard, posted.get(listing_id, ()), keyer, view,
-                                        lookup, settings, vetoed, mark)
+                                        lookup, settings, vetoed)
                 if found is None:
                     unordered.append(listing_id)
                 else:
                     into[listing_id] = found
-                    frontiers[listing_id] = mark[0] if mark else None
         if unordered:
             working.ensure(unordered, reason="order")
             for listing_id in unordered:
                 fp = working.fps.get(listing_id)
                 if fp is not None:
-                    mark = []
-                    into[listing_id] = retrieve(fp, keyer, view, lookup, settings, vetoed,
-                                                mark)
-                    frontiers[listing_id] = mark[0] if mark else None
+                    into[listing_id] = retrieve(fp, keyer, view, lookup, settings, vetoed)
 
     fill(dirty, cand)
     cand = {listing_id: cand[listing_id] for listing_id in sorted(cand)}
@@ -1826,8 +1756,6 @@ def run_pass(
         view.fp[listing_id] = replace(
             view.fp[listing_id], evidence=evidence_of(working.images.get(listing_id, ())))
     view.apply()
-    # Written only now: a refused pass leaves no frontier read off postings it never stored.
-    store.put_frontiers(stamp, frontiers)
     dropped = [key for key in stored if key not in wanted]
     if dropped:
         store.delete_pairs(dropped)

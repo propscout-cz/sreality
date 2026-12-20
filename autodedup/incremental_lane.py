@@ -90,7 +90,6 @@ from autodedup.incremental import (
     Evidence,
     EvidenceHold,
     FpRow,
-    Frontier,
     GuardRow,
     Limits,
     PairRow,
@@ -146,9 +145,6 @@ from autodedup.incremental_sql import (
     RT_EVIDENCE_RELEASE_SQL,
     RT_FP_COUNT_SQL,
     RT_FP_DELETE_SQL,
-    RT_FRONTIER_DELETE_SQL,
-    RT_FRONTIER_READ_SQL,
-    RT_FRONTIER_UPSERT_SQL,
     RT_FP_HELD_SQL,
     RT_FRESH_BLOCK_CELL_SQL,
     RT_FRESH_CLUSTER_CONFLICTS_SQL,
@@ -156,7 +152,6 @@ from autodedup.incremental_sql import (
     RT_FRESH_CLUSTERS_SQL,
     RT_FRESH_CURSORS_SQL,
     RT_FRESH_FP_KEY_SQL,
-    RT_FRESH_FRONTIER_SQL,
     RT_FRESH_SETTINGS_SQL,
     RT_FRESH_PAIRS_SQL,
     RT_FRESH_REJECT_LEDGER_SQL,
@@ -848,31 +843,9 @@ class SqlStore:
         self._fp[int(listing_id)] = None
         self._run(RT_KEY_DELETE_SQL, {"generation": self.generation, "ids": [int(listing_id)]})
         self._run(RT_FP_DELETE_SQL, {"generation": self.generation, "ids": [int(listing_id)]})
-        self._run(RT_FRONTIER_DELETE_SQL,
-                  {"generation": self.generation, "ids": [int(listing_id)]})
         self._run(RT_SCOPE_IDS_DELETE_SQL,
                   {"generation": self.generation, "ids": [int(listing_id)]})
         self._lookups.clear()
-
-    def frontiers(self, stamp: str, ids: Iterable[int]) -> dict[int, Frontier]:
-        wanted = sorted({int(i) for i in ids})
-        if not wanted:
-            return {}
-        return {int(row[0]): (str(row[1]), str(row[2]), int(row[3]))
-                for row in self._query(RT_FRONTIER_READ_SQL, {
-                    "generation": self.generation, "stamp": stamp, "ids": wanted})}
-
-    def put_frontiers(self, stamp: str, rows: Mapping[int, Frontier | None]) -> None:
-        full = sorted(int(i) for i, frontier in rows.items() if frontier is not None)
-        gone = sorted(int(i) for i, frontier in rows.items() if frontier is None)
-        if gone:
-            self._run(RT_FRONTIER_DELETE_SQL, {"generation": self.generation, "ids": gone})
-        if full:
-            self._run(RT_FRONTIER_UPSERT_SQL, {
-                "generation": self.generation, "stamp": stamp, "ids": full,
-                "probes": [rows[i][0] for i in full],  # type: ignore[index]
-                "tokens": [rows[i][1] for i in full],  # type: ignore[index]
-                "others": [int(rows[i][2]) for i in full]})  # type: ignore[index]
 
     def keys_many(self, ids: Iterable[int]) -> dict[int, list[tuple[str, str]]]:
         self._barrier()
@@ -2855,7 +2828,6 @@ RESET_TABLES: tuple[tuple[str, str], ...] = (
     ("rt_scope_scan", RT_FRESH_SCOPE_SCAN_SQL),
     ("rt_retire_event", RT_FRESH_RETIRE_EVENT_SQL),
     ("rt_reject_ledger", RT_FRESH_REJECT_LEDGER_SQL),
-    ("rt_frontier", RT_FRESH_FRONTIER_SQL),
 )
 
 
