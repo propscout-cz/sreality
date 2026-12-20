@@ -802,6 +802,12 @@ select 'rt_reject_ledger',
        count(*)::bigint,
        count(*) filter (where generation = %(generation)s::text)::bigint
   from autodedup.rt_reject_ledger
+union all
+select 'rt_frontier',
+       pg_total_relation_size('autodedup.rt_frontier'::regclass)::bigint,
+       count(*)::bigint,
+       count(*) filter (where generation = %(generation)s::text)::bigint
+  from autodedup.rt_frontier
 """
 
 RT_SETTINGS_MANY_SQL = """
