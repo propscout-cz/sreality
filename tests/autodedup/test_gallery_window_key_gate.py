@@ -253,6 +253,22 @@ def test_a_text_key_that_confirms_ahead_of_a_loose_photo_run_is_seen() -> None:
     assert reads == {frozenset({w, n1}), frozenset({w, n2})}
 
 
+def test_a_candidate_first_met_after_the_last_key_probe_takes_no_place() -> None:
+    """U is first met under the broker probe, which fills after the text probe: no key can
+    reach it any more, so it is `unreached` and stays out when a later probe meets it again,
+    with every seat free. K, which the text key reaches, is seated. Off, U is seated (w34)."""
+    k, u = 2, 3
+    rows = {SUBJECT: GuardRow(SUBJECT, "byt", "prodej", 60.0, "2+kk", 3, "sreality", None),
+            **{i: GuardRow(i, "byt", "prodej", 70.0, "2+kk", 3, "idnes", None) for i in (k, u)}}
+    keys = [("text", "t"), ("broker", "b"), ("town", "z")]
+    postings = {("text", "t"): [k], ("broker", "b"): [u], ("town", "z"): [u, k]}
+    assert _gated_fill(keys, postings, rows, 60, None) == {k}
+    probes = [probe for probe, _token in keys]
+    off = _fill(SUBJECT, rows[SUBJECT], keys, _Keyer(probes), _Store(postings), rows,
+                cfg(60, DIAL, BASIS), {}, loose=None)
+    assert set(off) == {k, u}
+
+
 def test_the_gated_fill_is_w34_s_over_the_candidates_a_key_reaches() -> None:
     """E1001's meaning, over random small worlds of base, gallery and realitymix basis
     candidates: the gated fill seats what the w34 fill seats once every gallery candidate

@@ -1,5 +1,7 @@
 # Hand-read: the merge pairs the gated gallery window adds (2026-11-27)
 
+> Dated record. `w36` and its dial `gallery_window_photo_key` named below were never seeded; `w37` (`gallery_window_key_gate`, PROGRAM.md E1001) replaces them and keeps all 236 pairs, these 224 among them.
+
 Read by sreality-04 for PR E1000 (`gallery_window_photo_key`). The set: every merge-zone pair of the nine-block replay under `w36` that `w34a` (w34 without `area_veto_gallery_exempt`) does not hold: 224 pairs. Facts read for each pair, from the 2026-11-25 cohort exports: source, layout, area, price, floor, total floors, order code, street, the first 150 characters of the body. By construction every pair shares at least 80 % of its photographs and one price within 2 % (the gallery exemption's test at decision time).
 
 **Verdict: 224 SAME, 0 DIFF, 0 UNSURE.**
