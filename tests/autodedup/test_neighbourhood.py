@@ -568,3 +568,79 @@ def test_a_pair_only_the_clean_side_holds_is_decided_again_when_the_other_sides_
     fresh = MemoryStore()
     drain(fresh, after, settings, calibration, [(i, False) for i in (a, c, x)], 500)
     assert _state(store) == _state(fresh)
+
+
+def _rows(conn: FakePg) -> dict:
+    return {key: (row["zone"], row["score"], sorted(row["probes"]), row["from_lo"],
+                  row["from_hi"]) for key, row in conn.pairs.items()}
+
+
+def _ledger(conn: FakePg) -> dict:
+    return {key: (row["dd_lo"], row["dd_hi"]) for key, row in conn.reject_ledger.items()}
+
+
+def test_on_a_store_that_evicts_its_rejects_a_standing_advert_owes_no_pair(
+        monkeypatch: pytest.MonkeyPatch) -> None:
+    """Production keeps a pair decided below `store_floor` only in the reject ledger. A pair
+    only the OTHER side's retrieval holds (the cap is per advert) is then in no stored row, so
+    a standing advert finds it through the ledger. Drained through `SqlStore` at the
+    production floor with caps of one to three and exploded keys; then three rounds of flips,
+    re-prices and photographs that arrive. An advert's facts move when it is
+    claimed, so after EVERY pass the pair rows with their directions, the ledger and the groups
+    are the ones reached with the rule off, and the rows and groups those of a fresh drain."""
+    stood = witnessed = evicted = stored = 0
+    for seed in range(60):
+        rng = random.Random(seed)
+        listings, images = world(rng, 12, 24)
+        ids = sorted(listings)
+        settings = replace(tight(rng, seed), max_candidates_per_listing=rng.randint(1, 3),
+                           store_floor=0.02)
+        calibration = _calibration(dataset(listings, images), settings)
+        rounds = [(listings, images, rng.sample(ids, len(ids)))]
+        for step in range(1, 4):
+            listings, images = dict(listings), dict(images)
+            moved = rng.sample(ids, 5)
+            for i in moved:
+                listings[i] = replace(
+                    listings[i], is_active=rng.random() < 0.5,
+                    price=rng.choice([listings[rng.choice(ids)].price,
+                                      (listings[i].price or 0.0) + 500.0]))
+                if rng.random() < 0.4:
+                    images[i] = [Image(listing_id=i, image_id=i * 10 + seq + 3 * step, seq=seq,
+                                       phash=None, pop=1) for seq in range(3)]
+            rounds.append((listings, images, moved + rng.sample(ids, 2)))
+        conns = FakePg(), FakePg()
+        batch = rng.choice([1, 3, 5])
+        limits = Limits(max_listings=batch, max_pairs=10 ** 9, max_component=400)
+        seen: tuple[dict[int, Listing], dict[int, list[Image]]] = ({}, {})
+
+        def drained(conn: FakePg, work: Work, limits: Limits = limits) -> Any:
+            conn.now += timedelta(seconds=60)
+            return run_pass(SqlStore(conn, GEN, store_floor=0.02, **LEDGER_KEY),
+                            CohortFacts(dataset(*seen)), work, settings, hand_initialised(),
+                            calibration, limits=limits, generation=GEN)
+
+        for listings, images, claim in rounds:
+            works = [Work([(i, False) for i in claim]) for _ in conns]
+            while not works[0].exhausted():
+                for item in works[0].claim(batch):
+                    seen[0][item.listing_id] = listings[item.listing_id]
+                    seen[1][item.listing_id] = images[item.listing_id]
+                out = drained(conns[0], works[0])
+                with monkeypatch.context() as patch:
+                    patch.setattr(incremental, "stands", lambda *a, **k: False)
+                    drained(conns[1], works[1])
+                stood += out.stood
+                witnessed += out.witnessed
+                on, off = conns
+                assert _rows(on) == _rows(off), seed
+                assert _ledger(on) == _ledger(off), seed
+                assert on.cluster_members == off.cluster_members, seed
+                fresh = FakePg()
+                drained(fresh, Work([(i, False) for i in sorted(seen[0])]),
+                        Limits(max_listings=500, max_pairs=10 ** 9, max_component=400))
+                assert _rows(on) == _rows(fresh), seed
+                assert on.cluster_members == fresh.cluster_members, seed
+        evicted += len(conns[0].reject_ledger)
+        stored += len(conns[0].pairs)
+    assert stood > 300 and witnessed > 0 and evicted > 100 and stored > 100

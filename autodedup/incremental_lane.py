@@ -187,6 +187,7 @@ from autodedup.incremental_sql import (
     RT_PAIRS_TOUCHING_SQL,
     RT_PAIRS_WITHIN_SQL,
     RT_REJECT_LEDGER_DELETE_SQL,
+    RT_REJECT_LEDGER_HELD_SQL,
     RT_REJECT_LEDGER_LOOKUP_SQL,
     RT_REJECT_LEDGER_SALVAGE_SQL,
     RT_REJECT_LEDGER_UPSERT_SQL,
@@ -1066,6 +1067,16 @@ class SqlStore:
                     "generation": self.generation,
                     "los": [key[0] for key in chunk], "his": [key[1] for key in chunk],
                     "dd_los": [key[2] for key in chunk], "dd_his": [key[3] for key in chunk]}))
+        return out
+
+    def ledgered(self, keys: Sequence[tuple[int, int]]) -> set[tuple[int, int]]:
+        out: set[tuple[int, int]] = set()
+        for start in range(0, len(keys), LEDGER_CHUNK):
+            chunk = keys[start:start + LEDGER_CHUNK]
+            out.update((int(row[0]), int(row[1])) for row in self._query(
+                RT_REJECT_LEDGER_HELD_SQL, {
+                    "generation": self.generation,
+                    "los": [key[0] for key in chunk], "his": [key[1] for key in chunk]}))
         return out
 
     def delete_pairs(self, keys: Sequence[tuple[int, int]]) -> None:

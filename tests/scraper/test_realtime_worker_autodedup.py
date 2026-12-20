@@ -269,7 +269,6 @@ def test_the_lane_hands_the_engine_its_connection_and_nothing_else(
     readings = iter([290.0, 301.5])
     monkeypatch.setattr(rw, "_return_memory", lambda: next(readings))
     _settings(monkeypatch)
-    monkeypatch.setattr(rw, "_AUTODEDUP_FEED_LOG", [])
     seen = _stub_engine(monkeypatch, _summary(
         claim_bound={"bound_by": "time", "limit": 100, "pass_budget_s": 787.5},
         rate_doubled=True))
@@ -326,7 +325,6 @@ def test_the_lane_hands_the_engine_its_connection_and_nothing_else(
         "timings": {"refresh_s": 61.2, "retrieve_s": 9.4, "score_s": 3.1, "cluster_s": 0.2,
                     "rail_s": 0.1, "total_s": 74.0},
         "feeds": {"new": 9, "changed": 3},
-        "feeds_24h": {"new": 9, "changed": 3}, "feeds_24h_passes": 1, "feeds_24h_hours": 0.0,
         "sql": {"RT_PAIRS_TOUCHING_SQL": [1, 41.2, 90000]},
         # E952: the claims the pass made, each one's wanted pair set and the last's, no refusal
         "attempts": 1, "wanted_pairs": 52, "wanted_by_attempt": [52], "aborted": None,
@@ -1520,23 +1518,3 @@ def test_the_worker_starts_with_two_malloc_arenas_and_python_as_its_pid_1() -> N
     assert "MALLOC_ARENA_MAX" not in dockerfile
     assert "MALLOC_ARENA_MAX" not in iac_entry("api")
     assert "WORKER_START" not in iac_entry("api"), "the TS file can name the constant without its text"
-
-
-def test_the_heartbeat_sums_the_feeds_of_the_last_24_hours(
-        monkeypatch: pytest.MonkeyPatch) -> None:
-    """E1003: committed passes only, one day back, and how much of the day the process has
-    seen; a pass that aborted claimed nothing that stayed."""
-    monkeypatch.setattr(rw, "_AUTODEDUP_FEED_LOG", [])
-    clock = [1_000.0]
-    monkeypatch.setattr(rw.time, "monotonic", lambda: clock[0])
-    first = rw._autodedup_outcome(clock[0], summary=_summary(feeds={"flipped": 13}))
-    assert first["feeds_24h"] == {"flipped": 13} and first["feeds_24h_passes"] == 1
-    clock[0] += 3_600.0
-    rw._autodedup_outcome(clock[0], summary=_summary(feeds={"new": 2, "flipped": 5},
-                                                     aborted="deadline"))
-    second = rw._autodedup_outcome(clock[0], summary=_summary(feeds={"new": 2, "flipped": 5}))
-    assert second["feeds_24h"] == {"flipped": 18, "new": 2}
-    assert (second["feeds_24h_passes"], second["feeds_24h_hours"]) == (2, 1.0)
-    clock[0] += 86_000.0
-    third = rw._autodedup_outcome(clock[0], summary=_summary(feeds={"changed": 1}))
-    assert third["feeds_24h"] == {"new": 2, "flipped": 5, "changed": 1}

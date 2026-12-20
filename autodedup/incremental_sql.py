@@ -1335,6 +1335,17 @@ select l.listing_lo, l.listing_hi
    and l.decided_at >= greatest(a.updated_at, b.updated_at)
 """
 
+# E1003: which of these pairs the ledger holds at all, whatever digests it was decided on: a
+# pair some retrieval once wanted and no row in `pairs` names. One primary-key probe a pair.
+RT_REJECT_LEDGER_HELD_SQL = """
+select l.listing_lo, l.listing_hi
+  from unnest(%(los)s::bigint[], %(his)s::bigint[]) as k(lo, hi)
+  join autodedup.rt_reject_ledger l
+    on l.generation = %(generation)s::text
+   and l.listing_lo = k.lo
+   and l.listing_hi = k.hi
+"""
+
 # At most one row a pair: a re-decision overwrites it, so nothing ever prunes the table.
 RT_REJECT_LEDGER_UPSERT_SQL = """
 insert into autodedup.rt_reject_ledger (

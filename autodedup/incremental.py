@@ -675,6 +675,7 @@ class Store(Protocol):
     def upsert_pairs(self, rows: Sequence[PairRow]) -> int: ...
     def delete_pairs(self, keys: Sequence[tuple[int, int]]) -> None: ...
     def rejected(self, keys: Sequence[tuple[int, int, str, str]]) -> set[tuple[int, int]]: ...
+    def ledgered(self, keys: Sequence[tuple[int, int]]) -> set[tuple[int, int]]: ...
     def clusters_touching(self, members: Iterable[int]) -> dict[int, list[int]]: ...
     def write_clusters(self, drop_keys: Sequence[int], rows: Sequence[dict[str, Any]],
                        conflicts: Sequence[dict[str, Any]]) -> None: ...
@@ -929,6 +930,16 @@ def unreached_by_arrivals(
     return True
 
 
+def stands(old: FpRow, guard: GuardRow, cut: str) -> bool:
+    """E1003: whether a changed listing stands where it stood in every neighbour's retrieval,
+    which reads its postings and its guard row and nothing else of it. Under the keys it keeps,
+    with the row it had, only the keys it gained or lost can move a neighbour (a flip, a
+    re-price inside its decile and a body edit the SimHash keeps move none). Only a row this
+    engine and this calibration stamped: the first claim after a deploy recomputes the
+    neighbours once, as before."""
+    return old.cut == cut and old.guard == guard
+
+
 # -------------------------------------------------------------------------------- the pass
 
 
@@ -983,6 +994,15 @@ class PassResult:
     dirty: int = 0
     # E1002: the neighbours whose retrieval the pass proved unmoved and did not recompute.
     unmoved: int = 0
+    # E1003: the changed listings that stood where they stood, and the neighbours whose
+    # retrieval was read for one pair of theirs (`witnessed`).
+    stood: int = 0
+    witnessed: int = 0
+    # E1003: the pairs asked of the reject ledger and the ones it held; the wanted pairs no
+    # row was written for because one side's facts could not be read.
+    ledger_probed: int = 0
+    ledger_held: int = 0
+    undecided: int = 0
     pairs_scored: int = 0
     pairs_written: int = 0
     pairs_deleted: int = 0
@@ -1042,6 +1062,11 @@ class PassResult:
                 "claimed": len(self.claimed),
                 "dirty": self.dirty,
                 "unmoved": self.unmoved,
+                "stood": self.stood,
+                "witnessed": self.witnessed,
+                "ledger_probed": self.ledger_probed,
+                "ledger_held": self.ledger_held,
+                "undecided": self.undecided,
                 "pairs_scored": self.pairs_scored,
                 "pairs_written": self.pairs_written,
                 "pairs_deleted": self.pairs_deleted,
@@ -1510,6 +1535,8 @@ def run_pass(
     # through them may be proved unmoved; every other touched key is a change or a departure.
     arrivals: dict[tuple[str, str], list[int]] = {}
     moved_keys: list[tuple[str, str]] = []
+    # E1003: the changed listings that stand where they stood, with the keys they keep.
+    standing: dict[int, list[tuple[str, str]]] = {}
     touched_blocks: set[str] = set()
     # E960: the decision digests of the listings the pass read whose row does not carry them
     # yet, written once the budget has agreed.
@@ -1586,15 +1613,11 @@ def run_pass(
             touched_keys.extend(new_keys)
             for key in new_keys:
                 arrivals.setdefault(key, []).append(listing_id)
-        elif old.cut == cut and old.guard == guard_row(fp):
-            # E1003: a neighbour's retrieval reads this listing's postings and its guard row.
-            # Under the keys it keeps, with the row it had, it stands where it stood: only the
-            # keys it gained or lost can move a neighbour (a flip, a re-price inside its decile
-            # and a body edit the SimHash keeps move none). Its own pairs are re-decided off
-            # its digest, whichever side retrieves them.
+        elif stands(old, guard_row(fp), cut):
             moved = sorted(set(old_keys) ^ set(new_keys))
             touched_keys.extend(moved)
             moved_keys.extend(moved)
+            standing[listing_id] = sorted(set(old_keys) & set(new_keys))
         else:
             touched_keys.extend(old_keys)
             touched_keys.extend(new_keys)
@@ -1636,6 +1659,7 @@ def run_pass(
             elif listing_id in posted_keys:
                 checked_keys[listing_id] = posted_keys[listing_id]
     result.dirty = len(dirty)
+    result.stood = len(standing)
 
     # --- 3. retrieval for every dirty listing, against the CURRENT corpus ------------------
     # A slice of `KEY_CHUNK` dirty listings at a time (E960): its posted keys, postings and
@@ -1743,6 +1767,50 @@ def run_pass(
             else:
                 wanted[(lo, hi)]["probes"] = set(kept)
 
+    # E1003: a standing listing is retrieved alone, so a pair only the OTHER side's retrieval
+    # holds is found off the store: a stored row keeps that side's direction (above); a pair
+    # decided below `store_floor` holds no row, and the reject ledger names it. Every listing
+    # that probes a key the standing one keeps is asked for in the ledger, and the retrieval of
+    # the ones it names is read for that one pair (a witness: nothing else of theirs moved).
+    witness: dict[int, dict[int, set[str]]] = {}
+    if standing:
+        reach = view.lookup_many(sorted({key for keys in standing.values()
+                                         for key in probers(keyer, keys)}))
+        asked_of: set[tuple[int, int]] = set()
+        for listing_id, keys in standing.items():
+            for key in probers(keyer, keys):
+                for other in reach.get(key, ()):
+                    pair = (listing_id, other) if listing_id < other else (other, listing_id)
+                    if other != listing_id and other not in cand and pair not in stored:
+                        asked_of.add(pair)
+        asked_of -= set(wanted)
+        held = sorted(store.ledgered(sorted(asked_of)))
+        result.ledger_probed, result.ledger_held = len(asked_of), len(held)
+        fill({side for pair in held for side in pair if side not in cand}, witness)
+        for lo, hi in held:
+            clean = hi if lo in cand else lo
+            probes = witness.get(clean, {}).get(lo if clean == hi else hi)
+            if probes is not None:
+                wanted[(lo, hi)] = {"probes": set(probes), "from_lo": clean == lo,
+                                    "from_hi": clean == hi}
+
+    def directed(rows: list[PairRow]) -> list[PairRow]:
+        """E1003: a pair a standing listing retrieves, that held no row and is now stored, is
+        written with the other side's direction too, read off that side's retrieval."""
+        owed = [(row, side, other) for row in rows if (row.lo, row.hi) not in stored
+                for side, other, known in ((row.lo, row.hi, row.from_hi),
+                                           (row.hi, row.lo, row.from_lo))
+                if side in standing and other not in cand and not known
+                and storable({"zone": row.zone, "score": row.score, "evidence": row.evidence},
+                             settings.store_floor)]
+        fill({other for _row, _side, other in owed if other not in witness}, witness)
+        for row, side, other in owed:
+            probes = witness.get(other, {}).get(side)
+            if probes is not None:
+                row.probes = sorted(set(row.probes) | probes)
+                row.from_lo, row.from_hi = row.from_lo or other == row.lo, row.from_hi or other == row.hi
+        return rows
+
     result.wanted_pairs = len(wanted)
 
     # --- 5. score what is new or stale -----------------------------------------------------
@@ -1846,6 +1914,7 @@ def run_pass(
                 rows.append(previous)
             continue
         if lo not in working.fps or hi not in working.fps:
+            result.undecided += 1
             continue
         fa, fb = working.fps[lo], working.fps[hi]
         la, lb = working.listings[lo], working.listings[hi]
@@ -1896,12 +1965,13 @@ def run_pass(
             dd_lo=dds[lo], dd_hi=dds[hi],
         ))
         if index in closes:
-            moved |= _write_rows(store, rows, stored, result)
+            moved |= _write_rows(store, directed(rows), stored, result)
             result.chunk_rss_mb.append(rss_mb())
             result.chunk_vectored.append(len(working.vectored))
             working.release(closes[index])
             ctx.forget(closes[index])
-    moved |= _write_rows(store, rows, stored, result)
+    moved |= _write_rows(store, directed(rows), stored, result)
+    result.witnessed = len(witness)
     result.timings["score_s"] = time.perf_counter() - clock
 
     # --- 6. E72: re-cluster the touched components ----------------------------------------

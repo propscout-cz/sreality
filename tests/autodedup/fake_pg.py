@@ -639,6 +639,9 @@ def _dispatch(db: FakePg, sql: str, p: Mapping[str, Any]) -> list[tuple]:  # noq
                         side["updated_at"] for side in sides))):
                 out.append((int(lo), int(hi)))
         return out
+    if sql == S.RT_REJECT_LEDGER_HELD_SQL:
+        return [(int(lo), int(hi)) for lo, hi in zip(p["los"], p["his"])
+                if (gen, int(lo), int(hi)) in db.reject_ledger]
     if sql == S.RT_REJECT_LEDGER_UPSERT_SQL:
         keys = [(gen, int(lo), int(hi)) for lo, hi in zip(p["los"], p["his"])]
         # Postgres: "ON CONFLICT DO UPDATE command cannot affect row a second time".

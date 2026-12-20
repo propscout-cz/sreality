@@ -208,6 +208,7 @@ jobs:
       # test_description_extraction_walk_live because the text lane's archive cursor reaching a healed text is too.
       # test_location_position_replay_live because the position audit's kind (migration 733) equals the resolver's
       # origin only when its SQL runs over a loaded mirror.
+      # test_standing_advert_live because E1003 reads the reject ledger: only Postgres answers that statement.
       - name: PREPARE every SQL statement against the replayed schema
         env:
           TEST_DATABASE_URL: postgresql://postgres:postgres@localhost:5432/postgres
@@ -227,6 +228,7 @@ jobs:
                  tests/test_761_sold_building_live.py \
                  tests/scraper/test_connect_read_only_live.py \
                  tests/autodedup/test_shadow_ties_live.py \
+                 tests/autodedup/test_standing_advert_live.py \
                  tests/toolkit/test_description_extraction_walk_live.py -q
 
       - name: Tenant-isolation sweep (RLS cross-tenant denial, Phase 1)
