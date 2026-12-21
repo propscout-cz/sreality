@@ -8,7 +8,7 @@ import subprocess
 import sys
 
 DOC_PATHS = ["docs/design/*.md", "docs/architecture.md", "roadmap/*.md", "GLOSSARY.md"]
-CODE_TREES = ["frontend/src", "toolkit", "api", "scraper", "scripts", "migrations", "tests"]
+CODE_TREES = ["frontend/src", "toolkit", "api", "scraper", "autodedup", "scripts", "migrations", "tests"]
 CODE_GLOBS = ["*.py", "*.ts", "*.tsx", "*.sql", "*.yml"]
 
 BACKTICKED = re.compile(r"`([^`\n]+)`")
