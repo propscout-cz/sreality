@@ -121,7 +121,7 @@ def delete_subscription(
 def _feed_filter(
     source_kind: Annotated[list[nf.SourceKind], Query()] = [],
     subscription_id: Annotated[list[uuid.UUID], Query()] = [],
-    collection_id: Annotated[list[int], Query()] = [],
+    collection_id: Annotated[list[Annotated[int, Field(ge=1, le=2**63 - 1)]], Query()] = [],
     change_kind: Annotated[list[nf.WatchdogKind], Query()] = [],
     seen: Literal["all", "unseen"] = "all",
 ) -> nf.FeedFilter:
@@ -159,11 +159,8 @@ def post_mark_all_seen(
     conn: tenant_pool.TenantConn,
     feed: FeedFilterQuery,
 ) -> dict[str, int]:
-    """Mark seen every unseen dispatch the feed shows under the same filter.
-
-    The UPDATE is account-blind SQL; the tenant pool's RLS UPDATE policy scopes it
-    to the caller's own dispatches.
-    """
+    """Mark seen every unseen dispatch the feed shows under the same filter; the tenant pool's RLS
+    UPDATE policy scopes the account-blind UPDATE to the caller's own dispatches."""
     return {"updated": nf.mark_all_seen(conn, feed)}
 
 

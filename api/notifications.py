@@ -346,8 +346,8 @@ def _row_to_sub(row: tuple[Any, ...], dispatch_count: int) -> SubscriptionRow:
 NEW_WINDOW = "24 hours"
 
 # VISIBLE (program § 3.6): what an account sees of its alerts, ONE fragment over
-# `notification_dispatches d`, carried by every in-app read, count and update (the feed and its
-# total, the unread count, mark-all-seen, each watchdog's count) and by W4's push fan-out, claim,
+# `notification_dispatches d`, carried by every in-app read, count and update (the feed,
+# the unread count, mark-all-seen, each watchdog's count) and by W4's push fan-out, claim,
 # badge and recall (api/push_delivery.py, by reference). REACHABLE's three arms, each answering
 # the same under RLS and on the service role:
 #   - not a marked repeat (`duplicate_of`, written by a merge since migration 653);
@@ -798,11 +798,8 @@ def get_unread_count(conn: "psycopg.Connection") -> dict[str, int]:
 
 
 def mark_all_seen(conn: "psycopg.Connection", feed: FeedFilter = EVERY_ALERT) -> int:
-    """Mark seen every unseen dispatch the feed shows under `feed`.
-
-    A hidden dispatch (VISIBLE_SQL: a repeat, a dismissed property's, a retired watchdog's, a
-    retracted 'new') keeps its unseen state, so a dismissal undone brings it back unread.
-    """
+    """Mark seen every unseen dispatch the feed shows under `feed`; a hidden one (VISIBLE_SQL) keeps
+    its unseen state, so a dismissal undone brings it back unread."""
     where, params = feed.where()
     with conn.cursor() as cur:
         cur.execute(

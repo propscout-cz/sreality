@@ -246,6 +246,22 @@ describe('<Notifications> at phone width', () => {
     }
   });
 
+  /* Colour on the phone's own screens means a stage: a lit menu and an active filter are ink on inset. */
+  it('draws a lit menu and its active filter without copper', async () => {
+    renderPhone();
+    await screen.findByRole('link', { name: /^Price drop Praha 2/ });
+    fireEvent.click(screen.getByRole('button', { name: 'Type' }));
+    const sheet = await screen.findByRole('dialog', { name: 'Type' });
+    fireEvent.click(within(sheet).getByRole('button', { name: 'Price drop' }));
+    fireEvent.click(within(sheet).getByRole('button', { name: 'Done' }));
+    const lit = await screen.findByRole('button', { name: /^Type · 1/ });
+    expect(lit).toHaveClass('bg-[var(--color-inset)]', 'text-[var(--color-ink)]');
+    expect(lit.className).not.toContain('copper');
+    const chip = within(screen.getByRole('list', { name: 'Active filters' })).getByRole('listitem');
+    expect(chip).toHaveClass('bg-[var(--color-inset)]');
+    expect(chip.className).not.toContain('copper');
+  });
+
   it('wraps a price whole, never opening a line on its separator', async () => {
     renderPhone();
     const rowLink = await screen.findByRole('link', { name: /^Price drop Praha 2/ });

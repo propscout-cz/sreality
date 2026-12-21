@@ -157,7 +157,7 @@ with `tabular-nums` on EVERY number.
   - `sticky` pins the strip under the Shell bar (`top-14`, `z-20`: above the cards' z-10 controls, below the bar's
     z-30); a scroll target under it uses `scroll-mt-28` (bar 57px + strip 44px + air).
   - Out of scope: the phone pipeline's stage strip, and the view switches (`MapViewToggle`, `SizeToggle`,
-    Notifications' pills), which are pick-one bars (§ Option groups).
+    Notifications' All / Unread), which are pick-one bars (§ Option groups).
 
 ## Option groups (binding, operator rulings 2026-10-27: "filter buttons reuse the same elements across the app")
 - **A pick-one is ONE joined bar, `SegmentedBar`** (`components/controls.tsx`): any group where one option is chosen,
