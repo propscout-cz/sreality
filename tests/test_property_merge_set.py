@@ -426,7 +426,7 @@ def test_a_merge_marks_the_alert_the_survivor_holds_and_deletes_none(monkeypatch
         "r-gone": (3, None), "b-new": (3, None), "s-sub": (3, None), "r-sub": (3, None)}
     statements = [s for s, _p in db.log if "notification_dispatches" in s]
     assert statements == [" ".join(s.split()) for s in carriers.Dispatches.sql[1:]]
-    assert db.sql("UPDATE notification_dispatches r") == [{"retired": 7, "survivor": 3}]
+    assert db.sql("UPDATE notification_dispatches r SET property_id") == [{"retired": 7, "survivor": 3}]
     assert not db.sql("DELETE FROM notification_dispatches")
 
 
