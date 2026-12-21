@@ -24,7 +24,7 @@ export default function RowPhotoStrip({ listingId, to, className, wash = null, o
       onClick={onOpen}
       className={`card-action isolate shrink-0 overflow-hidden rounded-[var(--radius-sm)] border border-[var(--color-rule)] bg-[var(--color-inset)] ${className}`}
     >
-      <CardPhotoStrip to={to} photos={strip.photos} pending={strip.pending} wash={wash} insetRight={0} />
+      <CardPhotoStrip to={to} photos={strip.photos} pending={strip.pending} wash={wash} insetRight={0} row />
     </div>
   );
 }
