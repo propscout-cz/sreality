@@ -212,6 +212,21 @@ account's iPhones (the installed PWA). Channels: the in-app feed, iPhone push, e
 - [ ] **Next:** W2b merges after the 48 h overlap (migration 655 first) · W6 after W2b (backup, then your
       "yes, apply it") · the on-device proof of W5 (your iPhone, a second account; after the VAPID key).
 
+#### One notification per market event (approved 2026-12-21)
+
+North star: one market event on one property is one notification per account; who caught it (a watchdog, a watched
+collection) is provenance listed on it, never part of its identity. Replaces the 2026-11-25 ruling "two watchdogs on
+one property = two alerts".
+- [ ] **Wave 1, writes (migrations 785, 786)**: `notification_dispatch_triggers`; every producer statement ends in one
+      tail that writes the event once and adds each source as a trigger; a New match's `event_ref` is its pass's second;
+      the merge carrier folds on the five-column identity and moves a repeat's triggers; 786 folds the past doubles and
+      builds `notification_dispatches_event_uq`.
+- [ ] **Wave 2, reads**: the feed row carries `triggers` (every watchdog and collection that caught it) in place of
+      the four source fields; filters, the per-watchdog count and REACHABLE's retired-watchdog arm read triggers; the
+      producers stop writing the source columns and name 786's index.
+- [ ] **Wave 3, destructive (migration 787; the operator's OK + a backup)**: drop 653's index and
+      `notification_dispatches.subscription_id` / `collection_id` / `source_kind`.
+
 ### Phase U-NEW-PROPERTY: a property from a pasted ad link (in progress, 2026-10-20)
 
 Spec `docs/design/new-property-from-link.md` (PR #1913, approved 2026-10-20, six rulings in). North star: a

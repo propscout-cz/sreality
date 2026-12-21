@@ -1,0 +1,153 @@
+"""Migrations 785 and 786, executed: one market event on one property is one notification per account, and the
+watchdogs and collections that caught it are its trigger rows (operator ruling 2026-12-21). A price step a watchdog
+and two collections catch is one event with three triggers; two watchdogs a property enters in one pass tell one
+New match; a source that catches an event already told joins it and writes nothing; another account's event is its
+own. 786's marking folds the doubles written before it. Runs in CI's migrations job (`TEST_DATABASE_URL`); every
+test rolls back."""
+
+from __future__ import annotations
+
+from typing import Any
+
+from tests._live_property import REQUIRED_DB, _account, _advert, _property, _snapshot
+from tests.migration_defs import MIGRATIONS
+from tests.test_735_watchdog_notify_kinds_live import _old, _served, _watchdog, _watched
+
+pytestmark = REQUIRED_DB
+
+
+def _events(cur: Any, pid: int) -> list[tuple[str, str | None, list[Any], list[Any]]]:
+    """Each unmarked event on `pid`: kind, event_ref, the watchdogs and the collections that caught it."""
+    cur.execute(
+        "SELECT d.change_kind, d.event_ref, "
+        "  coalesce(array_agg(t.subscription_id ORDER BY t.subscription_id) "
+        "           FILTER (WHERE t.subscription_id IS NOT NULL), '{}'), "
+        "  coalesce(array_agg(t.collection_id ORDER BY t.collection_id) "
+        "           FILTER (WHERE t.collection_id IS NOT NULL), '{}') "
+        "FROM notification_dispatches d LEFT JOIN notification_dispatch_triggers t ON t.dispatch_id = d.id "
+        "WHERE d.property_id = %s AND d.duplicate_of IS NULL GROUP BY d.id ORDER BY d.change_kind, d.event_ref",
+        (pid,))
+    return cur.fetchall()
+
+
+def _dropped(cur: Any) -> tuple[int, int]:
+    """A served property whose canonical ad dropped its price an hour ago; (property, the step's snapshot)."""
+    pid = _property(cur)
+    lid = _advert(cur, pid, source="bezrealitky", price=4_900_000)
+    _served(cur, pid, lid)
+    cur.execute("UPDATE properties SET repr_since = '-infinity', settled_at = now() - interval '20 days' "
+                "WHERE id = %s", (pid,))
+    _snapshot(cur, lid, 5_000_000, hours_ago=30)
+    return pid, _snapshot(cur, lid, 4_900_000, hours_ago=1)
+
+
+def test_a_price_drop_a_watchdog_and_two_collections_catch_is_one_event(cur: Any) -> None:
+    from api import notifications as nf
+
+    acc = _account(cur)
+    pid, step = _dropped(cur)
+    sid = _watchdog(cur, acc, ["price_drop"])
+    one, two = _watched(cur, acc, pid, None), _watched(cur, acc, pid, None)
+
+    stats = nf.match_changes_once(cur.connection)
+    assert stats["subscriptions_failed"] == 0 and stats["changes_inserted"] == 1, "the event is written once"
+    assert _events(cur, pid) == [("price_drop", str(step), [sid], sorted([one, two]))]
+
+    again = nf.match_changes_once(cur.connection)
+    assert again["changes_inserted"] == 0 and len(_events(cur, pid)) == 1, "a re-run adds nothing"
+    cur.execute("SELECT count(*) FROM notification_dispatch_triggers t JOIN notification_dispatches d "
+                "ON d.id = t.dispatch_id WHERE d.property_id = %s", (pid,))
+    assert cur.fetchone()[0] == 3
+
+
+def test_a_source_that_catches_an_event_already_told_joins_it(cur: Any) -> None:
+    """A collection told the drop; a watchdog created over it later (its own pass) adds itself to that event,
+    whose time and seen state stay as they were: no second notification."""
+    from api import notifications as nf
+
+    acc = _account(cur)
+    pid, step = _dropped(cur)
+    coll = _watched(cur, acc, pid, None)
+    nf.match_changes_once(cur.connection)
+    cur.execute("UPDATE notification_dispatches SET seen_at = now(), dispatched_at = now() - interval '10 minutes' "
+                "WHERE property_id = %s RETURNING id, dispatched_at", (pid,))
+    [(event, told_at)] = cur.fetchall()
+
+    sid = _watchdog(cur, acc, ["price_drop"])
+    assert nf.match_changes_once(cur.connection)["changes_inserted"] == 0
+    assert _events(cur, pid) == [("price_drop", str(step), [sid], [coll])]
+    cur.execute("SELECT id, dispatched_at, seen_at IS NOT NULL FROM notification_dispatches WHERE property_id = %s",
+                (pid,))
+    assert cur.fetchall() == [(event, told_at, True)]
+
+
+def test_two_watchdogs_a_property_enters_in_one_pass_tell_one_new_match(cur: Any) -> None:
+    from api import notifications as nf
+
+    acc = _account(cur)
+    first, second = _watchdog(cur, acc, ["new"]), _watchdog(cur, acc, ["new"])
+    nf.match_once(cur.connection)  # the start: both slices taken, silently
+    pid = _property(cur)
+    _served(cur, pid, _advert(cur, pid, source="bezrealitky"))
+
+    stats = nf.match_once(cur.connection)
+    assert stats["subscriptions_failed"] == 0 and stats["matches_inserted"] == 1
+    [(kind, ref, watchdogs, collections)] = _events(cur, pid)
+    assert (kind, watchdogs, collections) == ("new", sorted([first, second]), []) and ref.isdigit()
+
+
+def test_another_accounts_event_is_its_own(cur: Any) -> None:
+    from api import notifications as nf
+
+    mine, theirs = _account(cur), _account(cur)
+    pid, step = _dropped(cur)
+    a, b = _watched(cur, mine, pid, None), _watched(cur, theirs, pid, None)
+
+    assert nf.match_changes_once(cur.connection)["collection_changes_inserted"] == 2
+    cur.execute("SELECT d.account_id, t.account_id, t.collection_id FROM notification_dispatches d "
+                "JOIN notification_dispatch_triggers t ON t.dispatch_id = d.id WHERE d.property_id = %s", (pid,))
+    assert sorted(cur.fetchall(), key=str) == sorted([(mine, mine, a), (theirs, theirs, b)], key=str)
+
+
+def test_786_folds_the_doubles_written_before_it(cur: Any) -> None:
+    """The marking transaction of 786, run over doubles as the pre-wave producers wrote them (its index set
+    aside so they can exist): a price drop two sources told is one unmarked row holding both triggers, seen if
+    either was; two watchdogs' New matches of one pass fold though their event_refs differ by a second, and one
+    told hours later stays its own; a collection share gets its collection as event_ref."""
+    acc, sharer = _account(cur), _account(cur)
+    pid, _ = _old(cur)
+    wd, wd2 = _watchdog(cur, acc, None), _watchdog(cur, acc, None)
+    coll = _watched(cur, acc, pid, None)
+    cur.execute("DROP INDEX notification_dispatches_event_uq")
+    row = ("INSERT INTO notification_dispatches (subscription_id, collection_id, source_kind, property_id, "
+           "change_kind, event_ref, dispatched_at, seen_at) "
+           "VALUES (%s, %s, %s, %s, %s, %s, now() - make_interval(mins => %s), %s) RETURNING id")
+
+    def told(sub: Any, collection: Any, kind: str, ref: str, mins_ago: int, seen: bool = False) -> Any:
+        source = "watchdog" if sub else "collection_monitor"
+        cur.execute(row, (sub, collection, source, pid, kind, ref, mins_ago, "now()" if seen else None))
+        return cur.fetchone()[0]
+
+    drop_first, drop_second = told(wd, None, "price_drop", "77", 60), told(None, coll, "price_drop", "77", 59, True)
+    new_first, new_second = told(wd, None, "new", "1000", 300), told(wd2, None, "new", "1001", 299)
+    new_later = told(wd2, None, "new", "9000", 30)
+    cur.execute("INSERT INTO notification_dispatches (source_kind, collection_id, change_kind, account_id, "
+                "actor_account_id) VALUES ('share', %s, 'shared_collection', %s, %s) RETURNING id", (coll, sharer, acc))
+    share = cur.fetchone()[0]
+
+    sql = (MIGRATIONS / "786_notification_event_identity.sql").read_text()
+    marking = sql.split("\nbegin;\n", 1)[1].split("\ncommit;\n", 1)[0]
+    cur.execute(marking)
+
+    ids = [drop_first, drop_second, new_first, new_second, new_later, share]
+    cur.execute("SELECT d.id, d.duplicate_of, d.seen_at IS NOT NULL, d.event_ref, "
+                "  (SELECT count(*) FROM notification_dispatch_triggers t WHERE t.dispatch_id = d.id) "
+                "FROM notification_dispatches d WHERE d.id = ANY(%s)", (ids,))
+    assert {r[0]: r[1:] for r in cur.fetchall()} == {
+        drop_first: (None, True, "77", 2), drop_second: (drop_first, True, "77", 0),
+        new_first: (None, False, "1000", 2), new_second: (new_first, False, "1001", 0),
+        new_later: (None, False, "9000", 1), share: (None, False, str(coll), 0)}
+    cur.execute("SELECT count(*) FROM (SELECT 1 FROM notification_dispatches d WHERE d.duplicate_of IS NULL "
+                "AND d.change_kind <> 'new' GROUP BY d.account_id, d.change_kind, d.property_id, d.event_ref, "
+                "d.actor_account_id HAVING count(*) > 1) twice")
+    assert cur.fetchone()[0] == 0, "the five-column identity holds over what is left"

@@ -145,17 +145,19 @@ class Dispatches:
     one whose event the survivor already holds (the same identity on the survivor, a row that is
     not itself a repeat) is also marked `duplicate_of` that row, the earliest, so VISIBLE hides it
     and a producer re-running over the survivor conflicts instead of telling it twice. A retired
-    row the survivor holds no twin of keeps whatever `duplicate_of` it had.
+    row the survivor holds no twin of keeps whatever `duplicate_of` it had. Who caught a marked
+    repeat (its notification_dispatch_triggers rows, migration 785) then joins the row it repeats:
+    triggers sit on the row a tap opens, each source once.
 
-    `IDENTITY` is migration 653's unique index without `property_id` (the column a merge
-    changes): `api.notifications.EVENT_IDENTITY`, which a test pins it to. `account_id` is in
-    it, so the match never crosses an account. Alerts write no carry rows (rule 18), so a detach
-    or a split leaves them where they are (program § 3.2)."""
+    `IDENTITY` is the event identity without `property_id` (the column a merge changes):
+    `api.notifications.EVENT_IDENTITY`, which a test pins it to. `account_id` is in it, so the
+    match never crosses an account; no source is, so two watchdogs' alerts for one event fold.
+    Alerts write no carry rows (rule 18), so a detach or a split leaves them where they are
+    (program § 3.2)."""
 
     name = "notification_dispatches"
     columns = (("notification_dispatches", "property_id"),)
-    IDENTITY: tuple[str, ...] = ("account_id", "source_kind", "subscription_id", "collection_id",
-                                 "change_kind", "event_ref", "actor_account_id")
+    IDENTITY: tuple[str, ...] = ("account_id", "change_kind", "event_ref", "actor_account_id")
     # The subquery reads the statement's snapshot, in which no survivor row moves, so a retired
     # row never pairs with another retired row.
     REPOINT_SQL = (
@@ -166,12 +168,26 @@ class Dispatches:
         + " ORDER BY s.dispatched_at, s.id LIMIT 1), r.duplicate_of) "
         "WHERE r.property_id = %(retired)s"
     )
-    sql = (NOTIFICATION_EVENTS_LOCK_SQL, REPOINT_SQL)
+    JOIN_TRIGGERS_SQL = (
+        "INSERT INTO notification_dispatch_triggers "
+        "(dispatch_id, account_id, subscription_id, collection_id, created_at) "
+        "SELECT r.duplicate_of, t.account_id, t.subscription_id, t.collection_id, t.created_at "
+        "FROM notification_dispatch_triggers t JOIN notification_dispatches r ON r.id = t.dispatch_id "
+        "WHERE r.property_id = %(survivor)s AND r.duplicate_of IS NOT NULL "
+        "ON CONFLICT (dispatch_id, subscription_id, collection_id) DO NOTHING"
+    )
+    LEAVE_TRIGGERS_SQL = (
+        "DELETE FROM notification_dispatch_triggers t USING notification_dispatches r "
+        "WHERE r.id = t.dispatch_id AND r.property_id = %(survivor)s AND r.duplicate_of IS NOT NULL"
+    )
+    sql = (NOTIFICATION_EVENTS_LOCK_SQL, REPOINT_SQL, JOIN_TRIGGERS_SQL, LEAVE_TRIGGERS_SQL)
 
     def on_merge(self, cur: psycopg.Cursor, step: MergeStep) -> list[Carried]:
         # The merge entry already holds it (the protocol above); re-taking it is a no-op.
         cur.execute(NOTIFICATION_EVENTS_LOCK_SQL)
         cur.execute(self.REPOINT_SQL, {"retired": step.retired, "survivor": step.survivor})
+        for statement in (self.JOIN_TRIGGERS_SQL, self.LEAVE_TRIGGERS_SQL):
+            cur.execute(statement, {"survivor": step.survivor})
         return []
 
 

@@ -479,9 +479,9 @@ def test_a_revoke_then_re_share_notifies_no_second_time(client, conn, monkeypatc
         revoke = ScriptConn([(_starts("DELETE FROM stats_dashboard_shares"), [(1,)])])
         assert shares.revoke_dashboard(revoke, str(_ID), str(_RECIPIENT)) == {"deleted": True}
     assert keys == [("shared_dashboard", None, str(_ID), _ACCT, _RECIPIENT)] * 2
-    s653 = " ".join((MIGRATIONS / "653_notifications_w3_event_identity.sql").read_text().split())
-    assert re.search(r"create unique index concurrently if not exists notification_dispatches_identity_uq "
-                     rf"on public\.notification_dispatches \({', '.join(EVENT_IDENTITY)}\) nulls not distinct", s653)
+    s786 = " ".join((MIGRATIONS / "786_notification_event_identity.sql").read_text().split())
+    assert re.search(r"create unique index concurrently if not exists notification_dispatches_event_uq "
+                     rf"on public\.notification_dispatches \({', '.join(EVENT_IDENTITY)}\) nulls not distinct", s786)
 
 
 def test_sharing_with_your_own_account_is_422_and_rolled_back(client, conn, monkeypatch) -> None:

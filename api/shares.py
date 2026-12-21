@@ -66,15 +66,15 @@ _UPSERT_PIPELINE_SHARE_SQL = (
     "RETURNING (s.xmax = 0) AS inserted"
 )
 
-# ONE notification per identity ever (EVENT_IDENTITY, migration 653): no time in it, so a revoke +
+# ONE notification per identity ever (EVENT_IDENTITY, migration 786): no time in it, so a revoke +
 # re-share loop cannot refill the recipient's inbox. No text either (F17, R11): the bell names the
 # sharer from the actor through share_party_emails() and the shared thing by its live name, so the
 # address drops out once no share joins the two, unless the sharer stands in the recipient's own
 # delegated-edit ledger (that arm keeps an actor's address for the owner after a revoke, migration
 # 641; api/notifications._DISPATCH_SELECT). The kind names
 # what opens (migration 652), the actor is the sharer (the owner: sharing never delegates) and
-# event_ref tells two shares of one kind apart (the dashboard id, the pipeline mode; NULL for a
-# collection, whose id is its own column).
+# event_ref tells two shares of one kind apart (the collection id, the dashboard id, the pipeline
+# mode).
 _INSERT_SHARE_DISPATCH_SQL = (
     "INSERT INTO notification_dispatches "
     "  (source_kind, collection_id, change_kind, account_id, actor_account_id, event_ref) "
@@ -155,7 +155,7 @@ def grant(
                 return
             if isinstance(share, CollectionShare):
                 cur.execute(_INSERT_SHARE_DISPATCH_SQL, _share_dispatch(
-                    "shared_collection", share.collection_id, row[0], recipient, None))
+                    "shared_collection", share.collection_id, row[0], recipient, str(share.collection_id)))
             elif isinstance(share, DashboardShare):
                 cur.execute(_INSERT_SHARE_DISPATCH_SQL, _share_dispatch(
                     "shared_dashboard", None, row[0], recipient, str(share.dashboard_id)))

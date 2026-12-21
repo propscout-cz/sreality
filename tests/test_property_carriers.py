@@ -273,16 +273,25 @@ def test_every_carrier_runs_only_its_declared_sql_with_its_params_supplied(carri
 
 def test_the_dispatch_carrier_is_one_update_that_marks_and_deletes_nothing():
     """F6, F13, F21: one UPDATE re-points every alert of the retired property and marks the one
-    the survivor already holds its duplicate; nothing is deleted. Its match is the ONE identity:
-    migration 653's index, i.e. EVENT_IDENTITY, without the property a merge changes, NULL-safe,
-    against the survivor's unmarked rows only (a repeat is outside the index)."""
+    the survivor already holds its duplicate; no alert is deleted. Its match is the ONE identity:
+    migration 786's index, i.e. EVENT_IDENTITY, without the property a merge changes, NULL-safe,
+    against the survivor's unmarked rows only (a repeat is outside the index). No source is in it, so
+    two watchdogs' alerts for one event fold; a marked repeat's triggers then join the row it repeats
+    (copied, each source once, then removed from the repeat: migration 785)."""
     from api.notifications import EVENT_IDENTITY
 
     dispatches = _carrier("notification_dispatches")
     assert isinstance(dispatches, carriers.Dispatches)
-    lock, repoint = (_n(s) for s in dispatches.sql)
+    lock, repoint, join, leave = (_n(s) for s in dispatches.sql)
     assert lock == carriers.NOTIFICATION_EVENTS_LOCK_SQL, "the protocol's exclusive half first"
-    assert [s for s, _p in _walk(dispatches).ran] == [lock, repoint]
+    assert [s for s, _p in _walk(dispatches).ran] == [lock, repoint, join, leave]
+    on_repeats = "r.property_id = %(survivor)s AND r.duplicate_of IS NOT NULL"
+    assert join.startswith("INSERT INTO notification_dispatch_triggers (dispatch_id, account_id, subscription_id, "
+                           "collection_id, created_at) SELECT r.duplicate_of, t.account_id, ")
+    assert join.endswith(f"WHERE {on_repeats} ON CONFLICT (dispatch_id, subscription_id, collection_id) DO NOTHING")
+    assert leave == ("DELETE FROM notification_dispatch_triggers t USING notification_dispatches r "
+                     f"WHERE r.id = t.dispatch_id AND {on_repeats}")
+    assert not {"source_kind", "subscription_id", "collection_id"} & set(carriers.Dispatches.IDENTITY)
     assert repoint.startswith("UPDATE notification_dispatches r SET property_id = %(survivor)s, "
                               "duplicate_of = coalesce((SELECT s.id FROM notification_dispatches s ")
     assert repoint.endswith("ORDER BY s.dispatched_at, s.id LIMIT 1), r.duplicate_of) "
@@ -346,11 +355,11 @@ def test_the_artifact_link_collapses_within_an_account_and_leaves_no_carry_row()
 
 
 def test_alert_events_get_no_carry_rows_and_six_tables_get_them():
-    """MS14's default: the dispatch carrier runs its lock and its one UPDATE and hands back
-    nothing. The carry record's six tables (no CHECK pins them): the four above, the card, the
+    """MS14's default: the dispatch carrier runs its lock, its one UPDATE and the two statements
+    that move a repeat's triggers, and hands back nothing. The carry record's six tables (no CHECK pins them): the four above, the card, the
     dismissal."""
     cur = _walk(_carrier("notification_dispatches"))
-    assert len(cur.ran) == 2 and cur.carried == []
+    assert len(cur.ran) == 4 and cur.carried == []
     assert {c.name for c in PROPERTY_CARRIERS if getattr(c, "at", None)} == {
         "collection_properties", "property_tags", "property_attachments", "property_notes"}
 
