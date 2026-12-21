@@ -9,7 +9,7 @@ from __future__ import annotations
 
 from typing import Any
 
-from tests._live_property import REQUIRED_DB, _account, _advert, _property, _snapshot
+from tests._live_property import REQUIRED_DB, _account, _advert, _collection, _property, _snapshot
 from tests.migration_defs import MIGRATIONS
 from tests.test_735_watchdog_notify_kinds_live import _old, _served, _watchdog, _watched
 
@@ -180,6 +180,53 @@ def test_an_event_outlives_the_first_source_that_caught_it(cur: Any) -> None:
     assert feed() == feed(collection_id=(coll,)) == [pid]
     assert feed(subscription_id=(sid,)) == feed(source_kind=("watchdog",)) == []
 
+
+def test_the_feed_row_names_who_caught_the_event_and_a_share_names_no_one(cur: Any) -> None:
+    """The feed row lists the event's sources from its trigger rows, first catch first (here the collection, ten
+    minutes before the watchdog joined), each with its live name; a deleted watchdog leaves the list. A share, the
+    event with no property, lists none: it opens by share_kind and share_ref, a collection share's ref its collection
+    (event_ref), and is named by the collection's live name. The share is written by the grant's own statement."""
+    from api import notifications as nf
+    from api import shares
+
+    acc, sharer = _account(cur), _account(cur)
+    pid, _ = _dropped(cur)
+    coll = _watched(cur, acc, pid, None)
+    cur.execute("UPDATE collections SET name = 'monitoring' WHERE id = %s", (coll,))
+    nf.match_changes_once(cur.connection)
+    cur.execute("UPDATE notification_dispatch_triggers SET created_at = now() - interval '10 minutes' "
+                "WHERE collection_id = %s", (coll,))
+    sid = _watchdog(cur, acc, ["price_drop"])
+    cur.execute("UPDATE notification_subscriptions SET name = 'Domy - Praha' WHERE id = %s", (sid,))
+    assert nf.match_changes_once(cur.connection)["changes_inserted"] == 0, "the watchdog joins the event"
+    cur.execute("SELECT id FROM notification_dispatches WHERE property_id = %s", (pid,))
+    [(event,)] = cur.fetchall()
+
+    shared = _collection(cur, sharer)
+    cur.execute("UPDATE collections SET name = 'Byty' WHERE id = %s", (shared,))
+    cur.execute(shares._INSERT_SHARE_DISPATCH_SQL, shares._share_dispatch("shared_collection", sharer, acc, str(shared)))
+    cur.execute("SELECT id FROM notification_dispatches WHERE account_id = %s AND property_id IS NULL", (acc,))
+    [(share,)] = cur.fetchall()
+
+    def rows() -> dict[str, dict[str, Any]]:
+        return {r["id"]: r for r in nf.list_dispatches(cur.connection, limit=500)["data"]
+                if r["id"] in (str(event), str(share))}
+
+    feed = rows()
+    assert feed[str(event)]["triggers"] == [
+        {"kind": "collection_monitor", "id": str(coll), "name": "monitoring"},
+        {"kind": "watchdog", "id": str(sid), "name": "Domy - Praha"},
+    ]
+    assert (feed[str(event)]["share_kind"], feed[str(event)]["share_ref"], feed[str(event)]["share_name"]) == (
+        None, None, None)
+    assert feed[str(share)]["triggers"] == []
+    assert (feed[str(share)]["share_kind"], feed[str(share)]["share_ref"], feed[str(share)]["share_name"]) == (
+        "collection", str(shared), "Byty")
+    for gone in ("source_kind", "subscription_id", "subscription_name", "collection_id", "collection_name"):
+        assert gone not in feed[str(event)] and gone not in feed[str(share)]
+
+    assert nf.delete_subscription(cur.connection, str(sid))
+    assert rows()[str(event)]["triggers"] == [{"kind": "collection_monitor", "id": str(coll), "name": "monitoring"}]
 
 def test_a_merge_keeps_every_repeat_one_hop_from_its_event(cur: Any) -> None:
     """`r` repeats `q` on the retired property; the survivor holds `q`'s event as `s`. The merge marks `q` a

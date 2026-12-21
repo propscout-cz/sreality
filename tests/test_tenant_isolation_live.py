@@ -1207,12 +1207,13 @@ def seeded_dispatches(
 
 
 def test_no_producer_writes_a_system_alert(svc: Any) -> None:
-    """Migration 656: the SYSTEM else-branch is gone (anything but the three producers raises) and the
-    CHECKs name three sources and nine kinds. RED by: restoring 641's SYSTEM stamp or 274's arm."""
+    """Migration 656 removed the SYSTEM else-branch and 787 keeps it gone: a row whose account no producer gave
+    raises, whatever source it names, and is never filed under the system account; the CHECK names nine kinds.
+    RED by: restoring 641's SYSTEM stamp or 274's arm."""
     import psycopg
 
     with svc.transaction():
-        with pytest.raises(psycopg.errors.RaiseException, match="has no producer system_health"):
+        with pytest.raises(psycopg.errors.RaiseException, match="a notification needs its account"):
             with svc.transaction():
                 with svc.cursor() as cur:
                     cur.execute("INSERT INTO notification_dispatches (source_kind, change_kind) "
@@ -1220,8 +1221,8 @@ def test_no_producer_writes_a_system_alert(svc: Any) -> None:
         with pytest.raises(psycopg.errors.CheckViolation, match="notification_dispatches_change_kind_ck"):
             with svc.transaction():
                 with svc.cursor() as cur:
-                    cur.execute("INSERT INTO notification_dispatches (source_kind, change_kind, account_id) "
-                                "VALUES ('share', 'system_alert', %s)",
+                    cur.execute("INSERT INTO notification_dispatches (change_kind, account_id) "
+                                "VALUES ('system_alert', %s)",
                                 (uuid.UUID("00000000-0000-0000-0000-000000000000"),))
 
 

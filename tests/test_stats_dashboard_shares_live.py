@@ -428,7 +428,7 @@ def test_a_revoke_drops_the_sharers_address_and_the_dashboards_name_from_the_bel
     a, b = tenants["a"], tenants["b"]
     with svc.cursor() as cur:
         cur.execute(shares._INSERT_SHARE_DISPATCH_SQL,
-                    shares._share_dispatch("shared_dashboard", None, a.acc, b.acc, str(world.named)))
+                    shares._share_dispatch("shared_dashboard", a.acc, b.acc, str(world.named)))
         cur.execute("SELECT id FROM notification_dispatches WHERE account_id = %s AND event_ref = %s",
                     (b.acc, str(world.named)))
         did = cur.fetchone()[0]

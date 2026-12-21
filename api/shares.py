@@ -77,9 +77,8 @@ _UPSERT_PIPELINE_SHARE_SQL = (
 # mode).
 _INSERT_SHARE_DISPATCH_SQL = (
     "INSERT INTO notification_dispatches "
-    "  (source_kind, collection_id, change_kind, account_id, actor_account_id, event_ref) "
-    "VALUES ('share', %(collection_id)s::bigint, %(change_kind)s::text, %(recipient)s::uuid, "
-    "        %(actor)s::uuid, %(event_ref)s::text) "
+    "  (change_kind, account_id, actor_account_id, event_ref) "
+    "VALUES (%(change_kind)s::text, %(recipient)s::uuid, %(actor)s::uuid, %(event_ref)s::text) "
     f"{ON_EVENT_CONFLICT}"
 )
 
@@ -155,22 +154,20 @@ def grant(
                 return
             if isinstance(share, CollectionShare):
                 cur.execute(_INSERT_SHARE_DISPATCH_SQL, _share_dispatch(
-                    "shared_collection", share.collection_id, row[0], recipient, str(share.collection_id)))
+                    "shared_collection", row[0], recipient, str(share.collection_id)))
             elif isinstance(share, DashboardShare):
                 cur.execute(_INSERT_SHARE_DISPATCH_SQL, _share_dispatch(
-                    "shared_dashboard", None, row[0], recipient, str(share.dashboard_id)))
+                    "shared_dashboard", row[0], recipient, str(share.dashboard_id)))
             elif row[0] or share.mode == "edit":
                 cur.execute(_INSERT_SHARE_DISPATCH_SQL, _share_dispatch(
-                    "shared_pipeline", None, share.owner, recipient, share.mode))
+                    "shared_pipeline", share.owner, recipient, share.mode))
 
 
 def _share_dispatch(
-    change_kind: str, collection_id: int | None, actor: uuid.UUID, recipient: uuid.UUID,
-    event_ref: str | None,
+    change_kind: str, actor: uuid.UUID, recipient: uuid.UUID, event_ref: str | None,
 ) -> dict[str, Any]:
     """The share notification's row: `actor` (the sharer) is stored, never a word of text."""
-    return {"change_kind": change_kind, "collection_id": collection_id, "actor": actor,
-            "recipient": recipient, "event_ref": event_ref}
+    return {"change_kind": change_kind, "actor": actor, "recipient": recipient, "event_ref": event_ref}
 
 
 def revoke_collection(

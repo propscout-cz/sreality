@@ -94,9 +94,7 @@ CollectionNotifyKinds = Annotated[list[CollectionKind], AfterValidator(normalize
 EVENT_IDENTITY: tuple[str, ...] = (
     "account_id", "change_kind", "property_id", "event_ref", "actor_account_id",
 )
-# Target-less while migration 653's eight-column index and 786's are both live: either absorbs a
-# repeat. The read-side wave names 786's index here.
-ON_EVENT_CONFLICT = "ON CONFLICT DO NOTHING"
+ON_EVENT_CONFLICT = f"ON CONFLICT ({', '.join(EVENT_IDENTITY)}) WHERE duplicate_of IS NULL DO NOTHING"
 
 
 # --- filter spec ----------------------------------------------------------
@@ -614,12 +612,10 @@ _LISTING_PROJECTION = (
 )
 
 # The unified feed projection + FROM, shared by list_dispatches + _fetch_dispatch
-# so the two never diverge. LEFT JOINs (not INNER): a collection_monitor row has
-# subscription_id NULL, so an INNER join to subscriptions would silently drop it.
-# Exposes the source discriminator + provenance the watchdog feed never needed.
+# so the two never diverge. `triggers` lists who caught a detector's event (empty on a share).
 # `share_kind` says what a share opens, read off its change_kind (`shared_<collection|pipeline|
-# dashboard>`, migration 652); `share_ref` its id, off the share's own columns (api/shares.py),
-# never a key: the collection id, the pipeline owner (the actor), the dashboard id (event_ref).
+# dashboard>`, migration 652; a share is the event with no property); `share_ref` its id: the
+# pipeline owner (the actor), else event_ref (the collection id, the dashboard id).
 # A share stores no text (F17, R11; `message` dropped by migration 656): the bell's sentence is the
 # SPA's, from `actor_email` (the sharer, through share_party_emails() exactly as
 # api/shares.party_label spells it, so it is NULL once no share joins the two accounts, unless the
@@ -627,18 +623,32 @@ _LISTING_PROJECTION = (
 # owner after a revoke, migration 641; a detector's row has no actor and never calls it),
 # `share_name` (the collection's or dashboard's live name, NULL once the caller cannot read it) and
 # `share_mode` (a pipeline share's mode, its event_ref).
+# Who caught the event, first source first: the row's grey line. A retired watchdog is left out, as
+# caught_by_sql leaves it out; a name is NULL once the caller cannot read its source.
+_TRIGGERS_SQL = (
+    "(SELECT coalesce(jsonb_agg(jsonb_build_object("
+    "'kind', CASE WHEN nt.subscription_id IS NULL THEN 'collection_monitor' ELSE 'watchdog' END, "
+    "'id', coalesce(nt.subscription_id::text, nt.collection_id::text), "
+    "'name', coalesce(ts.name, tc.name)) ORDER BY nt.created_at, nt.subscription_id, nt.collection_id), "
+    "'[]'::jsonb) "
+    "FROM notification_dispatch_triggers nt "
+    "LEFT JOIN notification_subscriptions ts ON ts.id = nt.subscription_id "
+    "LEFT JOIN collections tc ON tc.id = nt.collection_id "
+    "WHERE nt.dispatch_id = d.id AND ts.retired_at IS NULL)"
+)
+
 _DISPATCH_SELECT = (
-    "d.id, d.source_kind, "
-    "d.subscription_id, s.name AS subscription_name, "
-    "d.collection_id, c.name AS collection_name, "
+    "d.id, "
+    f"{_TRIGGERS_SQL} AS triggers, "
     "d.listing_id, d.property_id, d.change_kind, "
-    "CASE WHEN d.source_kind = 'share' THEN split_part(d.change_kind, '_', 2) END AS share_kind, "
-    "CASE d.change_kind WHEN 'shared_collection' THEN d.collection_id::text "
-    "  WHEN 'shared_pipeline' THEN d.actor_account_id::text "
+    "CASE WHEN d.property_id IS NULL THEN split_part(d.change_kind, '_', 2) END AS share_kind, "
+    "CASE d.change_kind WHEN 'shared_pipeline' THEN d.actor_account_id::text "
+    "  WHEN 'shared_collection' THEN d.event_ref "
     "  WHEN 'shared_dashboard' THEN d.event_ref END AS share_ref, "
     "CASE WHEN d.actor_account_id IS NOT NULL THEN "
     "  (SELECT e.email FROM share_party_emails() e WHERE e.account_id = d.actor_account_id) END AS actor_email, "
-    "CASE d.change_kind WHEN 'shared_collection' THEN c.name "
+    "CASE d.change_kind "
+    "  WHEN 'shared_collection' THEN (SELECT sc.name FROM collections sc WHERE sc.id::text = d.event_ref) "
     "  WHEN 'shared_dashboard' THEN (SELECT sd.name FROM stats_dashboards sd WHERE sd.id::text = d.event_ref) "
     "  END AS share_name, "
     "CASE WHEN d.change_kind = 'shared_pipeline' THEN d.event_ref END AS share_mode, "
@@ -649,8 +659,6 @@ _DISPATCH_SELECT = (
 
 _DISPATCH_FROM = (
     "FROM notification_dispatches d "
-    "LEFT JOIN notification_subscriptions s ON s.id = d.subscription_id "
-    "LEFT JOIN collections c ON c.id = d.collection_id "
     # Surrogate join (R2): Phase A4's backfill gave every historical dispatch its
     # listing_id before migration 656 dropped the legacy sreality_id, so no row loses
     # its listing fields here. A plain equality keeps this an index lookup.
@@ -747,8 +755,6 @@ def _dispatch_row_to_dict(cols: list[str], row: tuple[Any, ...]) -> dict[str, An
         v = out.get(k)
         if isinstance(v, datetime):
             out[k] = v.isoformat()
-    if "subscription_id" in out and out["subscription_id"] is not None:
-        out["subscription_id"] = str(out["subscription_id"])
     if "id" in out and out["id"] is not None:
         out["id"] = str(out["id"])
     if out.get("area_m2") is not None:
@@ -905,14 +911,13 @@ _SAME_EVENT = (
 _TOLD_COUNT = " SELECT (SELECT count(*) FROM events)"
 
 
-def _tell(source_kind: str, column: str) -> str:
-    """The `events` and `triggers` CTEs of a statement whose `told` tells `source_kind` sources,
-    named by `column` on both tables."""
+def _tell(column: str) -> str:
+    """The `events` and `triggers` CTEs of a statement whose `told` tells the sources that
+    `column` names on the trigger row."""
     return (
         "events AS ("
-        f"  INSERT INTO notification_dispatches ({column}, source_kind, {_EVENT_COLUMNS}) "
-        f"  SELECT t.source_id, '{source_kind}', "
-        + ", ".join(f"t.{c}" for c in _EVENT_COLUMNS.split(", "))
+        f"  INSERT INTO notification_dispatches ({_EVENT_COLUMNS}) "
+        "  SELECT " + ", ".join(f"t.{c}" for c in _EVENT_COLUMNS.split(", "))
         + f" FROM told t {ON_EVENT_CONFLICT} "
         "  RETURNING id, account_id, change_kind, property_id, event_ref, dispatched_at"
         "), "
@@ -933,7 +938,7 @@ def _tell(source_kind: str, column: str) -> str:
 
 # The account a watchdog's events are its own account's.
 _WATCHDOG_ACCOUNT = "(SELECT ws.account_id FROM notification_subscriptions ws WHERE ws.id = %(subscription_id)s::uuid)"
-_TELL_WATCHDOG = _tell("watchdog", "subscription_id")
+_TELL_WATCHDOG = _tell("subscription_id")
 
 
 # The watchdogs a step serves: switched on, not retired (migration 652; deleting a watchdog retires
@@ -1274,7 +1279,6 @@ def match_once(conn: "psycopg.Connection") -> dict[str, int]:
 
 @dataclass(frozen=True)
 class _Source:
-    kind: str    # source_kind
     column: str  # the column naming the source, on the event and on its trigger
     ctes: str    # what `join` reads, each CTE followed by ", "
     join: str    # the event row `e` -> its `m`, one per source told about it
@@ -1310,7 +1314,6 @@ _HELD_AT_THE_RETURN = (
 # and 735). status='active' skips merged-away properties. Set-based: one statement serves every
 # monitored collection.
 _MONITOR = _Source(
-    kind="collection_monitor",
     column="collection_id",
     ctes=(
         "members AS ("
@@ -1339,7 +1342,6 @@ _MONITOR = _Source(
 # the event's own index; behind a CTE of matching properties it scanned the whole cohort once per
 # price step instead (a broad watchdog timed out, 2026-11-03).
 _WATCHDOG = _Source(
-    kind="watchdog",
     column="subscription_id",
     ctes="",
     join=(
@@ -1357,7 +1359,6 @@ _WATCHDOG = _Source(
 # property entered (merged in later) is no New portal: the detector's own limit (§ 3.3), keyed on
 # when the ad was first seen.
 _WATCHDOG_SLICE = _Source(
-    kind="watchdog",
     column="subscription_id",
     ctes=(
         "members AS ("
@@ -1402,7 +1403,7 @@ def _told(src: _Source, events: str, listing: str, kind: str, event_ref: str, wh
         f"         {prices}, {event_ref} AS event_ref, NULL::text AS match_reason "
         f"  FROM {events} e {src.join} WHERE {where}"
         "), "
-        f"{_tell(src.kind, src.column)}{_TOLD_COUNT}"
+        f"{_tell(src.column)}{_TOLD_COUNT}"
     )
 
 

@@ -1122,8 +1122,9 @@ def test_a_new_share_writes_one_recipient_stamped_notification_and_returns_the_c
     assert share[1] == (1, _RECIPIENT) and "ON CONFLICT DO NOTHING RETURNING account_id" in share[0]
     assert len([q for q, _ in identity.executed if "notification_dispatches" in q]) == 1
     sql, params = dispatch
-    # One source for every share (migration 641): 'share', collection_id set for a collection.
-    assert "VALUES ('share', %(collection_id)s::bigint, %(change_kind)s::text," in sql
+    # A share names no source (migration 787): the event is the share, the collection its event_ref.
+    assert "(change_kind, account_id, actor_account_id, event_ref) VALUES (%(change_kind)s::text," in sql
+    assert "source_kind" not in sql and "collection_id" not in sql
     # One notification per (collection, recipient) ever: no time in the identity, so a revoke +
     # re-share loop cannot refill the recipient's inbox.
     assert sql.endswith(ON_EVENT_CONFLICT) and "epoch" not in sql and "dedupe_key" not in sql
@@ -1132,8 +1133,7 @@ def test_a_new_share_writes_one_recipient_stamped_notification_and_returns_the_c
     # No text (F17, R11): the bell labels a share from its actor and the collection's live name.
     assert "message" not in sql
     assert params == {
-        "change_kind": "shared_collection", "collection_id": 1, "actor": _OWNER,
-        "recipient": _RECIPIENT, "event_ref": "1",
+        "change_kind": "shared_collection", "actor": _OWNER, "recipient": _RECIPIENT, "event_ref": "1",
     }
     assert identity.tx == ["commit"]
     # The gate ran first, and the response is re-read on the tenant connection.

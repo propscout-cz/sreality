@@ -440,8 +440,7 @@ def test_a_new_share_writes_one_recipient_stamped_notification_and_returns_the_d
     # No collection and no text (F17, R11): the owner the trigger stamped is the actor (migration 652),
     # and the bell names the dashboard by its live name.
     assert params == {
-        "change_kind": "shared_dashboard", "collection_id": None, "actor": _ACCT,
-        "recipient": _RECIPIENT, "event_ref": str(_ID),
+        "change_kind": "shared_dashboard", "actor": _ACCT, "recipient": _RECIPIENT, "event_ref": str(_ID),
     }
     assert identity.tx == ["commit"]
     # The gate ran first, and the answer is re-read on the tenant connection (with shared_with).
@@ -459,7 +458,7 @@ def test_a_re_share_writes_no_second_notification(client, conn, monkeypatch) -> 
 
 def test_a_revoke_then_re_share_notifies_no_second_time(client, conn, monkeypatch) -> None:
     """The share row is new again after a revoke, so the grant reaches its dispatch again, with the SAME identity
-    (no time in it) and ON CONFLICT on it: migration 653's identity index keeps the one notification, so a
+    (no time in it) and ON CONFLICT on it: migration 786's identity index keeps the one notification, so a
     revoke + re-share loop cannot refill the recipient's bell with text the owner chose."""
     import re
 
@@ -474,11 +473,10 @@ def test_a_revoke_then_re_share_notifies_no_second_time(client, conn, monkeypatc
         assert client.post(f"/stats/dashboards/{_ID}/shares", json={"email": "b@x.cz"}).status_code == 200
         [(sql, params)] = [(q, p) for q, p in identity.executed if "notification_dispatches" in q]
         assert sql.endswith(ON_EVENT_CONFLICT)
-        keys.append((params["change_kind"], params["collection_id"], params["event_ref"], params["actor"],
-                     params["recipient"]))
+        keys.append((params["change_kind"], params["event_ref"], params["actor"], params["recipient"]))
         revoke = ScriptConn([(_starts("DELETE FROM stats_dashboard_shares"), [(1,)])])
         assert shares.revoke_dashboard(revoke, str(_ID), str(_RECIPIENT)) == {"deleted": True}
-    assert keys == [("shared_dashboard", None, str(_ID), _ACCT, _RECIPIENT)] * 2
+    assert keys == [("shared_dashboard", str(_ID), _ACCT, _RECIPIENT)] * 2
     s786 = " ".join((MIGRATIONS / "786_notification_event_identity.sql").read_text().split())
     assert re.search(r"create unique index concurrently if not exists notification_dispatches_event_uq "
                      rf"on public\.notification_dispatches \({', '.join(EVENT_IDENTITY)}\) nulls not distinct", s786)
