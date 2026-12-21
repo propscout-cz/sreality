@@ -135,12 +135,15 @@ def test_786_folds_the_doubles_written_before_it(cur: Any) -> None:
     cur.execute("INSERT INTO notification_dispatches (source_kind, collection_id, change_kind, account_id, "
                 "actor_account_id) VALUES ('share', %s, 'shared_collection', %s, %s) RETURNING id", (coll, sharer, acc))
     share = cur.fetchone()[0]
+    cur.execute("INSERT INTO notification_dispatches (change_kind, account_id, actor_account_id, event_ref) "
+                "VALUES ('shared_collection', %s, %s, %s) RETURNING id", (sharer, acc, str(coll)))
+    reshare = cur.fetchone()[0]
 
     sql = (MIGRATIONS / "786_notification_event_identity.sql").read_text()
     marking = sql.split("\nbegin;\n", 1)[1].split("\ncommit;\n", 1)[0]
     cur.execute(marking)
 
-    ids = [drop_first, drop_second, new_first, new_second, new_later, pass_first, pass_second, share]
+    ids = [drop_first, drop_second, new_first, new_second, new_later, pass_first, pass_second, share, reshare]
     cur.execute("SELECT d.id, d.duplicate_of, d.seen_at IS NOT NULL, d.event_ref, "
                 "  (SELECT count(*) FROM notification_dispatch_triggers t WHERE t.dispatch_id = d.id) "
                 "FROM notification_dispatches d WHERE d.id = ANY(%s)", (ids,))
@@ -148,7 +151,8 @@ def test_786_folds_the_doubles_written_before_it(cur: Any) -> None:
         drop_first: (None, True, "77", 2), drop_second: (drop_first, True, "77", 0),
         new_first: (None, False, "1000", 2), new_second: (new_first, False, "1001", 0),
         new_later: (None, False, "9000", 1),
-        pass_first: (None, False, "5000", 2), pass_second: (pass_first, False, "5000", 0), share: (None, False, str(coll), 0)}
+        pass_first: (None, False, "5000", 2), pass_second: (pass_first, False, "5000", 0),
+        reshare: (share, False, str(coll), 0), share: (None, False, str(coll), 0)}
     cur.execute("SELECT count(*) FROM (SELECT 1 FROM notification_dispatches d WHERE d.duplicate_of IS NULL "
                 "GROUP BY d.account_id, d.change_kind, d.property_id, d.event_ref, "
                 "d.actor_account_id HAVING count(*) > 1) twice")
@@ -198,7 +202,16 @@ def test_a_merge_keeps_every_repeat_one_hop_from_its_event(cur: Any) -> None:
     q = cur.fetchone()[0]
     cur.execute(row, (wd, retired, "1001", 39, q))
     r = cur.fetchone()[0]
+    other = _watchdog(cur, acc, None)
+    cur.execute("INSERT INTO notification_dispatch_triggers (dispatch_id, account_id, subscription_id) "
+                "VALUES (%s, %s, %s), (%s, %s, %s), (%s, %s, %s)", (s, acc, wd, q, acc, wd, q, acc, other))
+    cur.execute("UPDATE notification_dispatches SET seen_at = now() WHERE id = %s", (q,))
 
     Dispatches().on_merge(cur, MergeStep(survivor=survivor, retired=retired, group="t", source="operator"))
     cur.execute("SELECT id, duplicate_of FROM notification_dispatches WHERE id = ANY(%s)", ([s, q, r],))
     assert dict(cur.fetchall()) == {s: None, q: s, r: s}
+    cur.execute("SELECT dispatch_id, array_agg(subscription_id ORDER BY subscription_id) "
+                "FROM notification_dispatch_triggers WHERE dispatch_id = ANY(%s) GROUP BY 1", ([s, q, r],))
+    assert cur.fetchall() == [(s, sorted([wd, other]))], "the watchdog only the repeat had moved; the other was there"
+    cur.execute("SELECT seen_at IS NOT NULL FROM notification_dispatches WHERE id = %s", (s,))
+    assert cur.fetchone()[0], "the event was seen through its repeat"

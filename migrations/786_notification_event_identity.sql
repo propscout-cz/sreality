@@ -1,4 +1,4 @@
--- 786: the event's identity is the event (one notification per market event, wave 1 of 3; 785 is its table).
+-- 786: the event's identity is the event (one notification per market event, wave 1 of 2; 785 is its table).
 --
 -- WHY. 653's identity index keys a notification on the event AND the watchdog or collection that caught it, so two
 --   sources catching one market event are two rows. From this file one tuple decides "same event?":
@@ -10,6 +10,8 @@
 --   0. 785's backfill again, verbatim: the alerts the pre-wave producers wrote after 785 get their trigger rows.
 --   1. A collection share's event_ref is its collection id (as a dashboard share's is its dashboard id), so two
 --      collections one account shares with another stay two notifications without collection_id in the identity.
+--      A share told twice (a re-share between wave 1's deploy and this file) is marked first, so the fill never
+--      makes two unmarked rows equal under 653's index.
 --   2. The past doubles are marked (operator ruling 2026-12-21, "fold them"): a row sharing the identity with an
 --      earlier unmarked row gets duplicate_of = the earliest. A New match's event_ref was each watchdog's own clock
 --      second until this wave, so its doubles are found by time: New matches about one property told to one
@@ -17,19 +19,30 @@
 --      was seen marks the row it repeats seen (the earliest sighting): the user did see that event.
 --   3. A marked repeat's trigger rows join the row it repeats (each source once), so triggers sit on the row a tap
 --      opens. The same two statements the merge carrier runs (toolkit/property_carriers.Dispatches).
---   4. LAST, outside the transaction: notification_dispatches_event_uq, CREATE UNIQUE INDEX CONCURRENTLY, then $post$.
+--   4. The foreign keys of a row many sources share. The two source keys go (subscription_id, collection_id: ON
+--      DELETE CASCADE, so deleting the first collection that caught an event deleted it for every other source;
+--      nothing reads the columns since wave 1 and 787 drops them). duplicate_of turns from ON DELETE SET NULL to
+--      CASCADE: un-marking the repeats of a deleted row put two of them into the unique index at once. Only an
+--      account's deletion deletes an event from here on (properties are never deleted), and it takes every row of
+--      that account, so a repeat dies only with its whole account.
+--   5. LAST, outside any transaction: notification_dispatches_event_uq, CREATE UNIQUE INDEX CONCURRENTLY, then $post$.
 --
 -- NOT HERE. 653's notification_dispatches_identity_uq, the columns subscription_id / collection_id / source_kind,
---   their CHECK, indexes and trigger stay until 787 (destructive, the operator's OK): the feed row still names its first
---   source from them until the next wave.
+--   their indexes and the account trigger stay until 787 (destructive, the operator's OK).
 --
 -- APPLY through apply_migration.yml AFTER wave 1's code is deployed and never before: the producers deployed before
 --   it name 653's index in ON CONFLICT, so a second source's row would fail this index instead of being absorbed.
 --   Wave 1's producers end in a target-less ON CONFLICT DO NOTHING, which either index absorbs. Never through the
 --   MCP: CREATE INDEX CONCURRENTLY cannot run in a transaction block.
+--   No pre-wave MERGE runner may be in flight either (an old worker replica, an autodedup.yml apply run started
+--   before the deploy): its REPOINT matches the old seven-column identity and would raise on this index. The merge
+--   coordinator confirms that before the apply.
 -- LOCKS: the notification-events advisory lock, EXCLUSIVE, for the marking transaction (the producers take it
 --   SHARED per statement and wait; a merge takes it EXCLUSIVE and waits), ~1,100 rows, well under a second. The
---   index build takes no write lock but waits for every older transaction (an engine pass: up to ~18 minutes).
+--   foreign keys take ACCESS EXCLUSIVE on notification_dispatches three times, catalog-only and each its own
+--   statement under lock_timeout 5 s (a merge or a producer writing the table waits that long at most; the file
+--   fails and is re-run if it cannot get the lock); the new duplicate_of key is added NOT VALID and validated in a
+--   statement of its own (SHARE UPDATE EXCLUSIVE, ~1,100 rows). The index build takes no write lock but waits for every older transaction (an engine pass: up to ~18 minutes).
 -- RECOVERY. A double written between the commit and the index build fails the build and leaves an INVALID index.
 --   Re-run the file: it renames the INVALID leftover aside, marks again, drops it and builds again.
 -- ROLLBACK: forward only (rule 1). Every statement is idempotent.
@@ -57,7 +70,17 @@ select coalesce(d.duplicate_of, d.id), d.account_id, d.subscription_id,
  where d.source_kind in ('watchdog', 'collection_monitor')
 on conflict (dispatch_id, subscription_id, collection_id) do nothing;
 
--- 1. A collection share names its collection in event_ref.
+-- 1. A collection share names its collection in event_ref; one told twice is marked before the fill.
+update public.notification_dispatches d
+   set duplicate_of = x.lead
+  from (select s.id,
+               first_value(s.id) over (partition by s.account_id, s.actor_account_id,
+                                                    coalesce(s.event_ref, s.collection_id::text)
+                                       order by s.dispatched_at, s.id) as lead
+          from public.notification_dispatches s
+         where s.change_kind = 'shared_collection' and s.duplicate_of is null) x
+ where d.id = x.id and x.lead <> x.id;
+
 update public.notification_dispatches d
    set event_ref = d.collection_id::text
  where d.change_kind = 'shared_collection' and d.event_ref is null and d.collection_id is not null;
@@ -124,7 +147,18 @@ delete from public.notification_dispatch_triggers t
 
 commit;
 
--- 4. The identity. A concurrent build waits for every older transaction in the database (an engine pass, a list
+-- 4. The foreign keys, each statement its own short lock.
+alter table public.notification_dispatches drop constraint if exists notification_dispatches_subscription_id_fkey;
+alter table public.notification_dispatches drop constraint if exists notification_dispatches_collection_id_fkey;
+
+begin;
+alter table public.notification_dispatches drop constraint if exists notification_dispatches_duplicate_of_fkey;
+alter table public.notification_dispatches add constraint notification_dispatches_duplicate_of_fkey
+  foreign key (duplicate_of) references public.notification_dispatches(id) on delete cascade not valid;
+commit;
+alter table public.notification_dispatches validate constraint notification_dispatches_duplicate_of_fkey;
+
+-- 5. The identity. A concurrent build waits for every older transaction in the database (an engine pass, a list
 --    rebuild), so no lock limit and a 1900 s budget (605, 635, 653); it scans ~1,100 rows.
 set lock_timeout = 0;
 set statement_timeout = '1900s';
@@ -162,6 +196,14 @@ begin
               join public.notification_dispatches q on q.id = d.duplicate_of
              where q.duplicate_of is not null) then
     raise exception '786: a repeat points at a repeat';
+  end if;
+  if exists (select 1 from pg_constraint k
+              where k.conrelid = 'public.notification_dispatches'::regclass and k.contype = 'f'
+                and (k.conname in ('notification_dispatches_subscription_id_fkey',
+                                   'notification_dispatches_collection_id_fkey')
+                     or (k.conname = 'notification_dispatches_duplicate_of_fkey'
+                         and (k.confdeltype <> 'c' or not k.convalidated)))) then
+    raise exception '786: a source foreign key is still there, or duplicate_of does not cascade';
   end if;
   if exists (select 1 from public.notification_dispatches d
               where d.change_kind = 'shared_collection' and d.event_ref is null and d.collection_id is not null) then

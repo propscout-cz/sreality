@@ -1,4 +1,4 @@
--- 785: who caught an event is a row of its own (one notification per market event, wave 1 of 3).
+-- 785: who caught an event is a row of its own (one notification per market event, wave 1 of 2).
 --
 -- THE RULING (operator, 2026-12-21; it replaces 2026-11-25's "two watchdogs on one property = two alerts"). One
 --   market event on one property is ONE notification per account. The watchdogs and collections that caught it are
@@ -13,13 +13,22 @@
 --   producers and the merge carrier write it on the service role. Then the backfill: every existing alert's source,
 --   on the row a tap opens (coalesce(duplicate_of, id): a merge keeps that one hop).
 --
+--   And an event row may stand without a source: wave 1's producers write the account themselves and no longer
+--   write subscription_id / collection_id / source_kind (a shared event must not die with the first collection
+--   that caught it, whose foreign key cascades). So notification_dispatches_source_ck goes, source_kind loses NOT
+--   NULL and its default ('watchdog', 206), and sync_notification_dispatches_account_id() derives the account only when the writer gave none (the
+--   code deployed until wave 1, which is served unchanged) and raises when there is none.
+--
 -- NOT HERE. The event's own identity (786: the fold of the past doubles, then the five-column unique index) and the
 --   drop of notification_dispatches.subscription_id / collection_id / source_kind (787, destructive, operator's OK).
 --
--- Additive and idempotent: re-run it after wave 1's code deploys, so the alerts the old producers wrote in between
---   get their trigger rows too. Safe against the deployed code, which never reads the table.
--- LOCKS: a brief SHARE ROW EXCLUSIVE on notification_dispatches, notification_subscriptions and collections for the
---   three foreign keys (lock_timeout 5 s); the backfill reads ~1,100 rows.
+-- APPLY ONCE, immediately before wave 1 merges (Health's curation-clock count reads 16 against the deployed 15
+--   until the deploy). Never after the deploy: an alert the old producers wrote in between gets its trigger row from
+--   786's step 0, inside the marking transaction, so a double is never shown with a trigger of its own. A retry
+--   after a lock timeout, before the deploy, is safe (every statement is idempotent).
+-- LOCKS: a brief SHARE ROW EXCLUSIVE on notification_dispatches, notification_subscriptions, collections and
+--   accounts for the four foreign keys, and ACCESS EXCLUSIVE on notification_dispatches for two catalog-only ALTERs
+--   (no scan, no rewrite), all under lock_timeout 5 s; the backfill reads ~1,100 rows.
 -- ROLLBACK: forward only (rule 1): drop the table.
 
 set lock_timeout = '5s';
@@ -62,6 +71,27 @@ create constraint trigger notification_dispatch_triggers_curation_clock
   after insert or update or delete on public.notification_dispatch_triggers
   deferrable initially deferred for each row execute function public.bump_curation_clock('notifications');
 
+alter table public.notification_dispatches drop constraint if exists notification_dispatches_source_ck;
+alter table public.notification_dispatches alter column source_kind drop not null;
+alter table public.notification_dispatches alter column source_kind drop default;
+
+create or replace function public.sync_notification_dispatches_account_id()
+returns trigger language plpgsql as $$
+begin
+  if new.account_id is null then
+    if new.source_kind = 'watchdog' then
+      select account_id into new.account_id from notification_subscriptions where id = new.subscription_id;
+    elsif new.source_kind = 'collection_monitor' then
+      select account_id into new.account_id from collections where id = new.collection_id;
+    end if;
+  end if;
+  if new.account_id is null then
+    raise exception 'a notification needs its account';
+  end if;
+  return new;
+end;
+$$;
+
 insert into public.notification_dispatch_triggers (dispatch_id, account_id, subscription_id, collection_id, created_at)
 select coalesce(d.duplicate_of, d.id), d.account_id, d.subscription_id,
        case when d.source_kind = 'collection_monitor' then d.collection_id end, d.dispatched_at
@@ -98,6 +128,14 @@ begin
        where t.tgfoid = 'public.bump_curation_clock()'::regprocedure and not t.tgisinternal
          and t.tgconstraint <> 0 and t.tgdeferrable and t.tginitdeferred and t.tgenabled = 'O') <> 16 then
     raise exception '785: expected 16 deferred, enabled curation-clock triggers';
+  end if;
+  if exists (select 1 from pg_constraint where conrelid = 'public.notification_dispatches'::regclass
+                and conname = 'notification_dispatches_source_ck')
+     or (select attnotnull from pg_attribute where attrelid = 'public.notification_dispatches'::regclass
+            and attname = 'source_kind')
+     or exists (select 1 from pg_attrdef x join pg_attribute a on a.attrelid = x.adrelid and a.attnum = x.adnum
+                 where x.adrelid = 'public.notification_dispatches'::regclass and a.attname = 'source_kind') then
+    raise exception '785: an event row must be allowed to stand without a source';
   end if;
   select count(*) into v_missing
     from public.notification_dispatches d

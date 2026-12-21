@@ -447,7 +447,8 @@ _HANDLERS: dict[str, Callable[[_Ledger, Any], Any]] = {
         (carriers.Dispatches.REPOINT_SQL, _Ledger._dispatch_repoint),
         # The fake holds no trigger rows: a repeat's triggers joining the row it repeats runs live only.
         (carriers.Dispatches.FLATTEN_SQL, _Ledger._dispatch_flatten),
-        (carriers.Dispatches.JOIN_TRIGGERS_SQL, _Ledger._nothing),
+        (carriers.Dispatches.SEEN_SQL, _Ledger._nothing),
+        (carriers.Dispatches.MOVE_TRIGGERS_SQL, _Ledger._nothing),
         (carriers.Dispatches.LEAVE_TRIGGERS_SQL, _Ledger._nothing),
         (carriers.NOTIFICATION_EVENTS_LOCK_SQL, _Ledger._nothing),
     )
