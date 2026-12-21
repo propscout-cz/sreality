@@ -351,6 +351,8 @@ def undo_new_collection(
     """Remove exactly what the Apply added: the whole collection if nothing else is in it, else only the agent's members.
     The row lock stops a member being added between the plan and the delete (an add bumps this row first)."""
     with conn.cursor() as cur:
+        # Before the row lock, as the lock's protocol orders it (delete_collection re-takes it, a no-op).
+        cur.execute(NOTIFICATION_EVENTS_SHARED_LOCK_SQL)
         cur.execute("SELECT 1 FROM collections WHERE id = %s FOR UPDATE", (record["collection_id"],))
     plan = new_collection_undo_plan(conn, record, applied_at)
     if plan.refusal is not None:

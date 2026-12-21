@@ -53,11 +53,21 @@ set statement_timeout = '120s';
 
 do $pre$
 begin
-  -- Wave 1's producers write no source; one written in the last half hour means the old code is still telling.
-  -- (A quiet half hour passes this, so the rollout is confirmed first: scripts/rollout_wait.sh.)
-  if exists (select 1 from public.notification_dispatches d
-              where d.source_kind is not null and d.dispatched_at > now() - interval '30 minutes') then
-    raise exception '786 refused: an alert written in the last 30 minutes names its source: wave 1 is not live';
+  -- Positive evidence that wave 1 is live: only its producers write a property's alert that names no source.
+  -- An empty table (a fresh schema) has nothing to protect. The real gate is scripts/rollout_wait.sh, green on
+  -- the merge commit, and the merge coordinator's word that no pre-wave merge runner is in flight.
+  if exists (select 1 from public.notification_dispatches)
+     and not exists (select 1 from public.notification_dispatches d
+                      where d.source_kind is null and d.property_id is not null) then
+    raise exception '786 refused: no alert written by wave 1''s producers yet (source_kind NULL on a property''s '
+      'alert). Confirm the rollout (scripts/rollout_wait.sh <merge-sha>), then re-run after the first such alert';
+  end if;
+  if exists (select 1 from public.notification_dispatches o
+              where o.source_kind is not null
+                and o.dispatched_at > (select max(n.dispatched_at) from public.notification_dispatches n
+                                        where n.source_kind is null and n.property_id is not null)) then
+    raise exception '786 refused: an alert that names its source is newer than wave 1''s newest: an old '
+      'producer or API replica is still writing. Wait for the rollout to finish, then re-run';
   end if;
   if to_regclass('public.notification_dispatch_triggers') is null then
     raise exception '786 refused: migration 785 is not applied';

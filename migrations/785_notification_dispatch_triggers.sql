@@ -29,16 +29,21 @@
 --   until the deploy). Never after the deploy: an alert the old producers wrote in between gets its trigger row from
 --   786's step 0, inside the marking transaction, so a double is never shown with a trigger of its own. A retry
 --   after a lock timeout, before the deploy, is safe (every statement is idempotent).
--- LOCKS, one transaction under lock_timeout 5 s: SHARE ROW EXCLUSIVE on notification_dispatches,
---   notification_subscriptions, collections and accounts (the new table's four foreign keys); ACCESS EXCLUSIVE on
---   notification_dispatches (catalog-only ALTERs, no scan) and, for the two foreign-key drops, on
---   notification_subscriptions and collections as well. A writer of those three tables waits until the commit
---   (under 2 s; the backfill reads ~1,100 rows); the file fails whole and is retried if a lock is not free in 5 s.
+-- LOCKS, one transaction under lock_timeout 5 s: ACCESS EXCLUSIVE on notification_subscriptions, collections and
+--   notification_dispatches, taken together as its first statement (the catalog-only ALTERs and the two
+--   foreign-key drops need it), and SHARE ROW EXCLUSIVE on accounts (the new table's foreign key). Every reader
+--   and writer of those three tables waits until the commit (under 2 s; the backfill reads ~1,100 rows); the file
+--   fails whole, having changed nothing, and is retried if the locks are not free in 5 s.
 -- ROLLBACK: forward only (rule 1): drop the table.
 
 set lock_timeout = '5s';
 
 begin;
+
+-- The three tables whose catalog this file changes, strongest lock first and in one statement, so no later
+-- statement upgrades a lock a reader already queued behind.
+lock table public.notification_subscriptions, public.collections, public.notification_dispatches
+  in access exclusive mode;
 
 create table if not exists public.notification_dispatch_triggers (
   dispatch_id     uuid        not null references public.notification_dispatches(id) on delete cascade,
@@ -168,7 +173,10 @@ begin
   end if;
   select count(*) into v_missing
     from public.notification_dispatches d
-   where d.source_kind in ('watchdog', 'collection_monitor')
+   where ((d.source_kind = 'watchdog'
+           and exists (select 1 from public.notification_subscriptions s where s.id = d.subscription_id))
+       or (d.source_kind = 'collection_monitor'
+           and exists (select 1 from public.collections c where c.id = d.collection_id)))
      -- An alert the deployed producers wrote after the backfill's commit is the re-run's, not a failure.
      and d.dispatched_at < now() - interval '1 minute'
      and not exists (select 1 from public.notification_dispatch_triggers t
