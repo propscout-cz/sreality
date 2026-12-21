@@ -21,7 +21,7 @@ from typing import Any
 
 from api import push
 from api.notification_render import render
-from api.notifications import VISIBLE_SQL
+from api.notifications import VISIBLE_SQL, is_share_sql
 
 LOG = logging.getLogger(__name__)
 
@@ -50,9 +50,9 @@ FANOUT_SQL = (
     "FROM notification_dispatches d "
     "JOIN push_subscriptions ps ON ps.account_id = d.account_id AND ps.ended_at IS NULL "
     "  AND ps.created_at < d.dispatched_at "
-    "CROSS JOIN LATERAL (SELECT d.property_id IS NULL AND EXISTS ("
+    "CROSS JOIN LATERAL (SELECT " + is_share_sql("d") + " AND EXISTS ("
     "  SELECT 1 FROM notification_deliveries x JOIN notification_dispatches xd ON xd.id = x.notification_id "
-    "   WHERE xd.account_id = d.account_id AND xd.property_id IS NULL "
+    "   WHERE xd.account_id = d.account_id AND " + is_share_sql("xd") + " "
     "     AND xd.actor_account_id = d.actor_account_id AND xd.id <> d.id "
     "     AND ((x.status = 'sent' AND x.sent_at > now() - interval '24 hours') "
     "          OR (x.status IN ('pending', 'failed') AND x.next_attempt_at < 'infinity'))) AS capped) c "

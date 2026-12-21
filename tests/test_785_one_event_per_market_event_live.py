@@ -262,3 +262,25 @@ def test_a_merge_keeps_every_repeat_one_hop_from_its_event(cur: Any) -> None:
     assert cur.fetchall() == [(s, sorted([wd, other]))], "the watchdog only the repeat had moved; the other was there"
     cur.execute("SELECT seen_at IS NOT NULL FROM notification_dispatches WHERE id = %s", (s,))
     assert cur.fetchone()[0], "the event was seen through its repeat"
+
+
+def test_deleting_a_collection_never_deletes_an_event_another_source_caught(cur: Any) -> None:
+    """The collection caught the drop first, a watchdog second. Deleting the collection takes its trigger row
+    and nothing else: the event stays, for the watchdog, and no pass tells it again."""
+    from api import notifications as nf
+
+    acc = _account(cur)
+    pid, _ = _dropped(cur)
+    coll = _watched(cur, acc, pid, None)
+    nf.match_changes_once(cur.connection)
+    sid = _watchdog(cur, acc, ["price_drop"])
+    nf.match_changes_once(cur.connection)
+    cur.execute("SELECT id FROM notification_dispatches WHERE property_id = %s", (pid,))
+    [(event,)] = cur.fetchall()
+
+    cur.execute("DELETE FROM collections WHERE id = %s", (coll,))
+    cur.execute("SELECT id FROM notification_dispatches WHERE property_id = %s", (pid,))
+    assert cur.fetchall() == [(event,)]
+    assert nf.match_changes_once(cur.connection)["changes_inserted"] == 0
+    [row] = [r for r in nf.list_dispatches(cur.connection)["data"] if r["property_id"] == pid]
+    assert [(t["kind"], t["id"]) for t in row["triggers"]] == [("watchdog", str(sid))]

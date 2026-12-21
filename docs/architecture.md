@@ -3319,8 +3319,8 @@ renumber.** Navigate by area:
     repeat, written by that statement or long before (a source that catches an event already told
     adds itself and notifies nothing). A watchdog's New match takes the epoch second its pass
     began at as `event_ref`, one for every watchdog of the pass, so two that a property enters
-    together tell one. Since 787 the event row names no source (788 drops the three columns): the
-    feed lists them as `triggers`, first catch first. A share (no property) stores no text (its sender is
+    together tell one. Since 785 the event row names no source (787 drops the three columns): the
+    feed lists them as `triggers`, first catch first. A share (a `shared_*` kind) stores no text (its sender is
     `actor_account_id`, named in the bell through `share_party_emails()` while a share joins the two
     accounts, or while the sharer stands in the reader's own delegated-edit ledger, and the shared thing
     by its live name). The table is **append-only for its producers' events since W3** (migration 653:
@@ -3328,16 +3328,16 @@ renumber.** Navigate by area:
     (twins of re-pointed rows), the pre-W3 merge carrier's twin collapse, and ruling R2 (b)'s
     `system_health` history (the fourth producer until W1, ~900 rows, never read; migration 656,
     2026-10, after the `backup_before_drop.yml` backup labelled `notifications-w6`); account and
-    collection deletion still cascade. Since 787 the account trigger raises on a row with no account
+    deletion still cascades (a collection's takes its trigger rows, never the event; 786). Since 785 the account trigger raises on a row with no account
     and the CHECK refuses any other kind. Rows are
     deduped by **ONE event identity** (migration 786; 653's eight-column index, which also named the
-    source, stays beside it until 788): the unique index
+    source, stays beside it until 787): the unique index
     `notification_dispatches_event_uq` over `EVENT_IDENTITY` (`api/notifications.py`) =
     `(account_id, change_kind, property_id, event_ref, actor_account_id)`, NULLS NOT DISTINCT,
     partial on `duplicate_of IS NULL` — a `new`
     once per pass a property enters a slice at (the pass's epoch), a price step **once per snapshot** (`event_ref`), so a property that keeps
     dropping fires once per real cut — and so does the collection-monitor producer. Every producer
-    INSERT and the share grant end in `ON_EVENT_CONFLICT` (naming 786's index;
+    INSERT and the share grant end in `ON_EVENT_CONFLICT` (target-less until 787's wave names 786's index;
     a test pins every statement and the index to one tuple; a collection share's `event_ref` is its
     collection id, as a dashboard share's is its dashboard id); the pre-W3
     `dedupe_key` (with its UNIQUE) and `trigger_snapshot_id` were dropped by migration 656, and nothing

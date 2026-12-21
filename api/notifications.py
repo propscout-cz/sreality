@@ -94,7 +94,10 @@ CollectionNotifyKinds = Annotated[list[CollectionKind], AfterValidator(normalize
 EVENT_IDENTITY: tuple[str, ...] = (
     "account_id", "change_kind", "property_id", "event_ref", "actor_account_id",
 )
-ON_EVENT_CONFLICT = f"ON CONFLICT ({', '.join(EVENT_IDENTITY)}) WHERE duplicate_of IS NULL DO NOTHING"
+# Target-less: wave 1 deploys before 786 builds its index, and 653's eight-column index, NULLS NOT
+# DISTINCT over source columns no producer writes any more, absorbs the same repeat until then.
+# Migration 787's wave names 786's index here.
+ON_EVENT_CONFLICT = "ON CONFLICT DO NOTHING"
 
 
 # --- filter spec ----------------------------------------------------------
@@ -374,6 +377,11 @@ NEW_WINDOW = "24 hours"
 # merge survives a tap). Detection still writes every row — the `reactivated` detector reads prior
 # ones — so an undo brings it back intact; a share (property_id NULL) is never dismissed nor
 # retracted.
+# A share: the event whose kind says so (`shared_<what>`, the change_kind CHECK). It has no trigger.
+def is_share_sql(alias: str) -> str:
+    return f"starts_with({alias}.change_kind, 'shared_')"
+
+
 # Who caught the event `d`: a trigger row (migration 785) whose watchdog is not retired. `also`
 # narrows it to some sources. A share has no trigger and no property.
 def caught_by_sql(also: str = "") -> str:
@@ -387,7 +395,7 @@ REACHABLE_SQL = (
     "AND NOT EXISTS (SELECT 1 FROM property_dismissals pd "
     "WHERE pd.property_id = d.property_id AND pd.account_id = d.account_id "
     "AND pd.lifted_at IS NULL) "
-    f"AND (d.property_id IS NULL OR {caught_by_sql()})"
+    f"AND ({is_share_sql('d')} OR {caught_by_sql()})"
 )
 # A 'new' (`alias`) told as newly listed about a property published before the window.
 def _stale_listed_sql(alias: str) -> str:
@@ -641,7 +649,7 @@ _DISPATCH_SELECT = (
     "d.id, "
     f"{_TRIGGERS_SQL} AS triggers, "
     "d.listing_id, d.property_id, d.change_kind, "
-    "CASE WHEN d.property_id IS NULL THEN split_part(d.change_kind, '_', 2) END AS share_kind, "
+    f"CASE WHEN {is_share_sql('d')} THEN split_part(d.change_kind, '_', 2) END AS share_kind, "
     "CASE d.change_kind WHEN 'shared_pipeline' THEN d.actor_account_id::text "
     "  WHEN 'shared_collection' THEN d.event_ref "
     "  WHEN 'shared_dashboard' THEN d.event_ref END AS share_ref, "
@@ -672,7 +680,7 @@ _DISPATCH_FROM = (
 _WHOLE_SOURCE: dict[str, str] = {
     "watchdog": caught_by_sql(" AND nt.subscription_id IS NOT NULL"),
     "collection_monitor": caught_by_sql(" AND nt.collection_id IS NOT NULL"),
-    "share": "d.property_id IS NULL",
+    "share": is_share_sql("d"),
 }
 
 

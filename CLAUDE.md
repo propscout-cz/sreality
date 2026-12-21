@@ -184,8 +184,8 @@ history: `docs/architecture.md` § Architectural rules — read it BEFORE modify
     properties, under the PROPERTY's status: P asks for an ad on P in that status (`active_sources` under active, else `all_sources`), a broker likewise,
     both met by one ad (estimation cohorts stay per-ad). **A property is SERVED (Browse, map, stats, the watchdog) only once PUBLISHED**
     (`toolkit/publication.py`: `properties.settled_at`, stamped by the maintenance pass, never before the engine READ its in-scope ads); detail by id
-    stays ungated. `notification_dispatches` is the event table, append-only for its producers' events (bar the deletions on record; account and
-    collection deletion cascade): three producers (`watchdog`; `collection_monitor`, anchored on `monitor_since` so a pre-membership change never
+    stays ungated. `notification_dispatches` is the event table, append-only for its producers' events (bar the deletions on record; account
+    deletion cascades): three producers (`watchdog`; `collection_monitor`, anchored on `monitor_since` so a pre-membership change never
     fires; `share`, written only by `api/shares.py`) write facts, never routing; system alerts are no producer. ONE identity index
     (`notification_dispatches_event_uq` over `EVENT_IDENTITY`) decides "same event?" for producers and merges; its sources are trigger rows; a merge re-points and
     marks a duplicate, never deletes; a deleted watchdog is retired. Feed, badge and push read `VISIBLE_SQL` (`REACHABLE_SQL` minus a 'new' a merge

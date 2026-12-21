@@ -1296,7 +1296,7 @@ def test_dispatch_select_names_what_a_share_opens() -> None:
 
     from api import notifications as nf
 
-    assert ("CASE WHEN d.property_id IS NULL THEN split_part(d.change_kind, '_', 2) END AS share_kind, "
+    assert ("CASE WHEN starts_with(d.change_kind, 'shared_') THEN split_part(d.change_kind, '_', 2) END AS share_kind, "
             "CASE d.change_kind WHEN 'shared_pipeline' THEN d.actor_account_id::text "
             "  WHEN 'shared_collection' THEN d.event_ref "
             "  WHEN 'shared_dashboard' THEN d.event_ref END AS share_ref") in nf._DISPATCH_SELECT
@@ -1360,7 +1360,7 @@ def test_the_list_and_mark_all_seen_read_the_one_feed_filter() -> None:
     )
     where, params = feed.where()
     assert where == (
-        f"{VISIBLE_SQL} AND (d.property_id IS NULL"
+        f"{VISIBLE_SQL} AND (starts_with(d.change_kind, 'shared_')"
         f" OR {caught_by_sql(' AND nt.subscription_id = ANY(%(subscription_id)s::uuid[])')}"
         f" OR {caught_by_sql(' AND nt.collection_id = ANY(%(collection_id)s::bigint[])')})"
         " AND d.change_kind = ANY(%(change_kind)s::text[]) AND d.seen_at IS NULL"
@@ -1426,7 +1426,7 @@ def test_visible_is_reachable_and_not_retracted_on_every_role() -> None:
     assert ("NOT EXISTS (SELECT 1 FROM property_dismissals pd WHERE pd.property_id = d.property_id "
             "AND pd.account_id = d.account_id AND pd.lifted_at IS NULL)") in REACHABLE_SQL
     # A share has no property and no trigger; any other event needs a source that still stands.
-    assert REACHABLE_SQL.endswith(f"AND (d.property_id IS NULL OR {caught_by_sql()})")
+    assert REACHABLE_SQL.endswith(f"AND (starts_with(d.change_kind, 'shared_') OR {caught_by_sql()})")
     assert caught_by_sql(" AND x") == (
         "EXISTS (SELECT 1 FROM notification_dispatch_triggers nt WHERE nt.dispatch_id = d.id "
         "AND NOT EXISTS (SELECT 1 FROM notification_subscriptions ws "
