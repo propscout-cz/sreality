@@ -66,10 +66,13 @@ export default function FeedFilterBar({
   filter,
   onChange,
   tone,
+  trailing,
 }: {
   filter: FeedFilter;
   onChange: (next: FeedFilter) => void;
   tone: 'desktop' | 'phone';
+  /* A control of the page's own, last in the bar's row (the photo size switch). */
+  trailing?: ReactNode;
 }) {
   const watchdogsRead = useQuery({
     queryKey: watchdogKeys.subscriptions,
@@ -211,6 +214,7 @@ export default function FeedFilterBar({
           value={filter.unread}
           onChange={(unread) => onChange({ ...filter, unread })}
         />
+        {trailing}
       </div>
       <ActiveFilters filters={active} words={WORDS} />
     </div>

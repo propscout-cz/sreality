@@ -28,7 +28,6 @@ vi.mock('@/lib/queries', async (importOriginal) => ({
   fetchListingsForCards: vi.fn(),
   fetchBrowseCount: vi.fn(async () => 1),
   fetchImagesForListingIds: vi.fn(async () => new Map()),
-  fetchListingCovers: vi.fn(async () => new Map()),
   fetchPropertyCollectionMemberSet: vi.fn(async () => new Map()),
   fetchPipelineMembers: vi.fn(async () => new Map()),
   fetchPipelineStages: vi.fn(async () => []),
