@@ -464,11 +464,19 @@ main's Railway commit statuses green; no credential rotation running"
 
 # checks_green <statusCheckRollup JSON> [<required workflow>]: list every check; fail unless there is at least one,
 # each finished green, and the required workflow (if named) reported. An unfinished check run has conclusion "" and a
-# status (QUEUED, IN_PROGRESS); a commit status has only a state.
+# status (QUEUED, IN_PROGRESS); a commit status has only a state. One check can report twice on one commit (the engine
+# light fails on the push and passes when the label arrives): the run that started last is the check's answer.
 checks_green() {
   node -e '
 const [file, required] = process.argv.slice(1);
-const rollup = JSON.parse(require("fs").readFileSync(file, "utf8")).statusCheckRollup || [];
+const every = JSON.parse(require("fs").readFileSync(file, "utf8")).statusCheckRollup || [];
+const key = (c) => `${c.workflowName || ""} / ${c.name || c.context}`;
+const latest = new Map();
+for (const c of every) {
+  const seen = latest.get(key(c));
+  if (!seen || String(c.startedAt || "") >= String(seen.startedAt || "")) latest.set(key(c), c);
+}
+const rollup = [...latest.values()];
 let ok = rollup.length > 0;
 if (!ok) console.log("    no checks reported yet");
 for (const c of rollup) {
