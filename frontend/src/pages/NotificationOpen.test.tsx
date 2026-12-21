@@ -69,7 +69,7 @@ beforeEach(() => {
   vi.mocked(api.markWatchdogDispatchSeen).mockReset();
   vi.mocked(api.postPushOpened).mockReset().mockResolvedValue(undefined);
   vi.mocked(api.listNotifications).mockResolvedValue({
-    data: [], total: 0, limit: 50, offset: 0, next_cursor: null,
+    data: [], next_cursor: null,
   });
 });
 

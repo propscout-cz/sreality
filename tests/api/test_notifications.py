@@ -1335,17 +1335,65 @@ def test_feed_mf_yield_is_the_number_the_matcher_filtered_on() -> None:
     assert "lp.mf_" not in nf._LISTING_PROJECTION
 
 
-def test_mark_all_seen_scoped_filters_by_source() -> None:
-    script: list[tuple[Any, list[tuple[Any, ...]], int]] = [
-        (lambda s: "UPDATE notification_dispatches d SET seen_at" in s, [], 5),
-    ]
-    conn = _FakeConn(script)
-    assert mark_all_seen(conn) == 5  # type: ignore[arg-type]
-    assert mark_all_seen(conn, source_kind="watchdog") == 5  # type: ignore[arg-type]
-    scoped_sql = [
-        s for s, _ in conn.executed if "UPDATE notification_dispatches" in s
-    ][-1]
-    assert "AND d.source_kind = %s" in scoped_sql
+def test_the_list_and_mark_all_seen_read_the_one_feed_filter() -> None:
+    """The button marks exactly the rows the list shows: both statements embed FeedFilter.where()
+    with the same parameters, so neither can filter on something the other does not."""
+    import uuid
+
+    from api.notifications import VISIBLE_SQL, FeedFilter, list_dispatches
+
+    sub = uuid.UUID("00000000-0000-0000-0000-0000000000a1")
+    feed = FeedFilter(
+        source_kind=("share",), subscription_id=(sub,), collection_id=(7,),
+        change_kind=("price_drop", "inactive"), seen="unseen",
+    )
+    where, params = feed.where()
+    assert where == (
+        f"{VISIBLE_SQL} AND (d.source_kind = ANY(%(source_kind)s::text[])"
+        " OR d.subscription_id = ANY(%(subscription_id)s::uuid[])"
+        " OR (d.source_kind = 'collection_monitor' AND d.collection_id = ANY(%(collection_id)s::bigint[])))"
+        " AND d.change_kind = ANY(%(change_kind)s::text[]) AND d.seen_at IS NULL"
+    )
+    assert params == {
+        "source_kind": ["share"], "subscription_id": [str(sub)], "collection_id": [7],
+        "change_kind": ["price_drop", "inactive"],
+    }
+    assert FeedFilter().where() == (VISIBLE_SQL, {})
+
+    conn = _FakeConn([(lambda s: "UPDATE notification_dispatches d SET seen_at" in s, [], 5)])
+    assert mark_all_seen(conn, feed) == 5  # type: ignore[arg-type]
+    list_dispatches(conn, feed)  # type: ignore[arg-type]
+    (update, update_params), (select, select_params) = conn.executed[-2:]
+    assert update.endswith(f"WHERE d.seen_at IS NULL AND {where}") and update_params == params
+    assert f"WHERE {where} ORDER BY d.dispatched_at DESC, d.id DESC LIMIT" in select
+    assert select_params == {**params, "limit": 50}
+
+
+def test_both_feed_routes_read_the_filter_off_the_same_query_string() -> None:
+    """Each list is a repeated key; a kind or source outside the registry is refused, never ignored
+    (an ignored filter shows, or marks read, everything)."""
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+
+    from api.notifications import FeedFilter
+    from api.routes import notifications as routes
+
+    seen: list[FeedFilter] = []
+    app = FastAPI()
+    app.include_router(routes.router)
+    app.dependency_overrides[routes.tenant_pool.tenant_conn] = lambda: None
+    client = TestClient(app)
+    sub = "00000000-0000-0000-0000-0000000000a1"
+    query = f"source_kind=share&subscription_id={sub}&collection_id=7&collection_id=9&change_kind=inactive&seen=unseen"
+    with pytest.MonkeyPatch.context() as mp:
+        mp.setattr(routes.nf, "list_dispatches", lambda _c, feed, **_k: seen.append(feed) or {})
+        mp.setattr(routes.nf, "mark_all_seen", lambda _c, feed: seen.append(feed) or 0)
+        assert client.get(f"/notifications/dispatches?{query}").status_code == 200
+        assert client.post(f"/notifications/mark-all-seen?{query}").status_code == 200
+        assert client.get("/notifications/dispatches?change_kind=shared_collection").status_code == 422
+        assert client.post("/notifications/mark-all-seen?source_kind=all").status_code == 422
+    assert seen[0] == seen[1] and seen[0].collection_id == (7, 9) and str(seen[0].subscription_id[0]) == sub
+    assert seen[0].source_kind == ("share",) and seen[0].change_kind == ("inactive",) and seen[0].seen == "unseen"
 
 
 # --- VISIBLE: one fragment for every in-app read, count and update (program § 3.6) ---
@@ -1377,14 +1425,14 @@ def test_visible_is_reachable_and_not_retracted_on_every_role() -> None:
 
 
 def test_every_in_app_read_count_and_update_carries_visible() -> None:
-    """The badge, the feed, its total, mark-all-seen and each watchdog's dispatch count must agree
+    """The badge, the feed, mark-all-seen and each watchdog's dispatch count must agree
     on what is visible — a count that includes rows the list hides is the badge-vs-list divergence
     migrations 351/378 exist to close, and a bell that counts a merge's marked repeat or a retired
     watchdog's alert would count an alert the feed never shows. The tap path (mark-seen and the
     row it returns) reads REACHABLE: a retracted alert leaves attention, never a direct tap on a
     push already sent, which opens the property the alert now names."""
     from api.notifications import (
-        _RESOLVE_DISPATCH_SQL, REACHABLE_SQL, VISIBLE_SQL, get_subscription, list_dispatches,
+        _RESOLVE_DISPATCH_SQL, REACHABLE_SQL, VISIBLE_SQL, FeedFilter, get_subscription, list_dispatches,
         list_subscriptions, mark_dispatch_seen,
     )
 
@@ -1392,9 +1440,9 @@ def test_every_in_app_read_count_and_update_carries_visible() -> None:
     conn = _FakeConn([(lambda s: s == resolve, [("d-1",)], 1)])
     get_unread_count(conn)  # type: ignore[arg-type]
     mark_all_seen(conn)  # type: ignore[arg-type]
-    mark_all_seen(conn, source_kind="watchdog")  # type: ignore[arg-type]
+    mark_all_seen(conn, FeedFilter(source_kind=("watchdog",)))  # type: ignore[arg-type]
     list_dispatches(conn)  # type: ignore[arg-type]
-    list_dispatches(conn, subscription_id="s-1", seen="unseen")  # type: ignore[arg-type]
+    list_dispatches(conn, FeedFilter(seen="unseen"))  # type: ignore[arg-type]
     get_subscription(conn, "s-1")  # type: ignore[arg-type]
     list_subscriptions(conn)  # type: ignore[arg-type]
     shown = [s for s, _ in conn.executed if "notification_dispatches" in s]
@@ -1403,13 +1451,13 @@ def test_every_in_app_read_count_and_update_carries_visible() -> None:
     # a duplicate of); the row it stamps and returns is REACHABLE-checked.
     tapped = [s for s, _ in conn.executed[len(shown):]
               if "notification_dispatches" in s and s != resolve]
-    assert len(shown) == 9 and len(tapped) == 2
+    assert len(shown) == 7 and len(tapped) == 2
     for sql in shown:
         assert VISIBLE_SQL in sql, sql
     for sql in tapped:
         assert REACHABLE_SQL in sql and VISIBLE_SQL not in sql, sql
     totals = [s for s in shown if s.startswith("SELECT count(*) FROM notification_dispatches d")]
-    assert len(totals) == 3  # the badge, and the two feed reads' first-page totals
+    assert len(totals) == 1  # the badge alone: the feed pages by cursor and counts nothing
     updates = [s for s in shown + tapped
                if s.startswith("UPDATE notification_dispatches d SET seen_at")]
     assert len(updates) == 3  # mark-all-seen twice, mark-seen once

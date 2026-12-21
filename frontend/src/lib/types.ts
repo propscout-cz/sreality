@@ -1253,10 +1253,6 @@ export interface WatchdogDispatch {
 
 export interface WatchdogDispatchesResponse {
   data: WatchdogDispatch[];
-  /* Cohort total — present on the first page only (null on cursor'd pages). */
-  total: number | null;
-  limit: number;
-  offset: number;
   next_cursor: string | null;
 }
 
@@ -1265,8 +1261,6 @@ export interface WatchdogDispatchesResponse {
 export interface NotificationUnreadCount {
   unread_count: number;
 }
-
-export type WatchdogSeenFilter = 'all' | 'seen' | 'unseen';
 
 /* One row of property_sources_public — one advert of a property: a row of the
  * property page's merged-adverts section. */
