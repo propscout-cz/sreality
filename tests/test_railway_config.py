@@ -130,9 +130,15 @@ def _check(name: str, conclusion: str, started: str) -> dict[str, str]:
       {"workflowName": "CI: engine light", "name": "engine-light", "conclusion": "", "status": "IN_PROGRESS",
        "startedAt": "2026-12-19T22:04:26Z"},
       _check("engine-light", "SUCCESS", "2026-12-19T21:54:20Z")], 1),
+    ([_check("pytest", "SUCCESS", "2026-12-19T21:54:19Z"),
+      _check("engine-light", "SUCCESS", "2026-12-19T21:54:20Z"),
+      {"workflowName": "CI: engine light", "name": "engine-light", "conclusion": "", "status": "QUEUED",
+       "startedAt": None}], 1),
+    ([{"context": "vite - sreality", "state": "SUCCESS"}, {"context": "API - sreality", "state": "SUCCESS"}], 0),
+    ([{"context": "vite - sreality", "state": "SUCCESS"}, {"context": "vite - sreality", "state": "PENDING"}], 1),
     ([], 1),
 ])
-def test_a_check_that_ran_twice_is_judged_by_its_latest_run(tmp_path: Path, runs: list[dict[str, str]],
+def test_a_check_that_ran_twice_is_judged_by_its_latest_run(tmp_path: Path, runs: list[dict[str, str | None]],
                                                             code: int) -> None:
     """The engine light fails on the push and passes once the coordinator labels the PR: both runs stay on the
     commit. The later one is the answer, in either direction, and a different check's red still stops the window."""
