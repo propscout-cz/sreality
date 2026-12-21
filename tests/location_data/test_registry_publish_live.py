@@ -163,26 +163,38 @@ def _square(level: str, code: int, west: float, east: float) -> rb.BoundaryFeatu
 
 
 def test_a_unit_the_pack_merged_into_its_neighbour_is_absorbed_and_a_hole_is_not(conn):
-    """#2726: the CSVs still list two KÚ the pack no longer draws. One's ground is inside a
-    neighbour's new boundary (absorbed, excused, recorded); the other's is drawn by nobody
-    (a hole in the pack: still missing)."""
+    """#2726: the CSVs still list units the pack no longer draws. Only a KÚ whose ground this
+    version's other KÚ cover is absorbed (excused, recorded); a hole, a half-covered KÚ, a KÚ
+    covered only by an obec, and an obec are all still missing."""
     v1 = _version(conn, "absorbed-v1", V1_DATE)
     v2 = _version(conn, "absorbed-v2", V2_DATE)
-    ku = _layer("katastralni_uzemi")
-    for code in (9_900_021, 9_900_022, 9_900_023):
-        _unit(conn, "katastralni_uzemi", code, v1, v2)
-    rb.load_feature(conn, _square("katastralni_uzemi", 9_900_021, 14.00, 14.01), ku, v1)
-    rb.load_feature(conn, _square("katastralni_uzemi", 9_900_022, 14.01, 14.02), ku, v1)
-    rb.load_feature(conn, _square("katastralni_uzemi", 9_900_023, 14.50, 14.51), ku, v1)
-    # v2's pack: 021 now spans 022's ground too; 022 and 023 are not drawn.
-    rb.load_feature(conn, _square("katastralni_uzemi", 9_900_021, 14.00, 14.02), ku, v2)
+    ku, obce = _layer("katastralni_uzemi"), _layer("obec")
+    k = "katastralni_uzemi"
+    for code in (9_900_021, 9_900_022, 9_900_023, 9_900_024, 9_900_025, 9_900_026):
+        _unit(conn, k, code, v1, v2)
+    for code in (9_900_027, 9_900_028, 9_900_029):
+        _unit(conn, "obec", code, v1, v2)
+    rb.load_feature(conn, _square(k, 9_900_021, 14.00, 14.01), ku, v1)
+    rb.load_feature(conn, _square(k, 9_900_022, 14.01, 14.02), ku, v1)   # merged into 021
+    rb.load_feature(conn, _square(k, 9_900_023, 14.50, 14.51), ku, v1)   # a hole: nobody draws it
+    rb.load_feature(conn, _square(k, 9_900_024, 14.60, 14.61), ku, v1)
+    rb.load_feature(conn, _square(k, 9_900_025, 14.61, 14.62), ku, v1)   # 024 takes half of it
+    rb.load_feature(conn, _square(k, 9_900_026, 14.70, 14.71), ku, v1)   # only an obec covers it
+    rb.load_feature(conn, _square("obec", 9_900_027, 14.80, 14.81), obce, v1)
+    rb.load_feature(conn, _square("obec", 9_900_028, 14.81, 14.82), obce, v1)  # merged into 027
+    rb.load_feature(conn, _square(k, 9_900_021, 14.00, 14.02), ku, v2)
+    rb.load_feature(conn, _square(k, 9_900_024, 14.60, 14.615), ku, v2)
+    rb.load_feature(conn, _square("obec", 9_900_029, 14.69, 14.72), obce, v2)
+    rb.load_feature(conn, _square("obec", 9_900_027, 14.80, 14.82), obce, v2)
 
-    assert rb.missing_geometry(conn, v2) == [("katastralni_uzemi", 2, [9_900_022, 9_900_023])]
-    assert rb.record_absorbed(conn, v2) == [("katastralni_uzemi", 9_900_022, [9_900_021])]
-    assert rb.missing_geometry(conn, v2) == [("katastralni_uzemi", 1, [9_900_023])]
+    assert rb.missing_geometry(conn, v2) == [
+        (k, 4, [9_900_022, 9_900_023, 9_900_025, 9_900_026]), ("obec", 1, [9_900_028])]
+    assert rb.record_absorbed(conn, v2) == [(k, 9_900_022, [9_900_021])]
+    assert rb.missing_geometry(conn, v2) == [
+        (k, 3, [9_900_023, 9_900_025, 9_900_026]), ("obec", 1, [9_900_028])]
     with conn.cursor() as cur:
         cur.execute("SELECT entity_code, detail FROM registry_load_discrepancies "
                     "WHERE registry_version_id = %s AND discrepancy = 'boundary_absorbed'", (v2,))
         assert cur.fetchall() == [(9_900_022, {"covered_share": 1.0, "into": [9_900_021]})]
     # A re-run (a resumed load) finds it again and the row's key absorbs the repeat.
-    assert rb.record_absorbed(conn, v2) == [("katastralni_uzemi", 9_900_022, [9_900_021])]
+    assert rb.record_absorbed(conn, v2) == [(k, 9_900_022, [9_900_021])]

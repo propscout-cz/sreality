@@ -760,6 +760,8 @@ SELECT m.level::text, count(*), (array_agg(m.code ORDER BY m.code))[1:10]
 # longer draws is absorbed, not missing, only when the pack PROVES where its ground went: this
 # version's other units of its level cover its last stored boundary. A hole in the pack covers
 # nothing, so a unit the pack merely lost still fails the gate.
+# Only a KÚ: an okres or obec the pack no longer draws is a town's whole frame and stays the gate's.
+ABSORBED_LEVELS = ("katastralni_uzemi",)
 ABSORBED_MIN_COVER = 0.99
 # A neighbour sharing only a re-surveyed edge is not a successor.
 SUCCESSOR_MIN_SHARE = 0.01
@@ -793,11 +795,11 @@ HAVING sum(overlap) >= %(cover)s * max(area)
 
 
 def record_absorbed(conn: psycopg.Connection, version_id: int) -> list[tuple[str, int, list[int]]]:
-    """Record a `boundary_absorbed` discrepancy for every `COMPLETE_LEVELS` member without
+    """Record a `boundary_absorbed` discrepancy for every `ABSORBED_LEVELS` member without
     geometry whose last stored boundary this version's other units of its level cover, and
     return (level, code, successor codes) of each."""
     with conn.cursor() as cur:
-        cur.execute(_ABSORBED_SQL, {"levels": list(COMPLETE_LEVELS), "version_id": version_id,
+        cur.execute(_ABSORBED_SQL, {"levels": list(ABSORBED_LEVELS), "version_id": version_id,
                                     "cover": ABSORBED_MIN_COVER, "successor": SUCCESSOR_MIN_SHARE})
         rows = [(str(level), int(code), float(share), [int(c) for c in into])
                 for level, code, share, into in cur.fetchall()]

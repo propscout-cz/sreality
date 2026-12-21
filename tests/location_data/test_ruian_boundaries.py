@@ -506,7 +506,8 @@ def test_an_absorbed_unit_is_proven_by_the_pack_and_recorded(monkeypatch):
                         lambda conn, v, **kw: recorded.append({"version": v, **kw}))
     conn = _Conn(rows=[("katastralni_uzemi", 798762, 1.000003, [709778])])
     assert rb.record_absorbed(conn, 5) == [("katastralni_uzemi", 798762, [709778])]
-    assert conn.executed[-1][1] == {"levels": list(rb.COMPLETE_LEVELS), "version_id": 5,
+    assert rb.ABSORBED_LEVELS == ("katastralni_uzemi",)
+    assert conn.executed[-1][1] == {"levels": ["katastralni_uzemi"], "version_id": 5,
                                     "cover": 0.99, "successor": 0.01}
     assert recorded == [{"version": 5, "entity_kind": "katastralni_uzemi", "entity_code": 798762,
                          "discrepancy": "boundary_absorbed",
