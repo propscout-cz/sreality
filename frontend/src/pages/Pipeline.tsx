@@ -45,7 +45,7 @@ import BoardSwitcher from '@/components/pipeline/BoardSwitcher';
 import { useNewPropertyDialog } from '@/components/NewPropertyProvider';
 import DelegatedStamp from '@/components/DelegatedStamp';
 import { CURATED_SETS, matchesScope, normalizeScope, type SetScope } from '@/lib/setScope';
-import { ActiveFilters, FilterMenu, type ActiveFilter } from '@/components/pipeline/FilterMenu';
+import { ActiveFilters, FilterMenu, type ActiveFilter } from '@/components/FilterMenu';
 import { offerCuratedSet } from '@/lib/curatedSetOffer';
 import {
   CuratedSetFilter,

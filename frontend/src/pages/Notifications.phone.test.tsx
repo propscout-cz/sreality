@@ -30,6 +30,8 @@ vi.mock('@/lib/api', async (importOriginal) => ({
   listNotifications: vi.fn(),
   getNotificationUnreadCount: vi.fn(),
   markWatchdogDispatchSeen: vi.fn(async () => ({})),
+  listWatchdogSubscriptions: vi.fn(),
+  listCollections: vi.fn(),
 }));
 vi.mock('@/lib/queries', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@/lib/queries')>()),
@@ -110,11 +112,10 @@ beforeEach(() => {
   window.scrollTo = vi.fn() as unknown as typeof window.scrollTo;
   vi.mocked(queries.fetchImagesForListingIds).mockResolvedValue(new Map());
   vi.mocked(api.getNotificationUnreadCount).mockResolvedValue({ unread_count: 2 });
+  vi.mocked(api.listWatchdogSubscriptions).mockResolvedValue({ data: [], total: 0 });
+  vi.mocked(api.listCollections).mockResolvedValue({ data: [], total: 0 });
   vi.mocked(api.listNotifications).mockResolvedValue({
     data: [row, share],
-    total: 2,
-    limit: 50,
-    offset: 0,
     next_cursor: null,
   });
   vi.mocked(auth.useAuth).mockReturnValue({
@@ -170,10 +171,9 @@ describe('<Notifications> at phone width', () => {
     expect(await screen.findByRole('link', { name: /^Price drop Praha 2/ })).toHaveAttribute('href', '/property/999');
     /* In place, not a new tab: that would leave the installed app. */
     expect(screen.getByRole('link', { name: /^Price drop Praha 2/ })).not.toHaveAttribute('target');
-    for (const name of ['Collections', 'Watchdogs', 'Shared', 'Unread', 'Mark all read']) {
+    for (const name of ['From', 'Type', 'All', 'Unread', 'Mark all read']) {
       expect(screen.getByRole('button', { name })).toBeInTheDocument();
     }
-    expect(screen.getAllByRole('button', { name: 'All' })).toHaveLength(2);
     expect(screen.getByRole('link', { name: 'Open collection' })).toHaveAttribute('href', '/collection/42');
     expectNoNestedInteractive(container);
   });
@@ -220,18 +220,29 @@ describe('<Notifications> at phone width', () => {
     await waitFor(() => expect(api.markWatchdogDispatchSeen).toHaveBeenCalledWith(row.id));
   });
 
-  it('draws the source and read filters as phone-tone joined bars', async () => {
+  it('draws the read filter as a phone-tone joined bar', async () => {
     renderPhone();
     await screen.findByRole('link', { name: /^Price drop Praha 2/ });
-    for (const name of ['Source', 'Read state']) {
-      const bar = screen.getByRole('group', { name });
-      const track = bar.firstElementChild as HTMLElement;
-      expect(track).toHaveClass('h-8', 'border-[var(--color-rule-strong)]');
-      const all = within(bar).getByRole('button', { name: 'All' });
-      expect(all.parentElement).toBe(track);
-      expect(all).toHaveAttribute('aria-pressed', 'true');
-      expect(all).toHaveClass('bg-[var(--color-inset)]', 'text-[var(--color-ink)]');
-      for (const b of within(bar).getAllByRole('button')) expect(b.className).not.toContain('copper');
+    const bar = screen.getByRole('group', { name: 'Read state' });
+    const track = bar.firstElementChild as HTMLElement;
+    expect(track).toHaveClass('h-8', 'border-[var(--color-rule-strong)]');
+    const all = within(bar).getByRole('button', { name: 'All' });
+    expect(all.parentElement).toBe(track);
+    expect(all).toHaveAttribute('aria-pressed', 'true');
+    expect(all).toHaveClass('bg-[var(--color-inset)]', 'text-[var(--color-ink)]');
+    for (const b of within(bar).getAllByRole('button')) expect(b.className).not.toContain('copper');
+  });
+
+  /* The same menus as the desktop, in the phone's own panel. */
+  it('opens From and Type as bottom sheets with a Done word', async () => {
+    renderPhone();
+    await screen.findByRole('link', { name: /^Price drop Praha 2/ });
+    for (const menu of ['From', 'Type']) {
+      fireEvent.click(screen.getByRole('button', { name: menu }));
+      const sheet = await screen.findByRole('dialog', { name: menu });
+      expect(within(sheet).getByRole('button', { name: menu === 'From' ? 'All watchdogs' : 'Price drop' })).toBeInTheDocument();
+      fireEvent.click(within(sheet).getByRole('button', { name: 'Done' }));
+      await waitFor(() => expect(screen.queryByRole('dialog', { name: menu })).toBeNull());
     }
   });
 
