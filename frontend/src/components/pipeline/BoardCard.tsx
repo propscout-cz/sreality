@@ -40,6 +40,7 @@ import TagChip from '@/components/curation/TagChip';
 import ArtifactLinkButton from '@/components/curation/ArtifactLinkButton';
 import { TAG_ASSIGN_LABEL, TagAssignMenu } from '@/components/curation/TagAssignList';
 import { useCardHydration } from '@/lib/hydration';
+import { ListingRowPhoto } from '@/components/RowPhoto';
 import type { ListingBroker } from '@/lib/brokers';
 import type { PipelineBoardCard } from '@/lib/types';
 import {
@@ -49,29 +50,6 @@ import {
 
 export const CARD_PREFIX = 'card:';
 export const STAGE_PREFIX = 'stage:';
-
-function CardThumb({
-  url,
-  inactive,
-  size,
-}: {
-  url: string | null;
-  inactive: boolean;
-  size: PipelineCardSize;
-}) {
-  const cls = `${PIPELINE_CARD_GEOMETRY[size].thumb} rounded-[var(--radius-sm)] border border-[var(--color-rule)]`;
-  if (!url) return <div className={`${cls} bg-[var(--color-inset)]`} aria-hidden />;
-  // Same gentle desaturation Browse's card photo gets when is_active=false —
-  // the only signal left in the photo lane once the surface carries status.
-  return (
-    <img
-      src={url}
-      alt=""
-      loading="lazy"
-      className={`${cls} object-cover ${inactive ? 'saturate-[0.4] brightness-[0.97]' : ''}`}
-    />
-  );
-}
 
 /* The card's tags, as chips, and the one way to change them: the row is the
  * trigger of the shared assign list (rule #18 — the same list the property
@@ -145,13 +123,12 @@ export function CardFace({
    * board's structural read no longer carries them, and CardFace renders both
    * in-column and inside the drag overlay, so context is what keeps those two
    * mount points from drifting apart. */
-  const { coverFor, brokersFor, brokersPending } = useCardHydration();
+  const { brokersFor, brokersPending } = useCardHydration();
   /* A read-only shared board shows no tags and no artifact link: the owner's
    * curation is not readable under a read share (ruling 2), so neither read is
    * made — the card is the board's own fields only. */
   const readOnly = useActingReadOnly();
   const newTab = useNewTabProps();
-  const cover = coverFor(card.listing_id);
   /* MS7: the property's list, compact — its first broker, "+N" for the rest. */
   const brokerList = brokersFor(card.property_id);
   const broker = brokerList?.brokers[0] ?? null;
@@ -192,13 +169,21 @@ export function CardFace({
      a column so the photo sits above the text at full card width instead of
      beside it. Keeping one tree means a field added to the card can never
      appear at one size and not another. */
-  const { stacked, showsYield } = PIPELINE_CARD_GEOMETRY[size];
+  const { stacked, showsYield, thumb } = PIPELINE_CARD_GEOMETRY[size];
   const mfYield = showsYield ? mfYieldLine(card.mf_gross_yield_pct) : null;
 
   return (
     <div>
       <div className={stacked ? 'flex flex-col gap-2' : 'flex gap-2.5'}>
-        <CardThumb url={cover} inactive={inactive} size={size} />
+        {/* The shared row photo in the board's own geometry. Its own `group`:
+            the chevrons show over the photo under the pointer, not on every
+            card the pointer crosses. */}
+        <ListingRowPhoto
+          listingId={card.listing_id}
+          inactive={inactive}
+          aspect=""
+          className={`group ${thumb}`}
+        />
         <div className="min-w-0 flex-1">
           <p className={`truncate text-sm ${head ? inkColor : 'text-[var(--color-ink-4)]'}`}>
             {/* The card is a property, so it links to the property page, and

@@ -45,7 +45,7 @@ import BoardSwitcher from '@/components/pipeline/BoardSwitcher';
 import { useNewPropertyDialog } from '@/components/NewPropertyProvider';
 import DelegatedStamp from '@/components/DelegatedStamp';
 import { CURATED_SETS, matchesScope, normalizeScope, type SetScope } from '@/lib/setScope';
-import { ActiveFilters, FilterMenu, type ActiveFilter } from '@/components/pipeline/FilterMenu';
+import { ActiveFilters, FilterMenu, type ActiveFilter } from '@/components/FilterMenu';
 import { offerCuratedSet } from '@/lib/curatedSetOffer';
 import {
   CuratedSetFilter,
@@ -59,6 +59,7 @@ import PhonePipelineSkeleton from '@/components/phone/PhonePipelineSkeleton';
 import { lazyChunk } from '@/lib/lazyChunk';
 import { usePipelineCard } from '@/lib/usePipelineCard';
 import { CardHydrationProvider } from '@/lib/hydration';
+import { PHOTOS_PER_CARD } from '@/lib/hydration/cardPhotos';
 import { LocationTypeahead } from '@/components/filter-controls/LocationTypeahead';
 import { MultiselectChips } from '@/components/filter-controls/MultiselectChips';
 import { type EnumOptionLite } from '@/components/filter-controls/types';
@@ -537,10 +538,9 @@ function BoardPage({ active, shares }: { active: ActiveBoard; shares: PipelineSh
       ) : (
         <CardHydrationProvider
           listingIds={visibleListingIds}
-          /* The board's card face: one 48px thumbnail and a broker line. No
-             carousel — asking the multi-image read for one photo per card is
-             exactly what W4's listing_cover_public replaced. */
-          renders={{ covers: true, brokers: cards }}
+          /* The board's card face: the row photo (every photo of the card's
+             ad, paged in place) and a broker line. */
+          renders={{ photos: PHOTOS_PER_CARD, brokers: cards }}
         >
           <Board
             live={lanes.live}

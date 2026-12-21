@@ -128,7 +128,16 @@ DEFAULT_SCOPE: Scope = Scope(tuple(
 # that seed plus about two months of it. `rt_scope = all` is refused unless `rt_max_schema_mb`
 # is at least this, so "run the whole corpus" and "pay for the whole corpus" are ONE decision
 # and not two. (`/home/hejtm/autodedup-artifacts/w9d/projection_correction.json`.)
-CORPUS_PROJECTION_MB: int = 17000
+#
+# 32,000 since 2026-12-19, re-measured on the live store: 15,490 MB for the 611,345 adverts in
+# scope, and the 720,597 the scope does not hold project ~14,850 MB more at the seed's own
+# costs (BUILD_BYTES_PER_LISTING + CUT_BYTES_PER_LISTING, 21.1 kB an advert), ~30,300 MB.
+# That is a FLOOR, not a budget with room: the live store costs ~26 kB an advert (~34,000 MB
+# for the corpus) and grows ~100 MB a day at less than half of it, so whoever opens `all`
+# re-measures and raises both constants. 17,000 was W9d's projection from before the store
+# existed and the schema alone is within 10 % of it, so it no longer priced the corpus. The
+# gate reads MAX_SCHEMA_MB (`guard_agrees`); no `rt_max_schema_mb` row exists.
+CORPUS_PROJECTION_MB: int = 32000
 
 
 def parse_scope(raw: Any) -> Scope:

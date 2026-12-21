@@ -3,7 +3,9 @@ import {
   useImperativeHandle,
   useState,
   type ImgHTMLAttributes,
+  type KeyboardEvent,
   type ReactNode,
+  type RefObject,
 } from 'react';
 import ImageTagBadge from './ImageTagBadge';
 import { type TaggedImageUrl } from '@/lib/imageTags';
@@ -41,6 +43,9 @@ interface Props {
   /* Chevrons fade in on parent `.group` hover (cards) rather than always
    * showing (a panel with no hover-group wrapper). */
   fadeChevrons?: boolean;
+  /* The "n / total" counter fades in the same way: on a row-sized frame a
+   * permanent counter covers a quarter of the photo. */
+  fadeCounter?: boolean;
   /* The current frame's room tag, bottom-left. A Browse card passes false: its photo
    * draws no room tag (ruling P02, operator note 2026-10-27). Default true. */
   roomTag?: boolean;
@@ -73,6 +78,17 @@ export interface ImageCarouselHandle {
   step: (delta: number) => boolean;
 }
 
+/* ← → page the photos from wherever focus sits inside the element this is the
+ * onKeyDown of (a card, a row); the chevrons stay for the mouse. A menu
+ * portalled out of that element still bubbles here: its arrows are its own. */
+export const pagePhotosOnArrows =
+  (carousel: RefObject<ImageCarouselHandle | null>) =>
+  (e: KeyboardEvent<HTMLElement>): void => {
+    if (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight') return;
+    if (!e.currentTarget.contains(e.target as Node)) return;
+    if (carousel.current?.step(e.key === 'ArrowRight' ? 1 : -1)) e.preventDefault();
+  };
+
 const ImageCarousel = forwardRef<ImageCarouselHandle, Props>(function ImageCarousel({
   images,
   startIndex = 0,
@@ -81,6 +97,7 @@ const ImageCarousel = forwardRef<ImageCarouselHandle, Props>(function ImageCarou
   imgClassName = '',
   hoverZoom = false,
   fadeChevrons = false,
+  fadeCounter = false,
   roomTag = true,
   tabbableChevrons = true,
   eager = false,
@@ -160,7 +177,7 @@ const ImageCarousel = forwardRef<ImageCarouselHandle, Props>(function ImageCarou
           the top-left corner, which the caller's overlay controls (the Browse
           card's bookmark + collection buttons, --z-card-action) own. */}
       {hasMany && (
-        <span className="absolute bottom-1 right-1 z-[1] px-1.5 py-0.5 text-[0.6rem] tracking-[0.08em] tabular-nums rounded-[var(--radius-xs)] bg-[var(--color-paper-3)]/85 border border-[var(--color-rule)] text-[var(--color-ink-2)] backdrop-blur-sm">
+        <span className={`absolute bottom-1 right-1 z-[1] px-1.5 py-0.5 text-[0.6rem] tracking-[0.08em] tabular-nums rounded-[var(--radius-xs)] bg-[var(--color-paper-3)]/85 border border-[var(--color-rule)] text-[var(--color-ink-2)] backdrop-blur-sm${fadeCounter ? ' opacity-0 transition-opacity group-hover:opacity-100' : ''}`}>
           {safeIndex + 1} / {images.length}
         </span>
       )}

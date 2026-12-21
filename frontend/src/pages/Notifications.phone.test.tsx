@@ -5,7 +5,7 @@
  * that carry it (as Health's phone pass is); the measured fit — no horizontal
  * scroll at 375 px and 320 px, prices never split — was checked in headless
  * Chromium, not here. */
-import { render, screen, waitFor, within } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -16,7 +16,7 @@ import * as auth from '@/lib/auth';
 import * as queries from '@/lib/queries';
 import { TitleController } from '@/lib/pageTitle';
 import { PHONE_SHELL_QUERY } from '@/lib/phoneShell';
-import type { WatchdogDispatch } from '@/lib/types';
+import { bareImage, type WatchdogDispatch } from '@/lib/types';
 import { expectNoNestedInteractive } from '@/test/a11y';
 
 import Notifications from './Notifications';
@@ -29,10 +29,13 @@ vi.mock('@/lib/api', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@/lib/api')>()),
   listNotifications: vi.fn(),
   getNotificationUnreadCount: vi.fn(),
+  markWatchdogDispatchSeen: vi.fn(async () => ({})),
+  listWatchdogSubscriptions: vi.fn(),
+  listCollections: vi.fn(),
 }));
 vi.mock('@/lib/queries', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@/lib/queries')>()),
-  fetchListingCovers: vi.fn(),
+  fetchImagesForListingIds: vi.fn(),
 }));
 
 const row: WatchdogDispatch = {
@@ -107,13 +110,12 @@ function setNarrow(narrow: boolean) {
 
 beforeEach(() => {
   window.scrollTo = vi.fn() as unknown as typeof window.scrollTo;
-  vi.mocked(queries.fetchListingCovers).mockResolvedValue(new Map());
+  vi.mocked(queries.fetchImagesForListingIds).mockResolvedValue(new Map());
   vi.mocked(api.getNotificationUnreadCount).mockResolvedValue({ unread_count: 2 });
+  vi.mocked(api.listWatchdogSubscriptions).mockResolvedValue({ data: [], total: 0 });
+  vi.mocked(api.listCollections).mockResolvedValue({ data: [], total: 0 });
   vi.mocked(api.listNotifications).mockResolvedValue({
     data: [row, share],
-    total: 2,
-    limit: 50,
-    offset: 0,
     next_cursor: null,
   });
   vi.mocked(auth.useAuth).mockReturnValue({
@@ -169,10 +171,9 @@ describe('<Notifications> at phone width', () => {
     expect(await screen.findByRole('link', { name: /^Price drop Praha 2/ })).toHaveAttribute('href', '/property/999');
     /* In place, not a new tab: that would leave the installed app. */
     expect(screen.getByRole('link', { name: /^Price drop Praha 2/ })).not.toHaveAttribute('target');
-    for (const name of ['Collections', 'Watchdogs', 'Shared', 'Unread', 'Mark all read']) {
+    for (const name of ['From', 'Type', 'All', 'Unread', 'Mark all read']) {
       expect(screen.getByRole('button', { name })).toBeInTheDocument();
     }
-    expect(screen.getAllByRole('button', { name: 'All' })).toHaveLength(2);
     expect(screen.getByRole('link', { name: 'Open collection' })).toHaveAttribute('href', '/collection/42');
     expectNoNestedInteractive(container);
   });
@@ -184,9 +185,11 @@ describe('<Notifications> at phone width', () => {
     expect(list.className).toContain('max-md:-mx-4');
     expect(list.parentElement!.parentElement!.className).toContain('max-md:px-4');
     /* A row turns into two lines beside its photo: chip and time, then what it is about. */
-    expect(rowLink.className).toContain('max-md:grid-cols-[0.375rem_4.5rem_minmax(0,1fr)_auto]');
-    expect(rowLink.className).toContain('max-md:px-4');
-    const [, photo, chip, about, time] = Array.from(rowLink.children) as HTMLElement[];
+    const row = rowLink.parentElement!;
+    expect(row.className).toContain('max-md:grid-cols-[0.375rem_auto_minmax(0,1fr)_auto]');
+    expect(row.className).toContain('max-md:px-4');
+    const [, photo, chip, about, time] = Array.from(row.children) as HTMLElement[];
+    expect(about).toBe(rowLink);
     expect(photo).toHaveClass('max-md:row-span-2');
     expect(chip).toHaveClass('justify-self-start');
     expect(about).toHaveClass('max-md:col-start-3', 'max-md:col-span-2', 'max-md:row-start-2');
@@ -199,18 +202,47 @@ describe('<Notifications> at phone width', () => {
   /* Operator ruling 2026-10-27: a phone screen's pick-one is the joined bar in the
    * phone tone — chosen = ink on the inset well, never copper (colour on the phone
    * only ever means a stage). */
-  it('draws the source and read filters as phone-tone joined bars', async () => {
+  /* A finger swipes where a pointer hovers: the row's photo is the phone strip,
+     each slide its own link (no hover chevrons, no size switch), and a tap on it
+     marks the row read as a tap on its text does. */
+  it('swipes the row photo as a strip, and a tap on it marks the row read', async () => {
+    vi.mocked(queries.fetchImagesForListingIds).mockResolvedValue(
+      new Map([[501, [bareImage(1, null, 'https://cdn.example/1.jpg'), bareImage(2, null, 'https://cdn.example/2.jpg')]]]),
+    );
+    renderPhone();
+    const photos = await screen.findByRole('group', { name: 'Fotky, 2' });
+    expect(photos.parentElement!.parentElement).toHaveClass('card-action', 'w-[4.5rem]');
+    const slide = within(photos).getByRole('link', { name: 'Fotka 1 z 2' });
+    expect(slide).toHaveAttribute('href', '/property/999');
+    expect(screen.queryByRole('button', { name: 'Next photo' })).toBeNull();
+    expect(screen.queryByRole('group', { name: 'Photo size' })).toBeNull();
+    fireEvent.click(slide);
+    await waitFor(() => expect(api.markWatchdogDispatchSeen).toHaveBeenCalledWith(row.id));
+  });
+
+  it('draws the read filter as a phone-tone joined bar', async () => {
     renderPhone();
     await screen.findByRole('link', { name: /^Price drop Praha 2/ });
-    for (const name of ['Source', 'Read state']) {
-      const bar = screen.getByRole('group', { name });
-      const track = bar.firstElementChild as HTMLElement;
-      expect(track).toHaveClass('h-8', 'border-[var(--color-rule-strong)]');
-      const all = within(bar).getByRole('button', { name: 'All' });
-      expect(all.parentElement).toBe(track);
-      expect(all).toHaveAttribute('aria-pressed', 'true');
-      expect(all).toHaveClass('bg-[var(--color-inset)]', 'text-[var(--color-ink)]');
-      for (const b of within(bar).getAllByRole('button')) expect(b.className).not.toContain('copper');
+    const bar = screen.getByRole('group', { name: 'Read state' });
+    const track = bar.firstElementChild as HTMLElement;
+    expect(track).toHaveClass('h-8', 'border-[var(--color-rule-strong)]');
+    const all = within(bar).getByRole('button', { name: 'All' });
+    expect(all.parentElement).toBe(track);
+    expect(all).toHaveAttribute('aria-pressed', 'true');
+    expect(all).toHaveClass('bg-[var(--color-inset)]', 'text-[var(--color-ink)]');
+    for (const b of within(bar).getAllByRole('button')) expect(b.className).not.toContain('copper');
+  });
+
+  /* The same menus as the desktop, in the phone's own panel. */
+  it('opens From and Type as bottom sheets with a Done word', async () => {
+    renderPhone();
+    await screen.findByRole('link', { name: /^Price drop Praha 2/ });
+    for (const menu of ['From', 'Type']) {
+      fireEvent.click(screen.getByRole('button', { name: menu }));
+      const sheet = await screen.findByRole('dialog', { name: menu });
+      expect(within(sheet).getByRole('button', { name: menu === 'From' ? 'All watchdogs' : 'Price drop' })).toBeInTheDocument();
+      fireEvent.click(within(sheet).getByRole('button', { name: 'Done' }));
+      await waitFor(() => expect(screen.queryByRole('dialog', { name: menu })).toBeNull());
     }
   });
 

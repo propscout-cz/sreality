@@ -53,7 +53,6 @@ vi.mock('@/lib/queries', async (importOriginal) => ({
   fetchPropertyCollectionMemberSet: vi.fn(),
   fetchIsDismissed: vi.fn(),
   fetchImagesForListingIds: vi.fn(),
-  fetchListingCovers: vi.fn(),
   fetchListingFloors: vi.fn(),
   fetchNoteCounts: vi.fn(),
 }));
@@ -171,7 +170,6 @@ describe('<CollectionDetail>', () => {
     vi.mocked(queries.fetchPropertyCollectionMemberSet).mockResolvedValue(new Map([[42, [1]], [43, [1]]]));
     vi.mocked(queries.fetchIsDismissed).mockResolvedValue(false);
     vi.mocked(queries.fetchImagesForListingIds).mockResolvedValue(new Map());
-    vi.mocked(queries.fetchListingCovers).mockResolvedValue(new Map());
     vi.mocked(queries.fetchListingFloors).mockResolvedValue(new Map());
     vi.mocked(queries.fetchNoteCounts).mockResolvedValue(new Map());
   });

@@ -86,8 +86,8 @@ def test_the_window_waits_for_a_status_from_every_service_the_iac_file_declares(
 
 def _wizard_node_script(function: str) -> str:
     """The `node -e '…'` program inside one wizard function."""
-    body = WIZARD.read_text(encoding="utf-8").split(f"\n{function}() {{\n", 1)[1].split("\n}\n", 1)[0]
-    return body.split("node -e '", 1)[1].rsplit("' ", 1)[0]
+    body = WIZARD.read_text(encoding="utf-8").split(f"\n{function}() {{\n", 1)[1]
+    return body.split("node -e '", 1)[1].split("\n' ", 1)[0]
 
 
 @pytest.mark.parametrize(("posted", "code"), [
@@ -108,6 +108,46 @@ def test_the_merge_statuses_are_final_only_once_every_service_posted(tmp_path: P
     status.write_text(json.dumps({"statuses": [{"context": c, "state": v} for c, v in posted.items()]}))
     contexts = ["vite - sreality", "API - sreality", "realtime-worker - sreality", "realtime-worker - job-runner"]
     run = subprocess.run([node, "-e", _wizard_node_script("railway_statuses"), str(status), *contexts],
+                         capture_output=True, text=True, timeout=60, check=False)
+    assert run.returncode == code, run.stdout + run.stderr
+
+
+def _check(name: str, conclusion: str, started: str) -> dict[str, str]:
+    return {"workflowName": "CI: engine light" if name == "engine-light" else "CI: tests", "name": name,
+            "conclusion": conclusion, "status": "COMPLETED", "startedAt": started}
+
+
+@pytest.mark.parametrize(("runs", "code"), [
+    ([_check("pytest", "SUCCESS", "2026-12-19T21:54:19Z"),
+      _check("engine-light", "FAILURE", "2026-12-19T21:54:20Z"),
+      _check("engine-light", "SUCCESS", "2026-12-19T22:04:26Z")], 0),
+    ([_check("pytest", "SUCCESS", "2026-12-19T21:54:19Z"),
+      _check("engine-light", "SUCCESS", "2026-12-19T21:54:20Z"),
+      _check("engine-light", "FAILURE", "2026-12-19T22:04:26Z")], 1),
+    ([_check("pytest", "FAILURE", "2026-12-19T21:54:19Z"),
+      _check("engine-light", "SUCCESS", "2026-12-19T22:04:26Z")], 1),
+    ([_check("pytest", "SUCCESS", "2026-12-19T21:54:19Z"),
+      {"workflowName": "CI: engine light", "name": "engine-light", "conclusion": "", "status": "IN_PROGRESS",
+       "startedAt": "2026-12-19T22:04:26Z"},
+      _check("engine-light", "SUCCESS", "2026-12-19T21:54:20Z")], 1),
+    ([_check("pytest", "SUCCESS", "2026-12-19T21:54:19Z"),
+      _check("engine-light", "SUCCESS", "2026-12-19T21:54:20Z"),
+      {"workflowName": "CI: engine light", "name": "engine-light", "conclusion": "", "status": "QUEUED",
+       "startedAt": None}], 1),
+    ([{"context": "vite - sreality", "state": "SUCCESS"}, {"context": "API - sreality", "state": "SUCCESS"}], 0),
+    ([{"context": "vite - sreality", "state": "SUCCESS"}, {"context": "vite - sreality", "state": "PENDING"}], 1),
+    ([], 1),
+])
+def test_a_check_that_ran_twice_is_judged_by_its_latest_run(tmp_path: Path, runs: list[dict[str, str | None]],
+                                                            code: int) -> None:
+    """The engine light fails on the push and passes once the coordinator labels the PR: both runs stay on the
+    commit. The later one is the answer, in either direction, and a different check's red still stops the window."""
+    node = shutil.which("node")
+    if node is None:
+        pytest.skip("no node")
+    checks = tmp_path / "pr-checks.json"
+    checks.write_text(json.dumps({"statusCheckRollup": runs}))
+    run = subprocess.run([node, "-e", _wizard_node_script("checks_green"), str(checks), ""],
                          capture_output=True, text=True, timeout=60, check=False)
     assert run.returncode == code, run.stdout + run.stderr
 

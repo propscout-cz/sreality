@@ -70,7 +70,8 @@ from autodedup.features import _attr_map as _feature_attr_map
 from autodedup.fingerprint import Fingerprint, build_fingerprint
 from autodedup.d43 import relation_for
 from autodedup.guards import (
-    UNIT_DESIGNATOR_VETO, GuardSide, exemption_window_quota, in_exemption_window, pair_veto,
+    UNIT_DESIGNATOR_VETO, WINDOW_KEY_PROBES, GuardSide, exemption_window_quota,
+    gallery_window_only, in_exemption_window, pair_veto, window_key_still_possible,
 )
 from autodedup.hazard_context import BlockCell, ContextIndex, ContextStamp, rail_plan
 from autodedup.hazard_context import address_block_key, category_group
@@ -799,17 +800,24 @@ def _fill(
     out: dict[int, set[str]] = {}
     # C4c: the candidates only an area exemption admits, in fill order, seated after the fill.
     window: dict[int, set[str]] = {}
+    # E1001: the gallery limb's candidates no key of `WINDOW_KEY_PROBES` has reached YET (met
+    # under a probe that fills before them): they hold a place in the fill order and none in
+    # the quota until such a key confirms them, whatever the quota holds by then (the seats go
+    # to the first confirmed in fill order, so the set confirmed is order free). One first met
+    # after the last of those probes can no longer be reached and is `unreached`: no place.
+    waiting: set[int] = set()
+    unreached: set[int] = set()
     cap = settings.max_candidates_per_listing
     quota = exemption_window_quota(cap)
-    # The loose probe's window candidates: the count before it, after it, and whether the quota
-    # turned one away inside it.
-    loose_span: tuple[int, int, bool] | None = None
+    # The window candidates first met inside the loose probe, and whether the quota turned one
+    # away inside it.
+    loose_run: list[int] = []
+    loose_overflow = False
     for probe in probes:
         # A probe whose tokens are out of order fills the same set in any order unless the cap
         # turns away a base candidate the floor would admit while it is read, or the window's
         # seats end among the candidates it met first.
         ordered = probe != loose or len(out) >= cap
-        start, overflow = len(window), False
         for token in by_probe[probe]:
             if keyer.is_exploded(probe, token):
                 continue
@@ -821,6 +829,10 @@ def _fill(
                     hit = window.get(other)
                 if hit is not None:
                     hit.add(probe)
+                    if probe in WINDOW_KEY_PROBES:
+                        waiting.discard(other)
+                    continue
+                if other in unreached:
                     continue
                 pair = (listing_id, other) if listing_id < other else (other, listing_id)
                 if len(out) >= cap:
@@ -841,18 +853,28 @@ def _fill(
                     continue
                 if not in_exemption_window(side, row, settings):
                     out[other] = {probe}
-                elif len(window) < quota:
+                elif (gallery_window_only(side, row, settings)
+                      and probe not in WINDOW_KEY_PROBES):
+                    if window_key_still_possible(probe, probes):
+                        window[other] = {probe}
+                        waiting.add(other)
+                    else:
+                        unreached.add(other)
+                elif len(window) - len(waiting) < quota:
                     window[other] = {probe}
-                else:
-                    overflow = True
-        if not ordered:
-            loose_span = (start, len(window), overflow)
+                    if not ordered:
+                        loose_run.append(other)
+                elif not ordered:
+                    loose_overflow = True
     seats = min(cap - len(out), quota)
-    if loose_span is not None:
-        start, end, overflow = loose_span
-        if start < seats and (seats < end or overflow):
+    confirmed = [other for other in window if other not in waiting]
+    if loose_run:
+        # Read at the end: a later probe's key can still confirm a candidate that waits ahead
+        # of the run, which moves the run's place among the seats.
+        start = confirmed.index(loose_run[0])
+        if start < seats and (seats < start + len(loose_run) or loose_overflow):
             return None
-    for other in list(window)[:seats]:
+    for other in confirmed[:seats]:
         out[other] = window[other]
     return out
 

@@ -454,7 +454,7 @@ def test_rows_main_wrote_with_none_of_the_new_columns_end_as_a_fresh_w34_seed(
 
 def test_a_w31_cut_is_written_without_the_keys_main_does_not_know(tmp_path: Path) -> None:
     """#2056 review, finding 5: main refuses a settings key it does not know. A generation
-    switched BACK to w31 in place stores none of the four, so a reverted worker reads it; a w34
+    switched BACK to w31 in place stores none of the five, so a reverted worker reads it; a w34
     cut names every one it sets, and both read back as the row that wrote them."""
     from autodedup.incremental_lane import SETTINGS_KEYS_SINCE_W31, stored_settings
     from autodedup.settings import Settings
