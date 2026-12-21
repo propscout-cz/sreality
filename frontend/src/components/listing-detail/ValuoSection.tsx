@@ -16,6 +16,7 @@ import { RunStatusChip } from '@/components/estimation/RunPanel';
 import { SingleSelectDropdown } from '@/components/filter-controls/SingleSelectDropdown';
 import { InfoHint } from '@/components/settings/SectionChrome';
 import Panel, { PanelEmpty, PanelGroup } from '@/components/Panel';
+import { ROW_PHOTO_WIDTH, RowPhotoButton, RowPhotoSizeToggle, useRowPhotoSize } from '@/components/RowPhoto';
 import { Th, cellClass, type Column } from '@/components/table';
 import { ApiError } from '@/lib/api';
 import {
@@ -237,7 +238,7 @@ const HISTORY_COLUMNS: Column<Valuation>[] = [
 
 /* Only a web address becomes a link: the URL is Valuo's, not ours. */
 const webUrl = (u: string | null | undefined) => (u && /^https?:\/\//i.test(u) ? u : null);
-const NO_PHOTO = 'block h-[3.375rem] w-[4.5rem] rounded-[var(--radius-xs)] border border-dashed border-[var(--color-rule-strong)]';
+const NO_PHOTO = 'block aspect-[4/3] rounded-[var(--radius-sm)] border border-dashed border-[var(--color-rule-strong)]';
 const NUM = 'font-mono tabular-nums whitespace-nowrap';
 /* A shade on the box's right edge while columns sit past it (below ~1024 px): the paper cover rides with the content
  * (local) and hides the edge's shade (scroll) once the last column is in view, or when nothing overflows. */
@@ -296,7 +297,7 @@ function Comparables({ valuation: v, fields, adUrls }: {
   valuation: Valuation; fields: readonly ValuoField[]; adUrls: readonly (string | null)[];
 }) {
   const [opened, setOpened] = useState<ValuoRecord | null>(null);
-  const [broken, setBroken] = useState<ReadonlySet<number>>(() => new Set());
+  const photoSize = useRowPhotoSize('sreality.valuo.photoSize');
   const [dropped, setDropped] = useState<ReadonlySet<number>>(() => new Set());
   const records = v.records ?? [];
   if (records.length === 0) return null;
@@ -307,20 +308,22 @@ function Comparables({ valuation: v, fields, adUrls }: {
   const toggle = (i: number) => setDropped((d) => { const next = new Set(d); if (!next.delete(i)) next.add(i); return next; });
   // The advert detail's shape is unseen in production yet: only a string reads as an address.
   const address = (r: ValuoRecord) => (typeof r.address === 'string' && r.address !== '' ? r.address : r.place);
-  const photo = (r: ValuoRecord, i: number) => (r.photos?.[0] && !broken.has(i) ? (
-    <button type="button" onClick={() => setOpened(r)}
-      aria-label={`Fotografie (${r.photos?.length ?? 0}): ${address(r) ?? 'srovnání'}`}
-      className="block h-[3.375rem] w-[4.5rem] overflow-hidden rounded-[var(--radius-xs)] bg-[var(--color-inset)]">
-      <img src={r.photos[0].thumb} alt={address(r) ?? 'Fotka srovnání'} loading="lazy" decoding="async"
-        onError={() => setBroken((b) => new Set(b).add(i))} className="block h-full w-full object-cover" />
-    </button>
-  ) : <span aria-hidden className={NO_PHOTO} />);
+  /* Valuo's own small copy at the small step, its full photo above it. */
+  const photo = (r: ValuoRecord) => (r.photos?.[0] ? (
+    <RowPhotoButton
+      images={r.photos.map((p) => ({ url: photoSize.value === 'sm' ? p.thumb : p.full, tag: null, confidence: null }))}
+      className={ROW_PHOTO_WIDTH[photoSize.value]}
+      referrerPolicy="no-referrer"
+      label={`Fotografie (${r.photos.length}): ${address(r) ?? 'srovnání'}`}
+      onOpen={() => setOpened(r)}
+    />
+  ) : <span aria-hidden className={`${NO_PHOTO} ${ROW_PHOTO_WIDTH[photoSize.value]}`} />);
   const columns: Column<ValuoRecord>[] = [
-    { header: 'Foto', cell: (r, i) => (base == null ? photo(r, i) : (
+    { header: 'Foto', cell: (r, i) => (base == null ? photo(r) : (
       <div className="flex items-center gap-2">
         <input type="checkbox" checked={!dropped.has(i)} onChange={() => toggle(i)}
           aria-label={`Zahrnout do přepočtu: ${address(r) ?? 'srovnání'}`} className="h-4 w-4 shrink-0 accent-[var(--color-copper)]" />
-        {photo(r, i)}
+        {photo(r)}
       </div>
     )) },
     { header: 'Adresa', className: 'text-[var(--color-ink)]', cell: (r) => {
@@ -347,7 +350,7 @@ function Comparables({ valuation: v, fields, adUrls }: {
     <>
       {base && <Recalculation valuation={v} base={base} kept={records.filter((_, i) => !dropped.has(i))} count={records.length}
         onReset={dropped.size > 0 ? () => setDropped(new Set()) : undefined} />}
-      <PanelGroup title="Srovnávací nemovitosti" count={records.length}>
+      <PanelGroup title="Srovnávací nemovitosti" count={records.length} accessory={<RowPhotoSizeToggle size={photoSize} />}>
         {base && <p className={`text-[0.8rem] ${INK3}`}>Odškrtněte srovnání a přepočítáme odhad z ostatních.</p>}
         {/* A table that scrolls keeps its own box (system.md § Section cards). */}
         <div className={`min-w-0 overflow-x-auto rounded-[var(--radius-md)] border border-[var(--color-rule)] ${SCROLL_HINT}`}>

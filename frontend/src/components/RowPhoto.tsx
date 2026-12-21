@@ -8,7 +8,7 @@
  * switch in the app means, ImageSizeToggle): small scans a long list, large is
  * a photo you can judge the property by. Each list remembers its own step. */
 
-import { forwardRef, useMemo, type ImgHTMLAttributes } from 'react';
+import { forwardRef, useMemo, type ComponentProps, type ImgHTMLAttributes } from 'react';
 
 import ImageCarousel, { type ImageCarouselHandle } from '@/components/ImageCarousel';
 import { PHOTO_DARK } from '@/components/phone/CardPhotoStrip';
@@ -52,6 +52,9 @@ interface Props {
   images: TaggedImageUrl[];
   /* The frame's width (and anything else the row's layout asks of it). */
   className: string;
+  /* The frame's shape. '' for a caller whose className fixes both sides (the
+   * deal board's own card geometry). Default 4:3. */
+  aspect?: string;
   /* A delisted ad's photo is muted, as Browse and the board mute it. */
   inactive?: boolean;
   /* 'no-referrer' for a photo hot-linked from another site (ImageCarousel). */
@@ -59,14 +62,14 @@ interface Props {
 }
 
 const RowPhoto = forwardRef<ImageCarouselHandle, Props>(function RowPhoto(
-  { images, className, inactive = false, referrerPolicy },
+  { images, className, aspect = 'aspect-[4/3]', inactive = false, referrerPolicy },
   ref,
 ) {
   return (
     <ImageCarousel
       ref={ref}
       images={images}
-      aspect="aspect-[4/3]"
+      aspect={aspect}
       className={`${FRAME} ${className}`}
       imgClassName={`${PHOTO_DARK} ${inactive ? INACTIVE : ''}`}
       fadeChevrons
@@ -80,6 +83,29 @@ const RowPhoto = forwardRef<ImageCarouselHandle, Props>(function RowPhoto(
 });
 
 export default RowPhoto;
+
+/* A row photo that OPENS something (a dialog, the full-screen viewer): one
+ * button lies over the photo, the chevrons above it, so paging is never
+ * opening and no control sits inside another. Its own `.group`, and a click in
+ * it stays in it (the table row around it may open the same thing). */
+export function RowPhotoButton({
+  label,
+  onOpen,
+  className,
+  ...photo
+}: ComponentProps<typeof RowPhoto> & { label: string; onOpen: () => void }) {
+  return (
+    <span className={`group relative block ${className}`} onClick={(e) => e.stopPropagation()}>
+      <RowPhoto className="w-full" {...photo} />
+      <button
+        type="button"
+        aria-label={label}
+        onClick={onOpen}
+        className="absolute inset-0 z-[1] rounded-[var(--radius-sm)] focus-visible:outline focus-visible:outline-2 focus-visible:outline-[var(--color-copper)]"
+      />
+    </span>
+  );
+}
 
 /* The row photo of one of OUR ads, from the photos the list hydrated above it
  * (lib/hydration `photos`): portal order, so it opens on the ad's first photo,

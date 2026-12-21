@@ -39,9 +39,17 @@ import { Field, Segmented } from '@/components/controls';
 import Dialog, { DialogClose } from '@/components/Dialog';
 import ImageCarousel from '@/components/ImageCarousel';
 import Panel, { PanelEmpty } from '@/components/Panel';
+import {
+  ROW_PHOTO_WIDTH,
+  RowPhotoButton,
+  RowPhotoSizeToggle,
+  useRowPhotoSize,
+  type RowPhotoSize,
+} from '@/components/RowPhoto';
 import { Hairline } from '@/components/section';
 import { Th } from '@/components/table';
 import { categoryMainLabel, listingKindLabel } from '@/lib/enums';
+import type { TaggedImageUrl } from '@/lib/imageTags';
 import { FILTER_REGISTRY } from '@/lib/filterRegistry.generated';
 import {
   fmtArea,
@@ -244,6 +252,7 @@ function SoldComps({
    * narrowed to nothing (or the re-read it triggers, which empties `data`
    * while it is in flight) would otherwise pull away the very control that
    * narrowed it. */
+  const photoSize = useRowPhotoSize('sreality.soldComps.photoSize');
   const everHeldSales = useRef(false);
   if (rows.length > 0) everHeldSales.current = true;
   const showCohort = looked || everHeldSales.current;
@@ -289,6 +298,9 @@ function SoldComps({
                 })
               }
             />
+            <div className="ml-auto">
+              <RowPhotoSizeToggle size={photoSize} />
+            </div>
           </div>
 
           {summary && <SummaryLine summary={summary} truncated={truncated} />}
@@ -327,6 +339,7 @@ function SoldComps({
                       <SoldRow
                         key={`${row.source}:${row.source_record_id}`}
                         row={row}
+                        photoSize={photoSize.value}
                         onOpen={() => setActive(row)}
                       />
                     ))}
@@ -451,7 +464,7 @@ function Coverage({
 /* Rows                                                                        */
 /* -------------------------------------------------------------------------- */
 
-function SoldRow({ row, onOpen }: { row: SoldComparable; onOpen: () => void }) {
+function SoldRow({ row, photoSize, onOpen }: { row: SoldComparable; photoSize: RowPhotoSize; onOpen: () => void }) {
   const ppm2 = fmtMeasuredPricePerM2(
     row.price_per_m2,
     ppm2BasisFromToken(row.price_per_m2_basis),
@@ -463,18 +476,14 @@ function SoldRow({ row, onOpen }: { row: SoldComparable; onOpen: () => void }) {
       className="cursor-pointer border-b border-[var(--color-rule-soft)] last:border-b-0 transition-colors hover:bg-[var(--color-copper-soft)]/40"
     >
       <td className="px-3 py-2 align-middle">
-        {/* The row's keyboard affordance — the <tr> click is the mouse's. */}
-        <button
-          type="button"
-          onClick={(e) => {
-            e.stopPropagation();
-            onOpen();
-          }}
-          aria-label={`Sold ${fmtDateSlash(row.sold_at)} for ${fmtCzk(row.price_czk)}`}
-          className="block rounded-[var(--radius-xs)] focus-visible:outline focus-visible:outline-2 focus-visible:outline-[var(--color-copper)]"
-        >
-          <Thumb row={row} />
-        </button>
+        {/* Its button is the row's keyboard affordance — the <tr> click is the mouse's. */}
+        <RowPhotoButton
+          images={hotlinked(row.photo_urls)}
+          className={ROW_PHOTO_WIDTH[photoSize]}
+          referrerPolicy="no-referrer"
+          label={`Sold ${fmtDateSlash(row.sold_at)} for ${fmtCzk(row.price_czk)}`}
+          onOpen={onOpen}
+        />
       </td>
       <td className="px-3 py-2 align-middle text-right font-mono tabular-nums text-[var(--color-ink)]">
         {fmtCzk(row.price_czk)}
@@ -514,23 +523,9 @@ function SoldRow({ row, onOpen }: { row: SoldComparable; onOpen: () => void }) {
   );
 }
 
-function Thumb({ row }: { row: SoldComparable }) {
-  const url = row.photo_urls?.[0];
-  if (!url) {
-    return (
-      <div className="w-14 h-10 rounded-[var(--radius-xs)] bg-[var(--color-inset)]" />
-    );
-  }
-  return (
-    <img
-      src={url}
-      alt=""
-      loading="lazy"
-      referrerPolicy="no-referrer"
-      className="w-14 h-10 object-cover rounded-[var(--radius-xs)] bg-[var(--color-inset)]"
-    />
-  );
-}
+/* A sale's photos as the carousels take them: the source's own URLs, untagged. */
+const hotlinked = (urls: readonly string[] | null | undefined): TaggedImageUrl[] =>
+  (urls ?? []).map((url) => ({ url, tag: null, confidence: null }));
 
 function SourceLink({ row }: { row: SoldComparable }) {
   const link = advertLink(row);
@@ -555,11 +550,7 @@ function SourceLink({ row }: { row: SoldComparable }) {
 /* -------------------------------------------------------------------------- */
 
 function SoldDialog({ row, onClose }: { row: SoldComparable; onClose: () => void }) {
-  const photos = (row.photo_urls ?? []).map((url) => ({
-    url,
-    tag: null,
-    confidence: null,
-  }));
+  const photos = hotlinked(row.photo_urls);
   const gap = askToSoldPct(row);
   const days = daysListed(row);
   const link = advertLink(row);

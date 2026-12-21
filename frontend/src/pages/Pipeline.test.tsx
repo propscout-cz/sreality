@@ -84,7 +84,7 @@ vi.mock('@/lib/queries', async (importOriginal) => {
     ...actual,
     fetchPipelineStages: vi.fn(),
     fetchPipelineBoard: vi.fn(),
-    fetchListingCovers: vi.fn(),
+    fetchImagesForListingIds: vi.fn(),
     fetchPropertyCollectionMemberSet: vi.fn(),
     fetchPropertyTagMemberSet: vi.fn(),
     fetchPropertySourcesByPropertyIds: vi.fn(),
@@ -350,7 +350,7 @@ describe('<Pipeline> board', () => {
       stage_key: 'offer',
     });
     vi.mocked(api.removePipelineCard).mockResolvedValue({ removed: true });
-    vi.mocked(queries.fetchListingCovers).mockResolvedValue(new Map());
+    vi.mocked(queries.fetchImagesForListingIds).mockResolvedValue(new Map());
     vi.mocked(queries.fetchPropertySourcesByPropertyIds).mockResolvedValue(
       new Map([[42, [ad(111, 42)]]]),
     );
@@ -376,9 +376,9 @@ describe('<Pipeline> board', () => {
     /* The header sits in its own pinned row, apart from its column, so the
        two only line up while they carry the same width at every size. */
     const header = () => screen.getByText('Zájem').parentElement;
-    /* The cover read is mocked empty, so every card draws the placeholder
-       frame — which carries exactly the geometry the photo would. */
-    const thumb = () => document.querySelector('ul li div[aria-hidden]');
+    /* The photo read is mocked empty, so every card draws the row photo's
+       empty frame — which carries exactly the geometry the photo would. */
+    const thumb = () => document.querySelector('ul li div.group');
 
     expect(column().className).toContain('w-72');
     expect(header()?.className).toContain('w-72');
@@ -509,8 +509,8 @@ describe('<Pipeline> board', () => {
      split this was six serialized round trips and a "Načítání…" string — a
      single slow broker call blanked the entire kanban. */
   it('paints cards while cover and broker reads are still in flight', async () => {
-    vi.mocked(queries.fetchListingCovers).mockReturnValue(
-      new Promise(() => {}) as ReturnType<typeof queries.fetchListingCovers>,
+    vi.mocked(queries.fetchImagesForListingIds).mockReturnValue(
+      new Promise(() => {}) as ReturnType<typeof queries.fetchImagesForListingIds>,
     );
     vi.mocked(brokersApi.fetchListingBrokersByIds).mockReturnValue(
       new Promise(() => {}) as ReturnType<typeof brokersApi.fetchListingBrokersByIds>,
@@ -1462,7 +1462,7 @@ describe('<Pipeline> shared boards', () => {
     vi.mocked(api.fetchArtifactLinks).mockResolvedValue(new Map());
     vi.mocked(queries.fetchPipelineStages).mockResolvedValue(STAGES);
     vi.mocked(queries.fetchPipelineBoard).mockResolvedValue(CARDS);
-    vi.mocked(queries.fetchListingCovers).mockResolvedValue(new Map());
+    vi.mocked(queries.fetchImagesForListingIds).mockResolvedValue(new Map());
     vi.mocked(queries.fetchPropertySourcesByPropertyIds).mockResolvedValue(new Map());
     vi.mocked(brokersApi.fetchListingBrokersByIds).mockResolvedValue(new Map());
     vi.mocked(api.listCollections).mockResolvedValue({ data: COLLECTIONS, total: COLLECTIONS.length });
@@ -1721,7 +1721,7 @@ describe('<Pipeline> Nová nemovitost', () => {
     vi.mocked(queries.fetchPropertyTagMemberSet).mockResolvedValue(new Map());
     vi.mocked(queries.fetchPipelineStages).mockResolvedValue(STAGES);
     vi.mocked(queries.fetchPipelineBoard).mockResolvedValue(CARDS);
-    vi.mocked(queries.fetchListingCovers).mockResolvedValue(new Map());
+    vi.mocked(queries.fetchImagesForListingIds).mockResolvedValue(new Map());
     vi.mocked(queries.fetchPropertySourcesByPropertyIds).mockResolvedValue(new Map());
     vi.mocked(brokersApi.fetchListingBrokersByIds).mockResolvedValue(new Map());
     vi.mocked(api.listCollections).mockResolvedValue({ data: COLLECTIONS, total: COLLECTIONS.length });
