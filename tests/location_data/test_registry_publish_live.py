@@ -154,3 +154,35 @@ def test_completeness_reports_members_without_both_rows_and_excuses_only_degener
         ("katastralni_uzemi", 3, [9_900_016, 9_900_017, 9_900_018]),
         ("obec", 1, [9_900_013]),
     ]
+
+
+def _square(level: str, code: int, west: float, east: float) -> rb.BoundaryFeature:
+    box = shapely_geometry.box(west, 50.00, east, 50.01)
+    return rb.BoundaryFeature(level=level, code=code, name=f"Unit {code}",
+                              wkb=shapely_geometry.MultiPolygon([box]).wkb)
+
+
+def test_a_unit_the_pack_merged_into_its_neighbour_is_absorbed_and_a_hole_is_not(conn):
+    """#2726: the CSVs still list two KÚ the pack no longer draws. One's ground is inside a
+    neighbour's new boundary (absorbed, excused, recorded); the other's is drawn by nobody
+    (a hole in the pack: still missing)."""
+    v1 = _version(conn, "absorbed-v1", V1_DATE)
+    v2 = _version(conn, "absorbed-v2", V2_DATE)
+    ku = _layer("katastralni_uzemi")
+    for code in (9_900_021, 9_900_022, 9_900_023):
+        _unit(conn, "katastralni_uzemi", code, v1, v2)
+    rb.load_feature(conn, _square("katastralni_uzemi", 9_900_021, 14.00, 14.01), ku, v1)
+    rb.load_feature(conn, _square("katastralni_uzemi", 9_900_022, 14.01, 14.02), ku, v1)
+    rb.load_feature(conn, _square("katastralni_uzemi", 9_900_023, 14.50, 14.51), ku, v1)
+    # v2's pack: 021 now spans 022's ground too; 022 and 023 are not drawn.
+    rb.load_feature(conn, _square("katastralni_uzemi", 9_900_021, 14.00, 14.02), ku, v2)
+
+    assert rb.missing_geometry(conn, v2) == [("katastralni_uzemi", 2, [9_900_022, 9_900_023])]
+    assert rb.record_absorbed(conn, v2) == [("katastralni_uzemi", 9_900_022, [9_900_021])]
+    assert rb.missing_geometry(conn, v2) == [("katastralni_uzemi", 1, [9_900_023])]
+    with conn.cursor() as cur:
+        cur.execute("SELECT entity_code, detail FROM registry_load_discrepancies "
+                    "WHERE registry_version_id = %s AND discrepancy = 'boundary_absorbed'", (v2,))
+        assert cur.fetchall() == [(9_900_022, {"covered_share": 1.0, "into": [9_900_021]})]
+    # A re-run (a resumed load) finds it again and the row's key absorbs the repeat.
+    assert rb.record_absorbed(conn, v2) == [("katastralni_uzemi", 9_900_022, [9_900_021])]
