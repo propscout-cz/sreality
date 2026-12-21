@@ -15,7 +15,7 @@ import { layerGroupsOn, useRememberedLayers } from '@/lib/mapOverlays';
 import { usePointMap } from '@/lib/usePointMap';
 
 import BottomSheet from './BottomSheet';
-import { PHOTO_DARK } from './CardPhotoStrip';
+import { PHOTO_DARK } from '@/lib/photoDark';
 import { LayersIcon } from './phoneIcons';
 
 export default function PhoneMap({

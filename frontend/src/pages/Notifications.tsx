@@ -24,7 +24,7 @@
  * A coalesced push opens this page as `/notifications?d={delivery}`: the open is
  * reported once and the parameter dropped (lib/push). */
 
-import { useId, useMemo, useRef, type MouseEvent } from 'react';
+import { Suspense, useId, useMemo, useRef, type MouseEvent } from 'react';
 import { Link } from 'react-router-dom';
 import { useMutation, useQueryClient, type InfiniteData } from '@tanstack/react-query';
 import {
@@ -41,6 +41,7 @@ import { useOptimisticWrite } from '@/lib/useOptimisticWrite';
 import { dispatchTarget } from '@/lib/dispatchTarget';
 import { useNewTabProps } from '@/lib/linkGestures';
 import { ROUTES } from '@/lib/routes';
+import { lazyChunk } from '@/lib/lazyChunk';
 import { usePageTitle } from '@/lib/pageTitle';
 import { usePhoneShell } from '@/lib/phoneShell';
 import { usePushOpenedParam } from '@/lib/push';
@@ -55,7 +56,6 @@ import ErrorBanner from '@/components/ErrorBanner';
 import FeedFilterBar from '@/components/FeedFilterBar';
 import { pagePhotosOnArrows, type ImageCarouselHandle } from '@/components/ImageCarousel';
 import InfiniteSentinel from '@/components/InfiniteSentinel';
-import RowPhotoStrip from '@/components/phone/RowPhotoStrip';
 import {
   ListingRowPhoto,
   ROW_PHOTO_WIDTH,
@@ -69,6 +69,8 @@ const PAGE_SIZE = 50;
 const noop = () => {};
 /* The one decoration a row renders; every other is off (lib/hydration). */
 const PHOTOS = { photos: PHOTOS_PER_CARD } as const;
+/* The phone's strip stays out of the first-visit bundle, as the phone rolls do. */
+const RowPhotoStrip = lazyChunk(() => import('@/components/phone/RowPhotoStrip'));
 const PHOTO_SIZE_KEY = 'sreality.notifications.photoSize';
 
 /* dispatchTarget's answer for a row with nothing to open: the feed itself. */
@@ -398,9 +400,11 @@ function StandardNotificationRow({ dispatch: d, photoSize }: { dispatch: Watchdo
 
       {/* A finger swipes where a pointer hovers: the phone's own row strip. */}
       {phone ? (
-        <RowPhotoStrip listingId={d.listing_id} to={to} onOpen={markSeen}
-          className={`max-md:row-span-2 w-[4.5rem] ${d.is_active === false ? 'saturate-[0.4] brightness-[0.97]' : ''}`}
-        />
+        <Suspense fallback={<span className="block aspect-[4/3] max-md:row-span-2 w-[4.5rem] rounded-[var(--radius-sm)] bg-[var(--color-inset)]" />}>
+          <RowPhotoStrip listingId={d.listing_id} to={to} onOpen={markSeen}
+            className={`max-md:row-span-2 w-[4.5rem] ${d.is_active === false ? 'saturate-[0.4] brightness-[0.97]' : ''}`}
+          />
+        </Suspense>
       ) : (
         <ListingRowPhoto
           ref={photo}

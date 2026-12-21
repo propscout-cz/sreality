@@ -29,14 +29,12 @@ import { useRef, useState, type MouseEvent, type PointerEvent } from 'react';
 import { Link } from 'react-router-dom';
 
 import { imageSrc } from '@/lib/imageUrl';
+import { PHOTO_DARK } from '@/lib/photoDark';
 import type { ImagePublic } from '@/lib/types';
 
 import StageWash, { type StageWashProps } from './StageWash';
 import { loopSlots, useLoopStrip } from './useLoopStrip';
 
-/* A dark room for the photo after dusk, as the prototype dims it (26 %); the
- * pipeline's thumbnails and the property page's gallery take the same. */
-export const PHOTO_DARK = '[:root[data-theme=dark]_&]:brightness-[0.74]';
 
 /* Past this a counter takes over. Fewer than the property page's twelve: here the
  * dots share the photo's width with the margin column. */

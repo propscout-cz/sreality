@@ -4,7 +4,8 @@
 import { describe, expect, it, vi } from 'vitest';
 import { fireEvent, render, screen } from '@testing-library/react';
 
-import RowPhoto, { ROW_PHOTO_WIDTH, RowPhotoButton } from './RowPhoto';
+import RowPhoto, { ROW_PHOTO_WIDTH } from './RowPhoto';
+import RowPhotoButton from './RowPhotoButton';
 import { expectNoNestedInteractive } from '@/test/a11y';
 
 const images = (n: number) =>

@@ -8,10 +8,10 @@
  * switch in the app means, ImageSizeToggle): small scans a long list, large is
  * a photo you can judge the property by. Each list remembers its own step. */
 
-import { forwardRef, useMemo, type ComponentProps, type ImgHTMLAttributes } from 'react';
+import { forwardRef, useMemo, type ImgHTMLAttributes } from 'react';
 
 import ImageCarousel, { type ImageCarouselHandle } from '@/components/ImageCarousel';
-import { PHOTO_DARK } from '@/components/phone/CardPhotoStrip';
+import { PHOTO_DARK } from '@/lib/photoDark';
 import { useCardHydration } from '@/lib/hydration';
 import { type TaggedImageUrl } from '@/lib/imageTags';
 import { imageSrc } from '@/lib/imageUrl';
@@ -32,9 +32,9 @@ export const useRowPhotoSize = (key: string): PersistedChoice<RowPhotoSize> =>
   usePersistedChoice(key, ROW_PHOTO_SIZES, 'sm');
 
 const STEPS = [
-  { value: 'sm', label: 'Small', title: 'Small photos, most rows on screen', glyph: <SmallImageGlyph /> },
-  { value: 'md', label: 'Medium', title: 'Photos at double the size', glyph: <MediumImageGlyph /> },
-  { value: 'lg', label: 'Large', title: 'Photos large enough to judge by, fewest rows', glyph: <LargeImageGlyph /> },
+  { value: 'sm', label: 'Small', title: 'Most rows on screen', glyph: <SmallImageGlyph /> },
+  { value: 'md', label: 'Medium', title: 'Double size', glyph: <MediumImageGlyph /> },
+  { value: 'lg', label: 'Large', title: 'Fewest rows', glyph: <LargeImageGlyph /> },
 ] as const;
 
 export function RowPhotoSizeToggle({ size }: { size: PersistedChoice<RowPhotoSize> }) {
@@ -83,29 +83,6 @@ const RowPhoto = forwardRef<ImageCarouselHandle, Props>(function RowPhoto(
 });
 
 export default RowPhoto;
-
-/* A row photo that OPENS something (a dialog, the full-screen viewer): one
- * button lies over the photo, the chevrons above it, so paging is never
- * opening and no control sits inside another. Its own `.group`, and a click in
- * it stays in it (the table row around it may open the same thing). */
-export function RowPhotoButton({
-  label,
-  onOpen,
-  className,
-  ...photo
-}: ComponentProps<typeof RowPhoto> & { label: string; onOpen: () => void }) {
-  return (
-    <span className={`group relative block ${className}`} onClick={(e) => e.stopPropagation()}>
-      <RowPhoto className="w-full" {...photo} />
-      <button
-        type="button"
-        aria-label={label}
-        onClick={onOpen}
-        className="absolute inset-0 z-[1] rounded-[var(--radius-sm)] focus-visible:outline focus-visible:outline-2 focus-visible:outline-[var(--color-copper)]"
-      />
-    </span>
-  );
-}
 
 /* The row photo of one of OUR ads, from the photos the list hydrated above it
  * (lib/hydration `photos`): portal order, so it opens on the ad's first photo,

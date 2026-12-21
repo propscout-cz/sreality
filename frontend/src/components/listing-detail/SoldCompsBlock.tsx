@@ -41,11 +41,11 @@ import ImageCarousel from '@/components/ImageCarousel';
 import Panel, { PanelEmpty } from '@/components/Panel';
 import {
   ROW_PHOTO_WIDTH,
-  RowPhotoButton,
   RowPhotoSizeToggle,
   useRowPhotoSize,
   type RowPhotoSize,
 } from '@/components/RowPhoto';
+import RowPhotoButton from '@/components/RowPhotoButton';
 import { Hairline } from '@/components/section';
 import { Th } from '@/components/table';
 import { categoryMainLabel, listingKindLabel } from '@/lib/enums';

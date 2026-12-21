@@ -16,7 +16,8 @@ import { RunStatusChip } from '@/components/estimation/RunPanel';
 import { SingleSelectDropdown } from '@/components/filter-controls/SingleSelectDropdown';
 import { InfoHint } from '@/components/settings/SectionChrome';
 import Panel, { PanelEmpty, PanelGroup } from '@/components/Panel';
-import { ROW_PHOTO_WIDTH, RowPhotoButton, RowPhotoSizeToggle, useRowPhotoSize } from '@/components/RowPhoto';
+import { ROW_PHOTO_WIDTH, RowPhotoSizeToggle, useRowPhotoSize } from '@/components/RowPhoto';
+import RowPhotoButton from '@/components/RowPhotoButton';
 import { Th, cellClass, type Column } from '@/components/table';
 import { ApiError } from '@/lib/api';
 import {
