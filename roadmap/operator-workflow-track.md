@@ -226,10 +226,11 @@ one property = two alerts".
 - [ ] **Wave 1, writes (migrations 785, 786)**: `notification_dispatch_triggers`; every producer statement ends in one
       tail that writes the event once and adds each source as a trigger; a New match's `event_ref` is its pass's second;
       the merge carrier folds on the five-column identity and moves a repeat's triggers; 786 folds the past doubles and
-      builds `notification_dispatches_event_uq`.
-- [ ] **Wave 2, reads**: the feed row carries `triggers` (every watchdog and collection that caught it) in place of
-      the four source fields; filters, the per-watchdog count and REACHABLE's retired-watchdog arm read triggers; the
-      producers stop writing the source columns and name 786's index.
+      builds `notification_dispatches_event_uq`. The feed's rules read triggers too (filters, the per-watchdog
+      count, REACHABLE: caught by a source that is not a retired watchdog), so an event outlives its first source.
+- [ ] **Wave 2, the row**: the feed row carries `triggers` (every watchdog and collection that caught it) in place of
+      the four source fields and the grey line lists them; the producers stop writing the source columns and name
+      786's index.
 - [ ] **Wave 3, destructive (migration 787; the operator's OK + a backup)**: drop 653's index and
       `notification_dispatches.subscription_id` / `collection_id` / `source_kind`.
 

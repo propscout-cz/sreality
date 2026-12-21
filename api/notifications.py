@@ -376,13 +376,20 @@ NEW_WINDOW = "24 hours"
 # merge survives a tap). Detection still writes every row — the `reactivated` detector reads prior
 # ones — so an undo brings it back intact; a share (property_id NULL) is never dismissed nor
 # retracted.
+# Who caught the event `d`: a trigger row (migration 785) whose watchdog is not retired. `also`
+# narrows it to some sources. A share has no trigger and no property.
+def caught_by_sql(also: str = "") -> str:
+    return ("EXISTS (SELECT 1 FROM notification_dispatch_triggers nt WHERE nt.dispatch_id = d.id "
+            "AND NOT EXISTS (SELECT 1 FROM notification_subscriptions ws "
+            f"WHERE ws.id = nt.subscription_id AND ws.retired_at IS NOT NULL){also})")
+
+
 REACHABLE_SQL = (
     "d.duplicate_of IS NULL "
     "AND NOT EXISTS (SELECT 1 FROM property_dismissals pd "
     "WHERE pd.property_id = d.property_id AND pd.account_id = d.account_id "
     "AND pd.lifted_at IS NULL) "
-    "AND (d.subscription_id IS NULL OR EXISTS (SELECT 1 FROM notification_subscriptions ws "
-    "WHERE ws.id = d.subscription_id AND ws.retired_at IS NULL))"
+    f"AND (d.property_id IS NULL OR {caught_by_sql()})"
 )
 # A 'new' (`alias`) told as newly listed about a property published before the window.
 def _stale_listed_sql(alias: str) -> str:
@@ -393,11 +400,15 @@ def _stale_listed_sql(alias: str) -> str:
 
 RETRACTED_SQL = (
     f"(d.change_kind = 'new' AND ({_stale_listed_sql('d')}"
-    " OR EXISTS (SELECT 1 FROM notification_dispatches tw WHERE tw.account_id = d.account_id"
-    " AND tw.subscription_id = d.subscription_id AND tw.collection_id IS NULL"
+    # ... or every watchdog that caught it was told an earlier, unretracted 'new' about it inside the window.
+    " OR NOT EXISTS (SELECT 1 FROM notification_dispatch_triggers own WHERE own.dispatch_id = d.id"
+    " AND NOT EXISTS (SELECT 1 FROM notification_dispatches tw"
+    " JOIN notification_dispatch_triggers twt ON twt.dispatch_id = tw.id"
+    " AND twt.subscription_id = own.subscription_id"
+    " WHERE tw.account_id = d.account_id"
     " AND tw.change_kind = 'new' AND tw.property_id = d.property_id AND tw.duplicate_of IS NULL"
     f" AND tw.dispatched_at < d.dispatched_at AND tw.dispatched_at > d.dispatched_at - interval '{NEW_WINDOW}'"
-    f" AND NOT {_stale_listed_sql('tw')})))"
+    f" AND NOT {_stale_listed_sql('tw')}))))"
 )
 VISIBLE_SQL = f"{REACHABLE_SQL} AND NOT {RETRACTED_SQL}"
 
@@ -412,7 +423,7 @@ def list_subscriptions(
     sql = (
         f"SELECT {_SUB_COLS}, "
         "  (SELECT count(*) FROM notification_dispatches d "
-        "     WHERE d.subscription_id = notification_subscriptions.id "
+        f"     WHERE {caught_by_sql(' AND nt.subscription_id = notification_subscriptions.id')} "
         f"    AND {VISIBLE_SQL}) AS dispatch_count "
         "FROM notification_subscriptions "
         f"{where} "
@@ -431,7 +442,7 @@ def get_subscription(
         cur.execute(
             f"SELECT {_SUB_COLS}, "
             "  (SELECT count(*) FROM notification_dispatches d "
-            f"    WHERE d.subscription_id = %s AND {VISIBLE_SQL}) AS dispatch_count "
+            f"    WHERE {caught_by_sql(' AND nt.subscription_id = %s')} AND {VISIBLE_SQL}) AS dispatch_count "
             "FROM notification_subscriptions WHERE id = %s AND retired_at IS NULL",
             (subscription_id, subscription_id),
         )
@@ -546,7 +557,7 @@ def new_subscription_undo_check(
     with conn.cursor() as cur:
         cur.execute(
             "SELECT retired_at, updated_at, "
-            "  (SELECT count(*) FROM notification_dispatches d WHERE d.subscription_id = %s "
+            f"  (SELECT count(*) FROM notification_dispatches d WHERE {caught_by_sql(' AND nt.subscription_id = %s')} "
             f"    AND {VISIBLE_SQL}) "
             "FROM notification_subscriptions WHERE id = %s",
             (subscription_id, subscription_id),
@@ -650,6 +661,13 @@ _DISPATCH_FROM = (
 )
 
 
+_WHOLE_SOURCE: dict[str, str] = {
+    "watchdog": caught_by_sql(" AND nt.subscription_id IS NOT NULL"),
+    "collection_monitor": caught_by_sql(" AND nt.collection_id IS NOT NULL"),
+    "share": "d.property_id IS NULL",
+}
+
+
 @dataclass(frozen=True)
 class FeedFilter:
     """Which of the caller's visible alerts a feed statement touches: the ONE filter of the list and
@@ -669,15 +687,12 @@ class FeedFilter:
         clauses = [VISIBLE_SQL]
         params: dict[str, Any] = {}
         origin: list[str] = []
-        if self.source_kind:
-            origin.append("d.source_kind = ANY(%(source_kind)s::text[])")
-            params["source_kind"] = list(self.source_kind)
+        origin += [_WHOLE_SOURCE[kind] for kind in self.source_kind]
         if self.subscription_id:
-            origin.append("d.subscription_id = ANY(%(subscription_id)s::uuid[])")
+            origin.append(caught_by_sql(" AND nt.subscription_id = ANY(%(subscription_id)s::uuid[])"))
             params["subscription_id"] = [str(i) for i in self.subscription_id]
         if self.collection_id:
-            origin.append(
-                "(d.source_kind = 'collection_monitor' AND d.collection_id = ANY(%(collection_id)s::bigint[]))")
+            origin.append(caught_by_sql(" AND nt.collection_id = ANY(%(collection_id)s::bigint[])"))
             params["collection_id"] = list(self.collection_id)
         if origin:
             clauses.append(f"({' OR '.join(origin)})")

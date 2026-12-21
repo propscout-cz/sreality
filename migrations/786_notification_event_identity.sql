@@ -20,8 +20,8 @@
 --   4. LAST, outside the transaction: notification_dispatches_event_uq, CREATE UNIQUE INDEX CONCURRENTLY, then $post$.
 --
 -- NOT HERE. 653's notification_dispatches_identity_uq, the columns subscription_id / collection_id / source_kind,
---   their CHECK, indexes and trigger stay until 787 (destructive, the operator's OK): the feed reads them until the
---   read-side wave deploys.
+--   their CHECK, indexes and trigger stay until 787 (destructive, the operator's OK): the feed row still names its first
+--   source from them until the next wave.
 --
 -- APPLY through apply_migration.yml AFTER wave 1's code is deployed and never before: the producers deployed before
 --   it name 653's index in ON CONFLICT, so a second source's row would fail this index instead of being absorbed.
@@ -29,9 +29,9 @@
 --   MCP: CREATE INDEX CONCURRENTLY cannot run in a transaction block.
 -- LOCKS: the notification-events advisory lock, EXCLUSIVE, for the marking transaction (the producers take it
 --   SHARED per statement and wait; a merge takes it EXCLUSIVE and waits), ~1,100 rows, well under a second. The
---   index build takes no write lock.
+--   index build takes no write lock but waits for every older transaction (an engine pass: up to ~18 minutes).
 -- RECOVERY. A double written between the commit and the index build fails the build and leaves an INVALID index.
---   Re-run the file: it drops the INVALID leftover, marks again and builds again.
+--   Re-run the file: it renames the INVALID leftover aside, marks again, drops it and builds again.
 -- ROLLBACK: forward only (rule 1). Every statement is idempotent.
 
 set lock_timeout = '5s';
@@ -41,7 +41,7 @@ do $pre$
 begin
   if exists (select 1 from pg_index i where i.indexrelid = to_regclass('public.notification_dispatches_event_uq')
                 and not i.indisvalid) then
-    drop index public.notification_dispatches_event_uq;
+    alter index public.notification_dispatches_event_uq rename to notification_dispatches_event_uq_invalid;
   end if;
 end $pre$;
 
@@ -62,39 +62,36 @@ update public.notification_dispatches d
    set event_ref = d.collection_id::text
  where d.change_kind = 'shared_collection' and d.event_ref is null and d.collection_id is not null;
 
--- 2. The past doubles, in one statement: `lead` is the row each unmarked row repeats (itself when it is the first).
+-- 2. The past doubles, in one statement. `lead` is the earliest unmarked row of each identity; a New match's lead
+--    that starts no run of its own repeats the first lead of its run, so every repeat points at an unmarked row.
 with unmarked as (
-  select d.id, d.account_id, d.change_kind, d.property_id, d.event_ref, d.actor_account_id, d.dispatched_at,
-         d.seen_at
+  select d.id, d.account_id, d.change_kind, d.property_id, d.dispatched_at, d.seen_at,
+         first_value(d.id) over (partition by d.account_id, d.change_kind, d.property_id, d.event_ref,
+                                              d.actor_account_id
+                                 order by d.dispatched_at, d.id) as lead
     from public.notification_dispatches d
    where d.duplicate_of is null
-), by_identity as (
-  select u.id, u.seen_at,
-         first_value(u.id) over (partition by u.account_id, u.change_kind, u.property_id, u.event_ref,
-                                              u.actor_account_id
-                                 order by u.dispatched_at, u.id) as lead
-    from unmarked u
-   where u.change_kind <> 'new'
 ), new_gaps as (
-  select u.id, u.account_id, u.property_id, u.dispatched_at, u.seen_at,
+  select u.id, u.account_id, u.property_id, u.dispatched_at,
          case when u.dispatched_at - lag(u.dispatched_at) over w <= interval '10 minutes' then 0 else 1 end
            as starts
     from unmarked u
-   where u.change_kind = 'new'
+   where u.change_kind = 'new' and u.lead = u.id
   window w as (partition by u.account_id, u.property_id order by u.dispatched_at, u.id)
 ), new_runs as (
-  select g.id, g.account_id, g.property_id, g.dispatched_at, g.seen_at,
+  select g.id, g.account_id, g.property_id, g.dispatched_at,
          sum(g.starts) over (partition by g.account_id, g.property_id order by g.dispatched_at, g.id) as run
     from new_gaps g
 ), by_run as (
-  select n.id, n.seen_at,
+  select n.id,
          first_value(n.id) over (partition by n.account_id, n.property_id, n.run
                                  order by n.dispatched_at, n.id) as lead
     from new_runs n
 ), repeats as (
-  select r.id, r.lead, r.seen_at
-    from (select * from by_identity union all select * from by_run) r
-   where r.lead <> r.id
+  select u.id, coalesce(r.lead, u.lead) as lead, u.seen_at
+    from unmarked u
+    left join by_run r on r.id = u.lead
+   where coalesce(r.lead, u.lead) <> u.id
 ), seen as (
   update public.notification_dispatches d
      set seen_at = s.seen_at
@@ -106,6 +103,12 @@ update public.notification_dispatches d
    set duplicate_of = r.lead
   from repeats r
  where d.id = r.id;
+
+-- A repeat marked earlier (by a merge) that points at a row marked just now points at that row's lead: one hop.
+update public.notification_dispatches d
+   set duplicate_of = q.duplicate_of
+  from public.notification_dispatches q
+ where d.duplicate_of = q.id and q.duplicate_of is not null;
 
 -- 3. A repeat's triggers join the row it repeats.
 insert into public.notification_dispatch_triggers (dispatch_id, account_id, subscription_id, collection_id, created_at)
@@ -121,11 +124,20 @@ delete from public.notification_dispatch_triggers t
 
 commit;
 
--- 4. The identity.
+-- 4. The identity. A concurrent build waits for every older transaction in the database (an engine pass, a list
+--    rebuild), so no lock limit and a 1900 s budget (605, 635, 653); it scans ~1,100 rows.
+set lock_timeout = 0;
+set statement_timeout = '1900s';
+
+drop index concurrently if exists public.notification_dispatches_event_uq_invalid;
+
 create unique index concurrently if not exists notification_dispatches_event_uq
   on public.notification_dispatches (account_id, change_kind, property_id, event_ref, actor_account_id)
   nulls not distinct
   where duplicate_of is null;
+
+set lock_timeout = '5s';
+set statement_timeout = '120s';
 
 do $post$
 declare
@@ -145,6 +157,11 @@ begin
               join public.notification_dispatches d on d.id = t.dispatch_id
              where d.duplicate_of is not null) then
     raise exception '786: a trigger row sits on a marked repeat';
+  end if;
+  if exists (select 1 from public.notification_dispatches d
+              join public.notification_dispatches q on q.id = d.duplicate_of
+             where q.duplicate_of is not null) then
+    raise exception '786: a repeat points at a repeat';
   end if;
   if exists (select 1 from public.notification_dispatches d
               where d.change_kind = 'shared_collection' and d.event_ref is null and d.collection_id is not null) then

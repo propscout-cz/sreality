@@ -15,7 +15,7 @@ from typing import Any
 import psycopg
 import pytest
 
-from tests._live_property import REQUIRED_DB, _account, _advert, _property, _recompute, _snapshot
+from tests._live_property import REQUIRED_DB, _account, _advert, _caught, _property, _recompute, _snapshot
 
 pytestmark = REQUIRED_DB
 
@@ -439,6 +439,7 @@ def test_two_new_matches_of_one_property_inside_the_day_are_merge_twins_and_the_
                     "  change_kind, event_ref, match_reason, dispatched_at) "
                     "VALUES (%s, 'watchdog', %s, %s, 'new', %s, %s, now() - make_interval(secs => %s))",
                     (sid, prop, lid, str(hours_ago), reason, hours_ago * 3600))
+        _caught(cur)
 
     def visible(prop: int) -> list[str]:
         cur.execute(f"SELECT d.event_ref FROM notification_dispatches d WHERE d.property_id = %s AND {nf.VISIBLE_SQL} "

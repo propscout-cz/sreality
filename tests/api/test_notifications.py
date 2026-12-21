@@ -1345,7 +1345,7 @@ def test_the_list_and_mark_all_seen_read_the_one_feed_filter() -> None:
     with the same parameters, so neither can filter on something the other does not."""
     import uuid
 
-    from api.notifications import VISIBLE_SQL, FeedFilter, list_dispatches
+    from api.notifications import VISIBLE_SQL, FeedFilter, caught_by_sql, list_dispatches
 
     sub = uuid.UUID("00000000-0000-0000-0000-0000000000a1")
     feed = FeedFilter(
@@ -1354,13 +1354,13 @@ def test_the_list_and_mark_all_seen_read_the_one_feed_filter() -> None:
     )
     where, params = feed.where()
     assert where == (
-        f"{VISIBLE_SQL} AND (d.source_kind = ANY(%(source_kind)s::text[])"
-        " OR d.subscription_id = ANY(%(subscription_id)s::uuid[])"
-        " OR (d.source_kind = 'collection_monitor' AND d.collection_id = ANY(%(collection_id)s::bigint[])))"
+        f"{VISIBLE_SQL} AND (d.property_id IS NULL"
+        f" OR {caught_by_sql(' AND nt.subscription_id = ANY(%(subscription_id)s::uuid[])')}"
+        f" OR {caught_by_sql(' AND nt.collection_id = ANY(%(collection_id)s::bigint[])')})"
         " AND d.change_kind = ANY(%(change_kind)s::text[]) AND d.seen_at IS NULL"
     )
     assert params == {
-        "source_kind": ["share"], "subscription_id": [str(sub)], "collection_id": [7],
+        "subscription_id": [str(sub)], "collection_id": [7],
         "change_kind": ["price_drop", "inactive"],
     }
     assert FeedFilter().where() == (VISIBLE_SQL, {})
@@ -1405,23 +1405,26 @@ def test_both_feed_routes_read_the_filter_off_the_same_query_string() -> None:
 
 
 def test_visible_is_reachable_and_not_retracted_on_every_role() -> None:
-    """REACHABLE: not a marked repeat, not dismissed by the event's OWN account, not from a retired
-    watchdog; VISIBLE adds: not a retracted 'new'. The account is named, never left to the caller's
+    """REACHABLE: not a marked repeat, not dismissed by the event's OWN account, caught by a source
+    that is not a retired watchdog; VISIBLE adds: not a retracted 'new'. The account is named, never left to the caller's
     policy: W4's fan-out reads on the service role, which bypasses RLS, so
     `property_dismissals_public` (no account column) would there hide every account's alert once
     anyone dismissed the property; the retraction reads `properties`, which every signed-in caller
     reads whole (migration 349), so it too answers the same on both. The push ledger embeds the
     one fragment by reference."""
     from api import push_delivery as pd
-    from api.notifications import REACHABLE_SQL, RETRACTED_SQL, VISIBLE_SQL
+    from api.notifications import REACHABLE_SQL, RETRACTED_SQL, VISIBLE_SQL, caught_by_sql
 
     arms = [a.strip() for a in REACHABLE_SQL.split(" AND ", 1)]
     assert arms[0] == "d.duplicate_of IS NULL"
     assert ("NOT EXISTS (SELECT 1 FROM property_dismissals pd WHERE pd.property_id = d.property_id "
             "AND pd.account_id = d.account_id AND pd.lifted_at IS NULL)") in REACHABLE_SQL
-    assert REACHABLE_SQL.endswith(
-        "AND (d.subscription_id IS NULL OR EXISTS (SELECT 1 FROM notification_subscriptions ws "
-        "WHERE ws.id = d.subscription_id AND ws.retired_at IS NULL))")
+    # A share has no property and no trigger; any other event needs a source that still stands.
+    assert REACHABLE_SQL.endswith(f"AND (d.property_id IS NULL OR {caught_by_sql()})")
+    assert caught_by_sql(" AND x") == (
+        "EXISTS (SELECT 1 FROM notification_dispatch_triggers nt WHERE nt.dispatch_id = d.id "
+        "AND NOT EXISTS (SELECT 1 FROM notification_subscriptions ws "
+        "WHERE ws.id = nt.subscription_id AND ws.retired_at IS NOT NULL) AND x)")
     assert "property_dismissals_public" not in VISIBLE_SQL
     assert VISIBLE_SQL == f"{REACHABLE_SQL} AND NOT {RETRACTED_SQL}"
     assert pd.VISIBLE_SQL is VISIBLE_SQL
@@ -1766,7 +1769,7 @@ def test_the_retraction_arm_hides_a_new_its_property_now_predates() -> None:
     """Ruling 5: a 'new' told as newly listed (or written before migration 735, when every one was)
     is hidden exactly when the property it now names was first seen more than NEW_WINDOW before the
     alert was told; a New match for any other reason names an older property by design. And a 'new'
-    its watchdog already told, unretracted, about the same property inside NEW_WINDOW: merge twins
+    every watchdog that caught it already told, unretracted, about the same property inside NEW_WINDOW: merge twins
     (the executed cases: tests/test_735_watchdog_notify_kinds_live.py). Derived, no placeholder
     (every statement embedding VISIBLE keeps its own parameters)."""
     from api.notifications import NEW_WINDOW, RETRACTED_SQL, VISIBLE_SQL
@@ -1776,11 +1779,14 @@ def test_the_retraction_arm_hides_a_new_its_property_now_predates() -> None:
              "WHERE rp.id = {a}.property_id AND rp.settled_at <= {a}.dispatched_at - interval '24 hours'))")
     assert RETRACTED_SQL == (
         f"(d.change_kind = 'new' AND ({stale.format(a='d')}"
-        " OR EXISTS (SELECT 1 FROM notification_dispatches tw WHERE tw.account_id = d.account_id"
-        " AND tw.subscription_id = d.subscription_id AND tw.collection_id IS NULL"
+        " OR NOT EXISTS (SELECT 1 FROM notification_dispatch_triggers own WHERE own.dispatch_id = d.id"
+        " AND NOT EXISTS (SELECT 1 FROM notification_dispatches tw"
+        " JOIN notification_dispatch_triggers twt ON twt.dispatch_id = tw.id"
+        " AND twt.subscription_id = own.subscription_id"
+        " WHERE tw.account_id = d.account_id"
         " AND tw.change_kind = 'new' AND tw.property_id = d.property_id AND tw.duplicate_of IS NULL"
         " AND tw.dispatched_at < d.dispatched_at AND tw.dispatched_at > d.dispatched_at - interval '24 hours'"
-        f" AND NOT {stale.format(a='tw')})))")
+        f" AND NOT {stale.format(a='tw')}))))")
     assert "%" not in VISIBLE_SQL
 
 
@@ -2112,8 +2118,8 @@ def test_event_identity_is_the_index_migration_786_builds() -> None:
     assert m, "786 no longer builds the identity index this test reads"
     assert tuple(c.strip() for c in m.group(1).split(",")) == nf.EVENT_IDENTITY
     # The repeat marking partitions on the same five columns, so it marks exactly what the index would refuse.
-    part = re.search(r"first_value\(u\.id\) over \(partition by ([^)]*?) order by u\.dispatched_at, u\.id\)", sql)
-    assert part and tuple(c.strip().removeprefix("u.") for c in part.group(1).split(",")) == nf.EVENT_IDENTITY
+    part = re.search(r"first_value\(d\.id\) over \(partition by ([^)]*?) order by d\.dispatched_at, d\.id\)", sql)
+    assert part and tuple(c.strip().removeprefix("d.") for c in part.group(1).split(",")) == nf.EVENT_IDENTITY
     # And the $post$ check names them in the same order.
     post = re.search(r"v_cols is distinct from array\[([^\]]*)\]", sql)
     assert post and tuple(c.strip(" '") for c in post.group(1).split(",")) == nf.EVENT_IDENTITY

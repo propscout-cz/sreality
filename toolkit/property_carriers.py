@@ -168,6 +168,11 @@ class Dispatches:
         + " ORDER BY s.dispatched_at, s.id LIMIT 1), r.duplicate_of) "
         "WHERE r.property_id = %(retired)s"
     )
+    # A repeat of a row REPOINT just marked repeats that row's lead: one hop, which a tap resolves.
+    FLATTEN_SQL = (
+        "UPDATE notification_dispatches r SET duplicate_of = q.duplicate_of FROM notification_dispatches q "
+        "WHERE r.duplicate_of = q.id AND q.duplicate_of IS NOT NULL AND q.property_id = %(survivor)s"
+    )
     JOIN_TRIGGERS_SQL = (
         "INSERT INTO notification_dispatch_triggers "
         "(dispatch_id, account_id, subscription_id, collection_id, created_at) "
@@ -180,13 +185,13 @@ class Dispatches:
         "DELETE FROM notification_dispatch_triggers t USING notification_dispatches r "
         "WHERE r.id = t.dispatch_id AND r.property_id = %(survivor)s AND r.duplicate_of IS NOT NULL"
     )
-    sql = (NOTIFICATION_EVENTS_LOCK_SQL, REPOINT_SQL, JOIN_TRIGGERS_SQL, LEAVE_TRIGGERS_SQL)
+    sql = (NOTIFICATION_EVENTS_LOCK_SQL, REPOINT_SQL, FLATTEN_SQL, JOIN_TRIGGERS_SQL, LEAVE_TRIGGERS_SQL)
 
     def on_merge(self, cur: psycopg.Cursor, step: MergeStep) -> list[Carried]:
         # The merge entry already holds it (the protocol above); re-taking it is a no-op.
         cur.execute(NOTIFICATION_EVENTS_LOCK_SQL)
         cur.execute(self.REPOINT_SQL, {"retired": step.retired, "survivor": step.survivor})
-        for statement in (self.JOIN_TRIGGERS_SQL, self.LEAVE_TRIGGERS_SQL):
+        for statement in (self.FLATTEN_SQL, self.JOIN_TRIGGERS_SQL, self.LEAVE_TRIGGERS_SQL):
             cur.execute(statement, {"survivor": step.survivor})
         return []
 

@@ -282,9 +282,12 @@ def test_the_dispatch_carrier_is_one_update_that_marks_and_deletes_nothing():
 
     dispatches = _carrier("notification_dispatches")
     assert isinstance(dispatches, carriers.Dispatches)
-    lock, repoint, join, leave = (_n(s) for s in dispatches.sql)
+    lock, repoint, flatten, join, leave = (_n(s) for s in dispatches.sql)
     assert lock == carriers.NOTIFICATION_EVENTS_LOCK_SQL, "the protocol's exclusive half first"
-    assert [s for s, _p in _walk(dispatches).ran] == [lock, repoint, join, leave]
+    assert [s for s, _p in _walk(dispatches).ran] == [lock, repoint, flatten, join, leave]
+    assert flatten == ("UPDATE notification_dispatches r SET duplicate_of = q.duplicate_of "
+                       "FROM notification_dispatches q WHERE r.duplicate_of = q.id "
+                       "AND q.duplicate_of IS NOT NULL AND q.property_id = %(survivor)s"), "one hop, always"
     on_repeats = "r.property_id = %(survivor)s AND r.duplicate_of IS NOT NULL"
     assert join.startswith("INSERT INTO notification_dispatch_triggers (dispatch_id, account_id, subscription_id, "
                            "collection_id, created_at) SELECT r.duplicate_of, t.account_id, ")
@@ -355,11 +358,11 @@ def test_the_artifact_link_collapses_within_an_account_and_leaves_no_carry_row()
 
 
 def test_alert_events_get_no_carry_rows_and_six_tables_get_them():
-    """MS14's default: the dispatch carrier runs its lock, its one UPDATE and the two statements
-    that move a repeat's triggers, and hands back nothing. The carry record's six tables (no CHECK pins them): the four above, the card, the
+    """MS14's default: the dispatch carrier runs its lock, its one UPDATE, the one-hop flatten and the two
+    statements that move a repeat's triggers, and hands back nothing. The carry record's six tables (no CHECK pins them): the four above, the card, the
     dismissal."""
     cur = _walk(_carrier("notification_dispatches"))
-    assert len(cur.ran) == 4 and cur.carried == []
+    assert len(cur.ran) == 5 and cur.carried == []
     assert {c.name for c in PROPERTY_CARRIERS if getattr(c, "at", None)} == {
         "collection_properties", "property_tags", "property_attachments", "property_notes"}
 

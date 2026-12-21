@@ -22,6 +22,7 @@ from tests._live_property import (
     OP,
     REQUIRED_DB,
     _account,
+    _caught,
     _advert,
     _collection,
     _property,
@@ -324,7 +325,9 @@ def _dispatch(cur: Any, coll: int, pid: int, listing_id: int, kind: str, *,
         "VALUES ('collection_monitor', %s, %s, %s, %s, %s, %s, %s) RETURNING id",
         (coll, pid, listing_id, kind, price, prev, event_ref),
     )
-    return cur.fetchone()[0]
+    dispatch = cur.fetchone()[0]
+    _caught(cur)
+    return dispatch
 
 
 def _seed_dispatches(cur: Any, accounts: tuple[uuid.UUID, uuid.UUID]) -> dict[str, Any]:
