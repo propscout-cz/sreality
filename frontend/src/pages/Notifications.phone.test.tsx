@@ -32,7 +32,7 @@ vi.mock('@/lib/api', async (importOriginal) => ({
 }));
 vi.mock('@/lib/queries', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@/lib/queries')>()),
-  fetchListingCovers: vi.fn(),
+  fetchImagesForListingIds: vi.fn(),
 }));
 
 const row: WatchdogDispatch = {
@@ -107,7 +107,7 @@ function setNarrow(narrow: boolean) {
 
 beforeEach(() => {
   window.scrollTo = vi.fn() as unknown as typeof window.scrollTo;
-  vi.mocked(queries.fetchListingCovers).mockResolvedValue(new Map());
+  vi.mocked(queries.fetchImagesForListingIds).mockResolvedValue(new Map());
   vi.mocked(api.getNotificationUnreadCount).mockResolvedValue({ unread_count: 2 });
   vi.mocked(api.listNotifications).mockResolvedValue({
     data: [row, share],
@@ -184,9 +184,11 @@ describe('<Notifications> at phone width', () => {
     expect(list.className).toContain('max-md:-mx-4');
     expect(list.parentElement!.parentElement!.className).toContain('max-md:px-4');
     /* A row turns into two lines beside its photo: chip and time, then what it is about. */
-    expect(rowLink.className).toContain('max-md:grid-cols-[0.375rem_4.5rem_minmax(0,1fr)_auto]');
-    expect(rowLink.className).toContain('max-md:px-4');
-    const [, photo, chip, about, time] = Array.from(rowLink.children) as HTMLElement[];
+    const row = rowLink.parentElement!;
+    expect(row.className).toContain('max-md:grid-cols-[0.375rem_auto_minmax(0,1fr)_auto]');
+    expect(row.className).toContain('max-md:px-4');
+    const [, photo, chip, about, time] = Array.from(row.children) as HTMLElement[];
+    expect(about).toBe(rowLink);
     expect(photo).toHaveClass('max-md:row-span-2');
     expect(chip).toHaveClass('justify-self-start');
     expect(about).toHaveClass('max-md:col-start-3', 'max-md:col-span-2', 'max-md:row-start-2');

@@ -110,12 +110,12 @@ vi.mock('@/lib/api', async (orig) => ({
 
 vi.mock('@/lib/queries', async (orig) => ({
   ...(await orig<typeof import('@/lib/queries')>()),
-  fetchListingCovers: vi.fn(),
+  fetchImagesForListingIds: vi.fn(),
 }));
 
 import { getNotificationUnreadCount, listNotifications, markWatchdogDispatchSeen } from '@/lib/api';
 import { familyTargets } from '@/lib/curationSync';
-import { fetchListingCovers } from '@/lib/queries';
+import { fetchImagesForListingIds } from '@/lib/queries';
 import { revalidate } from '@/lib/revalidate';
 import { bareImage } from '@/lib/types';
 import { expectNoNestedInteractive } from '@/test/a11y';
@@ -145,8 +145,8 @@ function renderPage(page: WatchdogDispatchesResponse = feed) {
 beforeEach(() => {
   vi.mocked(listNotifications).mockReset();
   vi.mocked(markWatchdogDispatchSeen).mockReset();
-  vi.mocked(fetchListingCovers).mockReset();
-  vi.mocked(fetchListingCovers).mockResolvedValue(new Map());
+  vi.mocked(fetchImagesForListingIds).mockReset();
+  vi.mocked(fetchImagesForListingIds).mockResolvedValue(new Map());
 });
 
 describe('<Notifications> row names', () => {
@@ -181,52 +181,80 @@ describe('<Notifications> New match rows', () => {
   });
 });
 
-/* A row leads with the cover of the ad it fired on (lib/hydration). The photo is a
-   decoration: it never gates the row, never names it, and its box is there before it. */
+/* A row leads with the photos of the ad it fired on (components/RowPhoto over
+   lib/hydration). The photo is a decoration: it never gates the row, never names
+   it, its box is there before it, and its chevrons are no part of the row's link. */
 describe('<Notifications> row photos', () => {
   const boxes = () => document.querySelectorAll('li [class*="aspect-[4/3]"]');
+  const rowOf = (name: RegExp) => screen.getByRole('link', { name }).closest('li')!;
+  const photos = (n: number) =>
+    new Map([[501, Array.from({ length: n }, (_, i) => bareImage(i + 1, null, `https://cdn.example/501-${i + 1}.jpg`))]]);
 
-  it('lead a listing row with its ad cover, and leave the row\'s name as its own text', async () => {
-    vi.mocked(fetchListingCovers).mockResolvedValue(
-      new Map([[501, bareImage(1, null, 'https://cdn.example/501.jpg')]]),
-    );
-    renderPage();
-    const row = screen.getByRole('link', { name: /^New match Praha 5/ });
+  it('lead a listing row with its ad\'s first photo, and leave the row\'s name as its own text', async () => {
+    vi.mocked(fetchImagesForListingIds).mockResolvedValue(photos(1));
+    const { container } = renderPage();
+    const row = rowOf(/^New match Praha 5/);
     await waitFor(() => expect(row.querySelector('img')).not.toBeNull());
     const img = row.querySelector('img')!;
-    expect(img).toHaveAttribute('src', 'https://cdn.example/501.jpg');
+    expect(img).toHaveAttribute('src', 'https://cdn.example/501-1.jpg');
     expect(img).toHaveAttribute('alt', '');
     expect(img).toHaveAttribute('loading', 'lazy');
     /* Dot, then the photo, then the kind chip. */
-    expect(row.children[1]).toContainElement(img);
-    expect(row).toHaveAccessibleName(/^New match Praha 5/);
+    expect(row.firstElementChild!.children[1]).toContainElement(img);
+    expect(screen.getByRole('link', { name: /^New match Praha 5/ })).not.toContainElement(img);
+    expectNoNestedInteractive(container);
   });
 
-  it('ask for the covers of the ads the rows fired on; a share has no ad and no box', async () => {
+  it('page through the ad\'s photos in place, by chevron and by the arrow keys from the row', async () => {
+    vi.mocked(fetchImagesForListingIds).mockResolvedValue(photos(3));
     renderPage();
-    await waitFor(() => expect(fetchListingCovers).toHaveBeenCalledTimes(1));
-    expect(vi.mocked(fetchListingCovers).mock.calls[0][0]).toEqual([501, 502]);
+    const row = rowOf(/^New match Praha 5/);
+    await waitFor(() => expect(row.querySelector('img')).not.toBeNull());
+    fireEvent.click(within(row).getByRole('button', { name: 'Next photo' }));
+    expect(row.querySelector('img')).toHaveAttribute('src', 'https://cdn.example/501-2.jpg');
+    fireEvent.keyDown(screen.getByRole('link', { name: /^New match Praha 5/ }), { key: 'ArrowLeft' });
+    fireEvent.keyDown(screen.getByRole('link', { name: /^New match Praha 5/ }), { key: 'ArrowLeft' });
+    expect(row.querySelector('img')).toHaveAttribute('src', 'https://cdn.example/501-3.jpg');
+    /* Paging is not opening: the row was never marked read. */
+    expect(markWatchdogDispatchSeen).not.toHaveBeenCalled();
+  });
+
+  it('draw the photo at the page\'s step, each double the last, remembered', async () => {
+    renderPage();
+    expect(boxes()[0]).toHaveClass('w-[4.5rem]');
+    fireEvent.click(screen.getByRole('button', { name: 'Medium' }));
+    expect(boxes()[0]).toHaveClass('w-36');
+    fireEvent.click(screen.getByRole('button', { name: 'Large' }));
+    expect(boxes()[0]).toHaveClass('w-72');
+    expect(localStorage.getItem('sreality.notifications.photoSize')).toBe('lg');
+    localStorage.removeItem('sreality.notifications.photoSize');
+  });
+
+  it('ask for the photos of the ads the rows fired on; a share has no ad and no box', async () => {
+    renderPage();
+    await waitFor(() => expect(fetchImagesForListingIds).toHaveBeenCalledTimes(1));
+    expect(vi.mocked(fetchImagesForListingIds).mock.calls[0][0]).toEqual([501, 502]);
     expect(boxes()).toHaveLength(2);
     expect(screen.getByText(/owner@example\.com shared/).closest('li')!.querySelector('img')).toBeNull();
   });
 
-  it('keep an empty box for an ad with no cover, and a dashed one for a photo that will not load', async () => {
-    vi.mocked(fetchListingCovers).mockResolvedValue(
-      new Map([[501, bareImage(1, null, 'https://cdn.example/501.jpg')]]),
-    );
+  it('keep an empty box for an ad with no photo, and a dashed one for a photo that will not load', async () => {
+    vi.mocked(fetchImagesForListingIds).mockResolvedValue(photos(1));
     renderPage();
-    const row = screen.getByRole('link', { name: /^New match Praha 5/ });
+    const row = rowOf(/^New match Praha 5/);
     await waitFor(() => expect(row.querySelector('img')).not.toBeNull());
 
-    expect(screen.getByRole('link', { name: /^New match Brno-střed/ }).querySelector('img')).toBeNull();
+    const bare = rowOf(/^New match Brno-střed/);
+    expect(bare.querySelector('img')).toBeNull();
+    expect(bare.querySelector('[class*="border-dashed"]')).toBeNull();
     expect(boxes()).toHaveLength(2);
 
     fireEvent.error(row.querySelector('img')!);
     expect(row.querySelector('img')).toBeNull();
-    expect(row.children[1]).toHaveClass('border-dashed');
+    expect(row.querySelector('[class*="border-dashed"]')).not.toBeNull();
   });
 
-  it('read the covers once per loaded page, so the next page never re-reads the last', async () => {
+  it('read each page\'s photos in its own buckets, so the next page never re-reads the last', async () => {
     const rows = Array.from({ length: 51 }, (_, i) => ({
       ...baseDispatch,
       id: `r${i}`,
@@ -234,9 +262,9 @@ describe('<Notifications> row photos', () => {
       display_label: `Místo ${i}`,
     }));
     renderPage({ ...feed, data: rows, total: 51 });
-    await waitFor(() => expect(fetchListingCovers).toHaveBeenCalledTimes(2));
-    const sizes = vi.mocked(fetchListingCovers).mock.calls.map(([ids]) => ids.length);
-    expect(sizes.sort((a, b) => a - b)).toEqual([1, 50]);
+    await waitFor(() => expect(fetchImagesForListingIds).toHaveBeenCalledTimes(4));
+    const sizes = vi.mocked(fetchImagesForListingIds).mock.calls.map(([ids]) => ids.length);
+    expect(sizes.sort((a, b) => a - b)).toEqual([1, 2, 24, 24]);
   });
 });
 
@@ -499,7 +527,8 @@ describe('<Notifications> older rows on reaching the end', () => {
     expect(await screen.findByText('Loading…')).toBeInTheDocument();
 
     act(() => answerOlder(older));
-    expect(await screen.findByRole('link', { name: /^New match Nejstarší/ })).toBeInTheDocument();
+    /* 51 rows of role queries by name: past the default second on a loaded box. */
+    expect(await screen.findByRole('link', { name: /^New match Nejstarší/ }, { timeout: 5000 })).toBeInTheDocument();
     expect(screen.getByRole('link', { name: /^New match Řádek 0/ })).toBeInTheDocument();
     /* Exhausted, the list ends silently, as it did under the button. */
     await waitFor(() => expect(screen.queryByText('Loading…')).toBeNull());
