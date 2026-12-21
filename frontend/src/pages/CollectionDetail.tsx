@@ -1,5 +1,6 @@
 import { useId, useMemo, useRef, useState } from 'react';
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom';
+import { feedHref } from '@/lib/feedHref';
 import { ROUTES } from '@/lib/routes';
 import {
   useMutation,
@@ -531,6 +532,13 @@ function MonitorKinds({
         about="About the properties in this collection, from now on."
         disabled={save.isPending}
       />
+      {/* This collection's own alerts: the feed under its filter (lib/feedFilter). */}
+      <Link
+        to={feedHref('collection', collection.id)}
+        className="mt-1.5 inline-block text-[0.75rem] text-[var(--color-ink-2)] underline decoration-[var(--color-rule-strong)] underline-offset-2 hover:text-[var(--color-ink)] hover:decoration-[var(--color-ink-3)] transition-colors"
+      >
+        See this collection's notifications
+      </Link>
     </div>
   );
 }
