@@ -236,8 +236,8 @@ of a sibling on its resource seen since its clock started. The worst condition w
   (`scraper_limits_global` `shared_rate_limiter`) on either host and waits as long as it says (no `max_wait_s`).
   Egress moves from GitHub's rotating Azure addresses to Railway's, which the worker's drain (and, but for web, its
   probe) already uses on these portals. Of the six only mmreality is proxied (`USE_PROXY`, `PROXY_REQUIRED`): its
-  walk rides the residential proxy as on GitHub (below), and the runner's 6 h grid walks it 4 times a day where
-  GitHub's throttled cron walked it about twice, so its walk's proxy traffic per day doubles (~963 pages a walk).
+  walk rides the residential proxy as on GitHub (below), every 12 h, so its proxy traffic per day stays what GitHub's
+  throttled cron made it (~963 pages a walk, about 1,930 a day). A walk cut at its timeout retries after 1 h (#2766).
 - **Run one now:** "Jobs: run now" with `walk_<source>`; args append (`--max-pages 2` on maxima, bezrealitky, remax or
   mmreality stops each category short of its end, so it nominates nothing). A walk writes its `scrape_runs` row (`run_type='index'`)
   as on GitHub, and the runner its `job_runs` row. Slots: `_walks()` spreads one cadence's walks evenly, so a new
