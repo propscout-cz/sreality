@@ -3422,13 +3422,13 @@ def _rate_under(conn: Any, generation: str, recorded: Any, cut: str,
     it was measured under, else no more than the default. A rate learned on passes that
     retrieved one advert a claim (E1003) says nothing of the first passes after the stamp moves
     (a deploy, a switch, a re-cut, a widening's new calibration), which retrieve every
-    neighbour once; the doubling finds the new rate again. The capped rate is written before
-    the stamp, so a pass that dies between the two is capped again."""
+    neighbour once; the doubling finds the new rate again. No stamp on record is another
+    stamp: the first pass of the engine that records it. The capped rate is written before the
+    stamp, so a pass that dies between the two is capped again."""
     if recorded == cut:
         return rate_per_s
-    if recorded is not None:
-        rate_per_s = min(rate_per_s, PASS_RATE_PER_S)
-        _write_rate(conn, generation, rate_per_s, "stamp")
+    rate_per_s = min(rate_per_s, PASS_RATE_PER_S)
+    _write_rate(conn, generation, rate_per_s, "stamp")
     _exec(conn, RT_SETTING_WRITE_SQL, {
         "key": pass_rate_cut_key(generation), "value": json.dumps(cut),
         "updated_by": f"{LANE_NAME}:stamp"})
