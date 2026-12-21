@@ -54,7 +54,7 @@ export interface CardPhotoStripProps {
   /* The first page of photos is still in flight. */
   pending: boolean;
   /* The stage wash of a filed property, laid on every photo. */
-  wash: Omit<StageWashProps, 'insetRight' | 'size'> | null;
+  wash: Omit<StageWashProps, 'insetRight'> | null;
   /* The column laid over the right edge (the margin marks), px. */
   insetRight: number;
 }
@@ -158,7 +158,8 @@ export default function CardPhotoStrip({ to, photos, pending, wash, insetRight }
       {count > 1 && (
         <div
           aria-hidden
-          className="pointer-events-none absolute bottom-4 left-0 flex justify-center"
+          /* No margin column = a row-sized strip (RowPhotoStrip): the position hugs its edge. */
+          className={`pointer-events-none absolute left-0 flex justify-center ${insetRight === 0 ? 'bottom-1' : 'bottom-4'}`}
           style={{ right: insetRight }}
         >
           <span className="flex h-3.5 items-center gap-1 rounded-full bg-[var(--color-paper-2)]/88 px-1.5">

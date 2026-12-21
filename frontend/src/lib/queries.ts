@@ -1365,31 +1365,6 @@ export const fetchImagesForListingIds = async (
  * Measured live: 44 real listing ids went from 901 image rows / 901
  * correlated CLIP-tag lookups / 3,995 buffers to 44 rows / 44 lookups / 788
  * buffers — the row count now equals what the card grid actually renders. */
-/* NOTE for the W7a loader collapse: `listing_cover_public` is fast only when
- * the predicate is on `listing_id`. Its DISTINCT ON key is listing_id, but it
- * also projects `id` and `sreality_id` — a qual on either of those is applied
- * ABOVE the Unique node, so the full 10.4M-row images scan runs first and the
- * request dies on the 8s statement_timeout. Repointing a sreality-keyed loader
- * at this view is therefore not a drop-in. */
-export const fetchListingCovers = async (
-  ids: ReadonlyArray<number>,
-  { signal }: PgReadOptions = {},
-): Promise<Map<number, ImagePublic>> => {
-  if (ids.length === 0) return new Map();
-  const { data } = await pgRead<Array<ImagePublic & { listing_id: number }> | null>(
-    supabase
-      .from('listing_cover_public')
-      .select(`${IMAGE_PUBLIC_COLS},listing_id`)
-      .in('listing_id', ids as number[]),
-    { signal },
-  );
-  const out = new Map<number, ImagePublic>();
-  for (const row of data ?? []) {
-    out.set(row.listing_id, row);
-  }
-  return out;
-};
-
 /* Each board card's ads, for its broker line (MS7): one batched read over the
  * cards' properties, keyed on property_id, each property's ads oldest first —
  * the order the property page lists them in. */

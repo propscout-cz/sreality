@@ -45,7 +45,8 @@ import { readFailed } from '@/components/ReadFailedMark';
 import { LocationTypeahead } from '@/components/filter-controls/LocationTypeahead';
 import { matchesDistricts } from '@/lib/districtCodes';
 import { fmtArea } from '@/lib/format';
-import { CardHydrationProvider, useCardHydration } from '@/lib/hydration';
+import { CardHydrationProvider } from '@/lib/hydration';
+import { PHOTOS_PER_CARD } from '@/lib/hydration/cardPhotos';
 import { propertyPath } from '@/lib/listingUrl';
 import { areaKindOf } from '@/lib/measure';
 import {
@@ -76,12 +77,11 @@ import type { DistrictChip } from '@/lib/filters';
 import type { PipelineBoardCard, PipelineStage } from '@/lib/types';
 
 import BottomSheet from './BottomSheet';
-import { PHOTO_DARK } from './CardPhotoStrip';
+import RowPhotoStrip from './RowPhotoStrip';
 import { feedDelta, feedLayout, feedPrice } from './FeedCard';
 import { StageSheet, TagSheet, type SheetSubject } from './FeedSheets';
 import PhonePipelineSkeleton from './PhonePipelineSkeleton';
 import { usePhoneHeaderAside } from './PhoneShell';
-import StageWash from './StageWash';
 import { usePagerGesture } from './usePagerGesture';
 import { CHIP, CHIP_MD, CHIP_ROW, NO_FOCUS_ZOOM, chipState } from './chips';
 import { ChevronDownIcon, PinIcon } from './phoneIcons';
@@ -176,7 +176,7 @@ function PhoneBoard({ active, switcher }: { active: ActiveBoard; switcher: React
   if (!loaded) return <PhonePipelineSkeleton />;
 
   return (
-    <CardHydrationProvider listingIds={listingIds} renders={{ covers: true }}>
+    <CardHydrationProvider listingIds={listingIds} renders={{ photos: PHOTOS_PER_CARD }}>
       <StagePager
         pages={pages}
         stages={ordered}
@@ -556,11 +556,8 @@ function PipelinePhoneCard({
   onStage: (card: PipelineBoardCard, subject: SheetSubject) => void;
   onTags: (card: PipelineBoardCard, subject: SheetSubject) => void;
 }) {
-  const { coverFor } = useCardHydration();
-  const src = coverFor(card.listing_id);
   /* A read share's board (ruling 2): no stage sheet, no tags, no artifact link. */
   const readOnly = useActingReadOnly();
-  const [broken, setBroken] = useState<string | null>(null);
 
   const price = feedPrice(card);
   const priceLabel = price.text ? `${price.text}${price.perMonth ? ' /měs' : ''}` : 'Cena na vyžádání';
@@ -580,19 +577,12 @@ function PipelinePhoneCard({
         subject ? 'bg-[var(--st-soft)]' : '',
       ].join(' ')}
     >
-      <div className="relative isolate aspect-[4/3] w-[104px] shrink-0 overflow-hidden rounded-[var(--radius-sm)] border border-[var(--color-rule)] bg-[var(--color-inset)]">
-        {src && broken !== src && (
-          <img
-            src={src}
-            alt=""
-            loading="lazy"
-            decoding="async"
-            onError={() => setBroken(src)}
-            className={`block h-full w-full object-cover ${PHOTO_DARK}`}
-          />
-        )}
-        <StageWash color={stageAccent(stage).fg} badge={badge} label={null} size="sm" />
-      </div>
+      <RowPhotoStrip
+        listingId={card.listing_id}
+        to={propertyPath(card.property_id)}
+        className="w-[104px]"
+        wash={{ color: stageAccent(stage).fg, badge, label: null, size: 'sm' }}
+      />
       <div className="flex min-w-0 flex-1 flex-col gap-0.5">
         <div className="flex items-baseline gap-2">
           <Link

@@ -5,7 +5,7 @@
  * that carry it (as Health's phone pass is); the measured fit — no horizontal
  * scroll at 375 px and 320 px, prices never split — was checked in headless
  * Chromium, not here. */
-import { render, screen, waitFor, within } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -16,7 +16,7 @@ import * as auth from '@/lib/auth';
 import * as queries from '@/lib/queries';
 import { TitleController } from '@/lib/pageTitle';
 import { PHONE_SHELL_QUERY } from '@/lib/phoneShell';
-import type { WatchdogDispatch } from '@/lib/types';
+import { bareImage, type WatchdogDispatch } from '@/lib/types';
 import { expectNoNestedInteractive } from '@/test/a11y';
 
 import Notifications from './Notifications';
@@ -29,6 +29,7 @@ vi.mock('@/lib/api', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@/lib/api')>()),
   listNotifications: vi.fn(),
   getNotificationUnreadCount: vi.fn(),
+  markWatchdogDispatchSeen: vi.fn(async () => ({})),
 }));
 vi.mock('@/lib/queries', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@/lib/queries')>()),
@@ -201,6 +202,24 @@ describe('<Notifications> at phone width', () => {
   /* Operator ruling 2026-10-27: a phone screen's pick-one is the joined bar in the
    * phone tone — chosen = ink on the inset well, never copper (colour on the phone
    * only ever means a stage). */
+  /* A finger swipes where a pointer hovers: the row's photo is the phone strip,
+     each slide its own link (no hover chevrons, no size switch), and a tap on it
+     marks the row read as a tap on its text does. */
+  it('swipes the row photo as a strip, and a tap on it marks the row read', async () => {
+    vi.mocked(queries.fetchImagesForListingIds).mockResolvedValue(
+      new Map([[501, [bareImage(1, null, 'https://cdn.example/1.jpg'), bareImage(2, null, 'https://cdn.example/2.jpg')]]]),
+    );
+    renderPhone();
+    const photos = await screen.findByRole('group', { name: 'Fotky, 2' });
+    expect(photos.parentElement!.parentElement).toHaveClass('card-action', 'w-[4.5rem]');
+    const slide = within(photos).getByRole('link', { name: 'Fotka 1 z 2' });
+    expect(slide).toHaveAttribute('href', '/property/999');
+    expect(screen.queryByRole('button', { name: 'Next photo' })).toBeNull();
+    expect(screen.queryByRole('group', { name: 'Photo size' })).toBeNull();
+    fireEvent.click(slide);
+    await waitFor(() => expect(api.markWatchdogDispatchSeen).toHaveBeenCalledWith(row.id));
+  });
+
   it('draws the source and read filters as phone-tone joined bars', async () => {
     renderPhone();
     await screen.findByRole('link', { name: /^Price drop Praha 2/ });

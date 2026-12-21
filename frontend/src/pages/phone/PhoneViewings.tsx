@@ -22,7 +22,7 @@ import { Link, useSearchParams } from 'react-router-dom';
 import { useQuery } from '@tanstack/react-query';
 
 import { readFailed } from '@/components/ReadFailedMark';
-import { PHOTO_DARK } from '@/components/phone/CardPhotoStrip';
+import RowPhotoStrip from '@/components/phone/RowPhotoStrip';
 import { feedLayout, feedPrice } from '@/components/phone/FeedCard';
 import { usePipelineLook } from '@/components/phone/MarginMarks';
 import { usePhoneHeaderAside } from '@/components/phone/PhoneShell';
@@ -31,7 +31,8 @@ import { BackIcon, CalendarIcon, ChevronIcon } from '@/components/phone/phoneIco
 import { listViewings } from '@/lib/api';
 import { pragueClock, pragueDayKey, shiftDay } from '@/lib/feed';
 import { czPlural, fmtArea } from '@/lib/format';
-import { CardHydrationProvider, useCardHydration } from '@/lib/hydration';
+import { CardHydrationProvider } from '@/lib/hydration';
+import { PHOTOS_PER_CARD } from '@/lib/hydration/cardPhotos';
 import { propertyPath } from '@/lib/listingUrl';
 import { areaKindOf } from '@/lib/measure';
 import { curationKeys, fetchPropertySummaries, type PropertySummary } from '@/lib/queries';
@@ -207,7 +208,7 @@ export default function PhoneViewings() {
         ) : rows.length === 0 ? (
           <EmptyDay hasAny={all.length > 0} next={next} prev={prev} todayKey={todayKey} onGo={go} />
         ) : (
-          <CardHydrationProvider listingIds={listingIds} renders={{ covers: true }}>
+          <CardHydrationProvider listingIds={listingIds} renders={{ photos: PHOTOS_PER_CARD }}>
             <DayList rows={rows} summaries={summaries} now={now} isToday={day === todayKey} />
             <DayJumps prev={prev} next={next} todayKey={todayKey} onGo={go} />
           </CardHydrationProvider>
@@ -266,9 +267,6 @@ function ViewingRow({
   summary: PropertySummary | null;
   past: boolean;
 }) {
-  const { coverFor } = useCardHydration();
-  const src = summary?.listing_id != null ? coverFor(summary.listing_id) : null;
-  const [broken, setBroken] = useState<string | null>(null);
   const { member, badge } = usePipelineLook(note.property_id);
 
   const { time } = viewingSlot(note.viewing_at!);
@@ -290,18 +288,11 @@ function ViewingRow({
       >
         {time}
       </time>
-      <div className="relative isolate aspect-[4/3] w-[76px] shrink-0 overflow-hidden rounded-[var(--radius-sm)] border border-[var(--color-rule)] bg-[var(--color-inset)]">
-        {src && broken !== src && (
-          <img
-            src={src}
-            alt=""
-            loading="lazy"
-            decoding="async"
-            onError={() => setBroken(src)}
-            className={`block h-full w-full object-cover ${PHOTO_DARK} ${past ? 'opacity-70' : ''}`}
-          />
-        )}
-      </div>
+      <RowPhotoStrip
+        listingId={summary?.listing_id}
+        to={propertyPath(note.property_id)}
+        className={`w-[76px] ${past ? 'opacity-70' : ''}`}
+      />
       <div className="flex min-w-0 flex-1 flex-col gap-0.5">
         <Link
           to={propertyPath(note.property_id)}

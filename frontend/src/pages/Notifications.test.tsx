@@ -527,9 +527,9 @@ describe('<Notifications> older rows on reaching the end', () => {
     expect(await screen.findByText('Loading…')).toBeInTheDocument();
 
     act(() => answerOlder(older));
-    /* 51 rows of role queries by name: past the default second on a loaded box. */
-    expect(await screen.findByRole('link', { name: /^New match Nejstarší/ }, { timeout: 5000 })).toBeInTheDocument();
-    expect(screen.getByRole('link', { name: /^New match Řádek 0/ })).toBeInTheDocument();
+    /* By text: a role query computes all 51 rows' names on every poll. */
+    expect(await screen.findByText(/^Nejstarší/)).toBeInTheDocument();
+    expect(screen.getByText('Řádek 0')).toBeInTheDocument();
     /* Exhausted, the list ends silently, as it did under the button. */
     await waitFor(() => expect(screen.queryByText('Loading…')).toBeNull());
     expect(screen.queryByText('End of results')).toBeNull();

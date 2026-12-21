@@ -127,7 +127,9 @@ with `tabular-nums` on EVERY number.
   (chevrons and the counter on the row's hover, ← → from the row); three steps, each double the last (72 / 144 /
   288 px), behind the one `RowPhotoSizeToggle`, each list remembering its own. Where the photo opens something (the sold-sale dialog, Valuo's gallery) it is
   `RowPhotoButton`: one button under the chevrons. The deal board draws it in its own card geometry (its three card
-  sizes stay its own switch). Adopted: Notifications, the deal board, registered sales, Valuo's comparables.
+  sizes stay its own switch). Adopted: Notifications, the deal board, registered sales, Valuo's comparables. On the phone a row's photo is
+  `phone/RowPhotoStrip` (the feed card's swipe strip in the row's box; no switch): the pipeline, viewings and
+  Notifications rows. No list reads a single cover any more.
 - **Comparables table** (the Valuo card): the first column is the comparable's photos in the row photo (above; Valuo's small
   copy at the small step; a broken or missing image is a dashed box) opening the app's existing gallery; numbers mono tabular; a realised sale
   price is tagged "prodáno"; the table scrolls inside its own box at narrow widths, never the page. While our

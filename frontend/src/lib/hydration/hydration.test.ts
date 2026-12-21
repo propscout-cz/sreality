@@ -34,7 +34,6 @@ const matchesPrefix = (key: readonly unknown[], prefix: readonly unknown[]): boo
 
 describe('hydration key namespace', () => {
   const decorationKeys = [
-    hydrationKeys.covers([1, 2, 3]),
     hydrationKeys.brokers([1, 2, 3]),
     hydrationKeys.propertyBrokers([{ property_id: 1, listing_id: 2 }]),
     hydrationKeys.photos([1, 2, 3], 6),
@@ -74,13 +73,9 @@ describe('hydration key namespace', () => {
   });
 
   it('keys on the id SET, so order and duplicates do not re-key', () => {
-    expect(hydrationKeys.covers([3, 1, 2])).toEqual(hydrationKeys.covers([1, 2, 3]));
-    expect(hydrationKeys.covers([1, 1, 2])).toEqual(hydrationKeys.covers([1, 2]));
+    expect(hydrationKeys.brokers([3, 1, 2])).toEqual(hydrationKeys.brokers([1, 2, 3]));
+    expect(hydrationKeys.brokers([1, 1, 2])).toEqual(hydrationKeys.brokers([1, 2]));
     expect(idsKey([10, 2])).toBe('2,10'); // numeric, not lexicographic
-  });
-
-  it('separates covers from brokers over the same cohort', () => {
-    expect(hydrationKeys.covers([1])).not.toEqual(hydrationKeys.brokers([1]));
   });
 
   /* Property ids and listing ids overlap as numbers: the board's property-grain
@@ -106,14 +101,13 @@ describe('hydration key namespace', () => {
      from the key and whichever surface asked first serves the other a silently
      truncated carousel out of cache. */
   it('separates photos from the other decorations, and by perId', () => {
-    expect(hydrationKeys.photos([1], 50)).not.toEqual(hydrationKeys.covers([1]));
     expect(hydrationKeys.photos([1], 50)).not.toEqual(hydrationKeys.brokers([1]));
     expect(hydrationKeys.photos([1], 50)).not.toEqual(hydrationKeys.photos([1], 6));
   });
 
   it('keeps photo keys inside the hydration namespace, away from every sweep', () => {
     expect(hydrationKeys.photos([1, 2], 6)[0]).toBe(HYDRATION_NAMESPACE);
-    // Same disjointness the covers/brokers case above pins: a Browse or pipeline
+    // A Browse or pipeline
     // invalidation must never reach a carousel.
     expect(hydrationKeys.photos([1], 6)[0]).not.toBe('pipeline');
     expect(hydrationKeys.photos([1], 6)[0]).not.toBe('cards');
@@ -127,14 +121,12 @@ describe('hydration key namespace', () => {
 
   it('keys floors on the id set, apart from every other decoration', () => {
     expect(hydrationKeys.floors([3, 1, 2])).toEqual(hydrationKeys.floors([1, 2, 3, 3]));
-    expect(hydrationKeys.floors([1])).not.toEqual(hydrationKeys.covers([1]));
     expect(hydrationKeys.floors([1])).not.toEqual(hydrationKeys.brokers([1]));
     expect(hydrationKeys.floors([1])[0]).toBe(HYDRATION_NAMESPACE);
   });
 });
 
 describe('makeHydration lookup', () => {
-  const covers = new Map([[7, 'https://img/7.jpg']]);
   const photos = new Map([
     [
       7,
@@ -157,31 +149,24 @@ describe('makeHydration lookup', () => {
   ]);
 
   it('resolves a decoration by its id — the listing’s, or the property’s for brokers', () => {
-    const h = makeHydration(covers, brokers);
-    expect(h.coverFor(7)).toBe('https://img/7.jpg');
+    const h = makeHydration(brokers);
     expect(h.brokersFor(42)?.brokers[0].broker_id).toBe(3);
     expect(h.brokersFor(7)).toBeNull();
   });
 
   it('returns null for a missing entry and for a null listing id', () => {
-    const h = makeHydration(covers, brokers);
+    const h = makeHydration(brokers);
     // A post-Gate-2 representative can have a null surrogate; it must degrade
     // to "no decoration", never throw and never key on undefined.
-    expect(h.coverFor(null)).toBeNull();
-    expect(h.coverFor(undefined)).toBeNull();
-    expect(h.coverFor(999)).toBeNull();
     expect(h.brokersFor(999)).toBeNull();
   });
 
   it('carries the pending flags so a card can reserve space', () => {
     expect(
-      makeHydration(covers, brokers, photos, { coversPending: true }).coversPending,
+      makeHydration(brokers, photos, { brokersPending: true }).brokersPending,
     ).toBe(true);
     expect(
-      makeHydration(covers, brokers, photos, { brokersPending: true }).brokersPending,
-    ).toBe(true);
-    expect(
-      makeHydration(covers, brokers, photos, { photosPending: true }).photosPending,
+      makeHydration(brokers, photos, { photosPending: true }).photosPending,
     ).toBe(true);
   });
 
@@ -191,7 +176,7 @@ describe('makeHydration lookup', () => {
      stable singleton so a card can memoize its projection on identity and not
      re-project on every render. */
   it('answers photosFor with a stable empty array, never null', () => {
-    const h = makeHydration(covers, brokers, photos);
+    const h = makeHydration(brokers, photos);
     expect(h.photosFor(7)).toHaveLength(2);
     expect(h.photosFor(999)).toEqual([]);
     expect(h.photosFor(null)).toEqual([]);
@@ -205,13 +190,13 @@ describe('makeHydration lookup', () => {
       [7, { floor: 4, total_floors: 5 }],
       [8, { floor: null, total_floors: 5 }],
     ]);
-    const h = makeHydration(covers, brokers, photos, {}, floors);
+    const h = makeHydration(brokers, photos, {}, floors);
     expect(h.floorFor(7)).toEqual({ floor: 4, total_floors: 5 });
     expect(h.floorFor(8)?.floor).toBeNull();
     expect(h.floorFor(999)).toBeNull();
     expect(h.floorFor(null)).toBeNull();
     expect(h.floorFor(undefined)).toBeNull();
-    expect(makeHydration(covers, brokers).floorFor(7)).toBeNull();
+    expect(makeHydration(brokers).floorFor(7)).toBeNull();
   });
 
   it('projects raw rows to the carousel shape without losing the CLIP tag', () => {

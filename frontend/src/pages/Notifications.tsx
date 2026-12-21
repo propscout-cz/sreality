@@ -52,6 +52,7 @@ import { PHOTOS_PER_CARD } from '@/lib/hydration/cardPhotos';
 import ErrorBanner from '@/components/ErrorBanner';
 import { pagePhotosOnArrows, type ImageCarouselHandle } from '@/components/ImageCarousel';
 import InfiniteSentinel from '@/components/InfiniteSentinel';
+import RowPhotoStrip from '@/components/phone/RowPhotoStrip';
 import {
   ListingRowPhoto,
   ROW_PHOTO_WIDTH,
@@ -162,9 +163,12 @@ export default function Notifications() {
       <div className="mt-6 flex flex-wrap items-center gap-x-6 gap-y-3 max-md:mt-4 max-md:gap-y-2">
         <SegmentedBar hug tone={tone} label="Source" options={SOURCE_OPTS} value={source} onChange={setSource} />
         <SegmentedBar hug tone={tone} label="Read state" options={SEEN_OPTS} value={seen} onChange={setSeen} />
-        <div className="ml-auto max-md:hidden">
-          <RowPhotoSizeToggle size={photoSize} />
-        </div>
+        {/* The phone's row photo is its own strip, at its own size. */}
+        {!phone && (
+          <div className="ml-auto">
+            <RowPhotoSizeToggle size={photoSize} />
+          </div>
+        )}
       </div>
 
       <div {...hand} className="mt-7 max-md:mt-4">
@@ -178,7 +182,7 @@ export default function Notifications() {
           <>
             <ul className="divide-y divide-[var(--color-rule-soft)] border-t border-b border-[var(--color-rule-soft)] max-md:-mx-4">
               {pages.map((page, i) => (
-                <RowsPage key={i} rows={page} photoSize={phone ? 'sm' : photoSize.value} />
+                <RowsPage key={i} rows={page} photoSize={photoSize.value} />
               ))}
             </ul>
             {/* Only while there is more: the list ends silently, as it did under the button. */}
@@ -334,6 +338,7 @@ function StandardNotificationRow({ dispatch: d, photoSize }: { dispatch: Watchdo
   const chipId = useId();
   const textId = useId();
   const photo = useRef<ImageCarouselHandle | null>(null);
+  const phone = usePhoneShell();
   const meta = CHANGE_META[d.change_kind] ?? {
     label: d.change_kind,
     dot: 'var(--color-ink-3)',
@@ -405,12 +410,19 @@ function StandardNotificationRow({ dispatch: d, photoSize }: { dispatch: Watchdo
     >
       <UnreadDot unread={unread} id={unreadId} color="var(--color-copper)" />
 
-      <ListingRowPhoto
-        ref={photo}
-        listingId={d.listing_id}
-        inactive={d.is_active === false}
-        className={`${ROW_PHOTO_WIDTH[photoSize]} max-md:row-span-2`}
-      />
+      {/* A finger swipes where a pointer hovers: the phone's own row strip. */}
+      {phone ? (
+        <RowPhotoStrip listingId={d.listing_id} to={to} onOpen={markSeen}
+          className={`max-md:row-span-2 w-[4.5rem] ${d.is_active === false ? 'saturate-[0.4] brightness-[0.97]' : ''}`}
+        />
+      ) : (
+        <ListingRowPhoto
+          ref={photo}
+          listingId={d.listing_id}
+          inactive={d.is_active === false}
+          className={`${ROW_PHOTO_WIDTH[photoSize]} max-md:row-span-2`}
+        />
+      )}
 
       <span
         id={chipId}
