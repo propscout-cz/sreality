@@ -20,6 +20,7 @@ import {
 } from './filters';
 import { applyAgendaFilters, applyRegistryFilters } from './registryQueryBuilder';
 import { scopeArgs } from './setScope';
+import type { FeedFilter } from './feedFilter';
 import {
   applyKeyset,
   nextCursorFrom,
@@ -1833,8 +1834,7 @@ export const watchdogKeys = {
 /* Unified notifications feed (watchdog matches + collection-monitor events). */
 export const notificationKeys = {
   all: ['notifications'] as const,
-  feed: (params: Record<string, unknown>) =>
-    ['notifications', 'feed', params] as const,
+  feed: (filter: FeedFilter) => ['notifications', 'feed', filter] as const,
   /* Prefix of every filter's feed: a mark-seen paints the row in each of them. */
   anyFeed: ['notifications', 'feed'] as const,
   unreadCount: ['notifications', 'unread-count'] as const,

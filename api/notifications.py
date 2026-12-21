@@ -57,7 +57,6 @@ LOG = logging.getLogger(__name__)
 # The three producers (rule 16; CHECK notification_dispatches_source_ck, narrowed by migration 656,
 # which deleted the system_health history: ruling R2 (b)).
 SourceKind = Literal["watchdog", "collection_monitor", "share"]
-SourceKindFilter = Literal[SourceKind, "all"]
 
 # The six property events the producers detect, in the order a watchdog or a collection stores the
 # ones it tells (migrations 735, 754, `notify_kinds` on each). A watchdog chooses from all six; a
@@ -651,97 +650,80 @@ _DISPATCH_FROM = (
 )
 
 
+@dataclass(frozen=True)
+class FeedFilter:
+    """Which of the caller's visible alerts a feed statement touches: the ONE filter of the list and
+    of mark-all-seen, so the button marks exactly the rows the list shows. Where an alert comes FROM
+    is one question with three answers that add up (a whole source, named watchdogs, named
+    collections: OR); which events (`change_kind`) and unread narrow it (AND). Empty = no constraint.
+    A named collection means its monitor's events, never the share that announced it."""
+
+    source_kind: tuple[SourceKind, ...] = ()
+    subscription_id: tuple[uuid.UUID, ...] = ()
+    collection_id: tuple[int, ...] = ()
+    change_kind: tuple[WatchdogKind, ...] = ()
+    seen: Literal["all", "unseen"] = "all"
+
+    def where(self) -> tuple[str, dict[str, Any]]:
+        """`(sql, params)` over `notification_dispatches d`, VISIBLE_SQL first."""
+        clauses = [VISIBLE_SQL]
+        params: dict[str, Any] = {}
+        origin: list[str] = []
+        if self.source_kind:
+            origin.append("d.source_kind = ANY(%(source_kind)s::text[])")
+            params["source_kind"] = list(self.source_kind)
+        if self.subscription_id:
+            origin.append("d.subscription_id = ANY(%(subscription_id)s::uuid[])")
+            params["subscription_id"] = [str(i) for i in self.subscription_id]
+        if self.collection_id:
+            origin.append(
+                "(d.source_kind = 'collection_monitor' AND d.collection_id = ANY(%(collection_id)s::bigint[]))")
+            params["collection_id"] = list(self.collection_id)
+        if origin:
+            clauses.append(f"({' OR '.join(origin)})")
+        if self.change_kind:
+            clauses.append("d.change_kind = ANY(%(change_kind)s::text[])")
+            params["change_kind"] = list(self.change_kind)
+        if self.seen == "unseen":
+            clauses.append("d.seen_at IS NULL")
+        return " AND ".join(clauses), params
+
+
+EVERY_ALERT = FeedFilter()
+
+
 def list_dispatches(
     conn: "psycopg.Connection",
+    feed: FeedFilter = EVERY_ALERT,
     *,
-    subscription_id: str | None = None,
-    collection_id: int | None = None,
-    source_kind: SourceKindFilter = "all",
-    seen: Literal["all", "seen", "unseen"] = "all",
     limit: int = 50,
-    offset: int = 0,
     cursor: str | None = None,
 ) -> dict[str, Any]:
-    """Return the notification feed, KEYSET-paginated on (dispatched_at, id).
-
-    One row per `notification_dispatches` × `listings` join; rows that
-    fired against multiple subscriptions are grouped client-side by the
-    matching subscription names — but on the wire each row is the
-    canonical (dispatch, listing) pair so the table renders one line
-    per dispatch and the UI dedups (property_id → list of subscriptions)
-    when it wants the "fired by N watchdogs" presentation.
-
-    The feed is append-only and grows under the background matcher; keyset
-    on (dispatched_at, id) keeps a live scroll dup/skip-free (offset would
-    shift as new dispatches prepend). `id` is a uuid — fine as a
-    deterministic tiebreaker. `total` is computed once, on the first page.
-    """
-    where: list[str] = [VISIBLE_SQL]
-    params: dict[str, Any] = {}
-    if subscription_id is not None:
-        where.append("d.subscription_id = %(subscription_id)s")
-        params["subscription_id"] = subscription_id
-    if collection_id is not None:
-        where.append("d.collection_id = %(collection_id)s")
-        params["collection_id"] = collection_id
-    if source_kind != "all":
-        where.append("d.source_kind = %(source_kind)s")
-        params["source_kind"] = source_kind
-    if seen == "seen":
-        where.append("d.seen_at IS NOT NULL")
-    elif seen == "unseen":
-        where.append("d.seen_at IS NULL")
-    filter_sql = "WHERE " + " AND ".join(where)
-
-    page_where = list(where)
+    """One page of the feed, newest first, one row per dispatch, KEYSET-paginated on
+    (dispatched_at, id): the feed grows under the producers, and an offset would shift as new
+    dispatches prepend. `next_cursor` is None on the last page."""
+    where, params = feed.where()
     if cursor is not None:
         c_ts, c_id = decode_cursor(cursor)
-        page_where.append(
-            "(d.dispatched_at, d.id) < (%(c_ts)s::timestamptz, %(c_id)s::uuid)"
-        )
-        params["c_ts"] = c_ts
-        params["c_id"] = c_id
-    page_where_sql = "WHERE " + " AND ".join(page_where)
-
+        where += " AND (d.dispatched_at, d.id) < (%(c_ts)s::timestamptz, %(c_id)s::uuid)"
+        params |= {"c_ts": c_ts, "c_id": c_id}
     sql = (
         f"SELECT {_DISPATCH_SELECT} "
         f"{_DISPATCH_FROM}"
-        f"{page_where_sql} "
+        f"WHERE {where} "
         "ORDER BY d.dispatched_at DESC, d.id DESC "
-        "LIMIT %(limit)s OFFSET %(offset)s"
+        "LIMIT %(limit)s"
     )
-    list_params = {**params, "limit": limit, "offset": 0 if cursor else offset}
-
     with conn.cursor() as cur:
-        cur.execute(sql, list_params)
+        cur.execute(sql, {**params, "limit": limit})
         rows = cur.fetchall()
         cols = [d[0] for d in cur.description] if cur.description else []
-        total: int | None = None
-        # Count on the first page only (cursor None); legacy offset path keeps
-        # its total. See list_estimation_runs for the rationale.
-        if cursor is None:
-            count_params = {k: params[k] for k in params if k not in ("c_ts", "c_id")}
-            cur.execute(
-                f"SELECT count(*) FROM notification_dispatches d {filter_sql}",
-                count_params,
-            )
-            total_row = cur.fetchone()
-            total = int(total_row[0]) if total_row else 0
 
     next_cursor: str | None = None
     if len(rows) == limit and rows:
-        ts_idx = cols.index("dispatched_at")
-        id_idx = cols.index("id")
         last = rows[-1]
-        next_cursor = encode_cursor([last[ts_idx].isoformat(), str(last[id_idx])])
-
-    return {
-        "data": [_dispatch_row_to_dict(cols, r) for r in rows],
-        "total": total,
-        "limit": limit,
-        "offset": offset,
-        "next_cursor": next_cursor,
-    }
+        next_cursor = encode_cursor([last[cols.index("dispatched_at")].isoformat(), str(last[cols.index("id")])])
+    return {"data": [_dispatch_row_to_dict(cols, r) for r in rows], "next_cursor": next_cursor}
 
 
 def _dispatch_row_to_dict(cols: list[str], row: tuple[Any, ...]) -> dict[str, Any]:
@@ -818,25 +800,18 @@ def get_unread_count(conn: "psycopg.Connection") -> dict[str, int]:
     return {"unread_count": int(row[0]) if row else 0}
 
 
-def mark_all_seen(
-    conn: "psycopg.Connection",
-    *,
-    source_kind: SourceKindFilter = "all",
-) -> int:
-    """Mark every visible unseen dispatch (optionally scoped to a source) as seen.
+def mark_all_seen(conn: "psycopg.Connection", feed: FeedFilter = EVERY_ALERT) -> int:
+    """Mark seen every unseen dispatch the feed shows under `feed`.
 
     A hidden dispatch (VISIBLE_SQL: a repeat, a dismissed property's, a retired watchdog's, a
     retracted 'new') keeps its unseen state, so a dismissal undone brings it back unread.
     """
-    sql = (
-        "UPDATE notification_dispatches d SET seen_at = now() "
-        f"WHERE d.seen_at IS NULL AND {VISIBLE_SQL}"
-    )
+    where, params = feed.where()
     with conn.cursor() as cur:
-        if source_kind == "all":
-            cur.execute(sql)
-        else:
-            cur.execute(sql + " AND d.source_kind = %s", (source_kind,))
+        cur.execute(
+            f"UPDATE notification_dispatches d SET seen_at = now() WHERE d.seen_at IS NULL AND {where}",
+            params,
+        )
         return cur.rowcount or 0
 
 

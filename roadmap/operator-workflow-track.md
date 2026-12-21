@@ -165,6 +165,12 @@ account's iPhones (the installed PWA). Channels: the in-app feed, iPhone push, e
       sign-out, a replaced subscription, a failed registration), and the switch's off holds per account
       (`sreality.push.off`); one subscribe path, overlapping re-syncs share one run; the Notifications page is its own
       chunk (first-visit JS 327,566 B). Owed: the on-device proof, now from the feed row.
+- [x] **Feed filters (this PR, 2026-12-21; operator rulings the same day)** — the feed filters by watchdog, collection
+      and event kind on both frames: ONE filter (`api/notifications.FeedFilter`) read by the list and by mark-all-seen, so
+      "Mark read" marks what is shown (ruled); From and Type are the app's `FilterMenu` (moved out of `pipeline/`, a
+      bottom sheet in the phone frame), the filter lives in the URL (`lib/feedFilter`), and the watchdog list and a
+      monitored collection link to their own alerts (ruled). Deleted: offset paging, the feed total and its count query,
+      `seen=seen`, the SPA's ignored `change_kind` parameter. No migration. First-visit JS 329,371 B (budget 330,000).
 - [x] **The publication gate (this PR; migrations 668 + 669; operator rulings 2026-10-23 Q1–Q6; closes F13)** — a
       property is shown (Browse, the map, Stats) and told (the watchdog) only once published: `properties.settled_at`,
       stamped by the maintenance pass when its first photo is stored (or it has none) and the engine is done with its

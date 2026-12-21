@@ -3606,7 +3606,11 @@ renumber.** Navigate by area:
     unread observer (`frontend/src/lib/unreadCount.tsx`, mounted once by `Shell`, W5a) polls
     `GET /notifications/unread-count` for the red desktop nav badge,
     the phone header's bell, the page itself and the installed app's icon badge;
-    `POST /notifications/mark-all-seen` clears it.)
+    `POST /notifications/mark-all-seen` clears it. The feed has ONE filter (`api/notifications.FeedFilter`:
+    whole sources, named watchdogs and named collections add up, event kinds and unread narrow), read
+    off the same query string by the list and by mark-all-seen, so the button marks exactly the rows
+    shown; the SPA holds it in the URL (`frontend/src/lib/feedFilter.ts`), so a watchdog's or a
+    collection's own alerts are a link (`lib/feedHref.ts`).)
     **The Stats tab is a dashboard over the SAME cohort (migration 626, `docs/design/stats-dashboard.md`).**
     One pivot RPC, `browse_stats_properties(<625's 74 cohort parameters>, spec)`, keeps 625's WHERE byte
     for byte (`tests/test_626_stats_dashboard.py`), so a chart counts exactly the properties the list
@@ -4014,7 +4018,7 @@ renumber.** Navigate by area:
     **Notifications: a dismissal hides, it never un-detects.** The watchdog matcher, change
     detector and collection monitor are untouched — `match_once` reads its 24 h window whether or
     not it inserts, a `new` identity is once-ever, so suppressing an INSERT would lose the event for good on undo.
-    Instead every in-app read of `notification_dispatches` — the feed and its total, the unread
+    Instead every in-app read of `notification_dispatches` — the feed, the unread
     badge, mark-all-seen, each watchdog's dispatch count — carries the one `VISIBLE_SQL`
     fragment (since W3; its dismissal arm names the event's own account on the active row, so the
     service role agrees with RLS), so the badge and the list cannot disagree; a read by id (a tap,

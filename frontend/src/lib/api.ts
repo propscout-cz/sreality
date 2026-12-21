@@ -42,19 +42,17 @@ import type {
   SkillRefinement,
   Tag,
   TagColor,
-  DispatchChangeKind,
-  NotificationSourceKind,
   NotificationUnreadCount,
   WatchdogDispatch,
   WatchdogDispatchesResponse,
   WatchdogFilterSpec,
   WatchdogKind,
-  WatchdogSeenFilter,
   WatchdogSubscription,
   FilterPreset,
   FilterPresetGroup,
 } from './types';
 import type { BoardRow } from './brokerBoard';
+import type { FeedFilter } from './feedFilter';
 import type { DistrictChip, PresetSpec } from './filters';
 import type { SavedSetLayout } from './savedSetLayout';
 import { supabase } from './supabase';
@@ -2743,34 +2741,34 @@ export const markWatchdogDispatchSeen = (
 
 /* ----- Unified notifications feed (Sprint C) ---------------------------- */
 
-export interface ListNotificationsParams {
-  source_kind?: NotificationSourceKind | 'all';
-  change_kind?: DispatchChangeKind;
-  collection_id?: number;
-  seen?: WatchdogSeenFilter;
-  limit?: number;
-  /* Keyset cursor: the prior page's next_cursor. */
-  cursor?: string;
-}
+/* The query string both feed routes read (api/routes/notifications `_feed_filter`), a list as
+ * a repeated key: the one spelling of lib/feedFilter's filter on the wire. */
+export const feedQuery = (f: FeedFilter): Record<string, QueryValue> => ({
+  source_kind: f.sources,
+  subscription_id: f.watchdogs,
+  collection_id: f.collections,
+  change_kind: f.kinds,
+  seen: f.unread ? 'unseen' : undefined,
+});
 
-/* The one feed: watchdog matches, collection-monitor change events and shares,
- * newest first, keyset-paged on (dispatched_at, id). */
+/* The one feed under its one filter (lib/feedFilter): watchdog matches, collection-monitor
+ * change events and shares, newest first, keyset-paged on (dispatched_at, id). */
 export const listNotifications = (
-  params: ListNotificationsParams = {},
+  filter: FeedFilter,
+  page: { limit: number; cursor?: string },
 ): Promise<WatchdogDispatchesResponse> =>
   request<WatchdogDispatchesResponse>('/notifications/dispatches', {
-    query: params as Record<string, QueryValue>,
+    query: { ...feedQuery(filter), ...page },
   });
 
 export const getNotificationUnreadCount = (): Promise<NotificationUnreadCount> =>
   request<NotificationUnreadCount>('/notifications/unread-count');
 
-export const markAllNotificationsSeen = (
-  source_kind: NotificationSourceKind | 'all' = 'all',
-): Promise<{ updated: number }> =>
+/* Marks read exactly the rows the feed shows under `filter`. */
+export const markAllNotificationsSeen = (filter: FeedFilter): Promise<{ updated: number }> =>
   request<{ updated: number }>('/notifications/mark-all-seen', {
     method: 'POST',
-    query: { source_kind },
+    query: feedQuery(filter),
   });
 
 /* ----- Push (notifications push program W4/W5b) -------------------------
