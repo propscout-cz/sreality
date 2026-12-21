@@ -454,6 +454,14 @@ PASS_RATE_ALPHA: float = 0.5
 # database is no slower (2 s to spare at the threshold); the margin is E71's neighbourhood
 # saturating (2026-10-10: 62/125/250 adverts in 331/395/450 s, x1.14-1.19 a doubling).
 RAMP_HEADROOM: float = 0.5
+# E1004: a claim the deadline cut is claimed again by the next passes at half its size, and the
+# salvage (E997) has already paid for part of their rejects, so their seconds do not measure what
+# a claim of that size costs. Two halves make the cut claim: the two commits after a deadline
+# abort blend and never double (`rt_ramp_hold:<generation>`, the commits still owed). 2026-12-21,
+# after the w37 switch: every commit of 6 adverts (351-379 s) doubled the next claim into a
+# deadline abort (1,058 s), one commit a 1,410 s.
+RAMP_HOLD_SETTING: str = "rt_ramp_hold"
+RAMP_HOLD_COMMITS: int = 2
 # E987's fairness: an unread snapshot advert resolved this long ago is read before any block
 # order, oldest first, so no block waits for ever behind a supply of smaller ones. Measured
 # from `rt_scope_ids.resolved_at` (the location's resolution, about the advert's arrival), not
@@ -2543,6 +2551,11 @@ def pass_rate_key(generation: str) -> str:
     return f"{PASS_RATE_SETTING}:{generation}"
 
 
+def ramp_hold_key(generation: str) -> str:
+    """`rt_ramp_hold:<generation>` — the commits still owed before a doubling (E1004)."""
+    return f"{RAMP_HOLD_SETTING}:{generation}"
+
+
 def engine_key(generation: str) -> str:
     """`rt_engine:<generation>` — the engine digest the lane runs under and since when (E960):
     the reconcile applies a merge only on members refreshed after it."""
@@ -2855,7 +2868,8 @@ def reset_generation(conn: Any, generation: str) -> dict[str, int]:
     rows = _rows(conn, RT_FRESH_SETTINGS_SQL, {
         "keys": [engine_key(generation), reconcile.redecide_key(generation),
                  reconcile.tried_key(generation), reconcile.budget_key(generation),
-                 pages_key(generation), rescore_key(generation)]})
+                 pages_key(generation), rescore_key(generation),
+                 ramp_hold_key(generation)]})
     deleted["settings"] = int(rows[0][0] or 0) if rows else 0
     return deleted
 
@@ -3331,7 +3345,7 @@ def entrant_order(scan: Sequence[tuple[str, int, Any, bool, float | None]], limi
 
 
 def _measure_rate(claimed: int, elapsed_s: float, previous: float,
-                  bound: Mapping[str, Any]) -> tuple[float | None, bool]:
+                  bound: Mapping[str, Any], held: bool = False) -> tuple[float | None, bool]:
     """The rate a pass stores (E98's blend, E951's doubling) and whether the doubling won."""
     # A claim the clock cut is a measurement at any size: without that, a rate halved to a
     # one-listing claim would never be measured again. The re-claims ride on top of the limit
@@ -3349,7 +3363,8 @@ def _measure_rate(claimed: int, elapsed_s: float, previous: float,
         return None, False
     start = max(1e-6, previous)
     blended = PASS_RATE_ALPHA * (claimed / float(elapsed_s)) + (1.0 - PASS_RATE_ALPHA) * start
-    if saturated and elapsed_s < RAMP_HEADROOM * PASS_DEADLINE_S and 2.0 * start > blended:
+    if (saturated and not held and elapsed_s < RAMP_HEADROOM * PASS_DEADLINE_S
+            and 2.0 * start > blended):
         return round(2.0 * start, 6), True
     return round(blended, 6), False
 
@@ -3438,6 +3453,12 @@ def _write_tried(conn: Any, generation: str, stamps: Mapping[str, str]) -> None:
     _exec(conn, RT_SETTING_WRITE_SQL, {
         "key": reconcile.tried_key(generation), "value": json.dumps(dict(stamps)),
         "updated_by": f"{LANE_NAME}:redecide"})
+
+
+def _write_ramp_hold(conn: Any, generation: str, owed: int, why: str) -> None:
+    _exec(conn, RT_SETTING_WRITE_SQL, {
+        "key": ramp_hold_key(generation), "value": json.dumps(int(owed)),
+        "updated_by": f"{LANE_NAME}:{why}"})
 
 
 def _write_rate(conn: Any, generation: str, rate: float, why: str) -> None:
@@ -3703,6 +3724,7 @@ def run_incremental(conn_factory: Callable[[], Any], *,
                                        scope_setting_key(generation),
                                        bootstrap_setting_key(generation),
                                        pass_rate_key(generation),
+                                       ramp_hold_key(generation),
                                        seed_version_key(generation),
                                        claim_cap_key(generation),
                                        engine_key(generation),
@@ -3720,6 +3742,7 @@ def run_incremental(conn_factory: Callable[[], Any], *,
         bootstrap = setting_flag(control.get(bootstrap_setting_key(generation)))
         rate_per_s = max(1e-6, _number(control.get(pass_rate_key(generation)),
                                        PASS_RATE_PER_S))
+        ramp_hold = max(0, int(_number(control.get(ramp_hold_key(generation)), 0)))
         try:
             storage = storage_guard(conn, generation, scope)
         except StorageRefusal as exc:
@@ -3891,6 +3914,9 @@ def run_incremental(conn_factory: Callable[[], Any], *,
         elif stopped and not shutting_down():
             # E913: the next pass claims half as much (the half E941 wrote ahead, named).
             _write_rate(conn, generation, rate_per_s / 2.0, "halved")
+            if stopped == "deadline":
+                ramp_hold = RAMP_HOLD_COMMITS
+                _write_ramp_hold(conn, generation, ramp_hold, "deadline")
         # E997: None while no salvage ran; the rows written, and the error when it failed.
         salvaged, salvage_error = (_salvage(conn, store, holder)
                                    if stopped == "deadline" and not shutting_down()
@@ -3968,9 +3994,12 @@ def run_incremental(conn_factory: Callable[[], Any], *,
             # too little to measure itself (an idle one) leaves that rate. Not once the lane is
             # not its own: the next holder's rows are not its to write.
             measured, doubled = _measure_rate(len(result.claimed), elapsed, rate_per_s,
-                                              work.claim_bound)
+                                              work.claim_bound, held=ramp_hold > 0)
             if measured is not None:
                 _write_rate(conn, generation, measured, "rate")
+            if ramp_hold:
+                ramp_hold -= 1
+                _write_ramp_hold(conn, generation, ramp_hold, "commit")
         coverage = (None if not facts.images_with_phash else round(
             1.0 - facts.images_unmeasured / float(facts.images_with_phash), 6))
         summary["population"] = {
@@ -4020,6 +4049,8 @@ def run_incremental(conn_factory: Callable[[], Any], *,
         # "pair_budget", `counts.attempts`) is read against it.
         summary["claim_bound"] = {**work.claim_bound, "max_pairs": PASS_LIMITS.max_pairs}
         summary["rate_doubled"] = doubled
+        # E1004: the commits still owed before a doubling, as the next pass will read it.
+        summary["ramp_hold"] = ramp_hold
         summary["bootstrap"] = {
             "active": bool(bootstrap),
             "backlog": work.bootstrap_backlog,

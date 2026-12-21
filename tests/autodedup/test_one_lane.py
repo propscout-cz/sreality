@@ -1958,6 +1958,45 @@ def test_a_pass_past_its_deadline_still_halves_and_never_doubles(tmp_path) -> No
     assert conn.settings[key] == 0.0009 and conn.settings_by[key].endswith(":halved")
 
 
+def test_the_two_commits_after_a_deadline_abort_blend_and_the_third_doubles(
+        tmp_path, monkeypatch) -> None:
+    """E1004: the passes that claim a cut claim's two halves again are part paid by its salvage,
+    so they do not double; the hold is on record, counts down a commit and then is gone."""
+    from autodedup.incremental_lane import (RAMP_HOLD_COMMITS, pass_rate_key, ramp_hold_key,
+                                            run_incremental)
+    from tests.autodedup import lane_world
+
+    conn = lane_world.world()
+    lane_world.seed_lane(conn, tmp_path)
+    key, hold = pass_rate_key("rt"), ramp_hold_key("rt")
+    conn.settings[key] = 0.0018
+    assert hold not in conn.settings
+    out = run_incremental(lambda: conn, deadline_s=0.0)
+    assert out["aborted"] == "deadline" and out["ramp_hold"] == RAMP_HOLD_COMMITS == 2
+    assert conn.settings[hold] == 2 and conn.settings_by[hold].endswith(":deadline")
+    rate = 0.0009
+    for owed in (1, 0):
+        out = _timed_pass(monkeypatch, conn, 524.0)
+        claimed = out["counts"]["claimed"]
+        assert out["claim_bound"]["bound_by"] == "time" and claimed >= out["claim_bound"]["limit"]
+        rate = round(0.5 * claimed / 524.0 + 0.5 * rate, 6)
+        assert out["rate_doubled"] is False and conn.settings[key] == rate
+        assert out["ramp_hold"] == conn.settings[hold] == owed
+        assert conn.settings_by[hold].endswith(":commit")
+    out = _timed_pass(monkeypatch, conn, 524.0)
+    assert out["rate_doubled"] is True and conn.settings[key] == round(2.0 * rate, 6)
+    assert out["ramp_hold"] == conn.settings[hold] == 0
+
+
+def test_a_held_measurement_blends_where_it_would_have_doubled() -> None:
+    from autodedup.incremental_lane import _measure_rate
+
+    bound = _bound("time", 6)
+    assert _measure_rate(6, 300.0, 0.0105, bound) == (0.021, True)
+    assert _measure_rate(6, 300.0, 0.0105, bound, held=True) == (
+        round(0.5 * 6 / 300.0 + 0.5 * 0.0105, 6), False)
+
+
 def test_a_build_s_budget_is_three_quarters_of_the_deadline(tmp_path) -> None:
     """A build's pass need not finish fast for latency, and its fixed cost is spread over more
     adverts; the deadline, the lease and the lane's timeout stay as they are."""
