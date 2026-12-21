@@ -72,15 +72,18 @@ def _members(cur: Any, sid: Any, *pids: int) -> dict[int, bool]:
 
 
 def _told(cur: Any, pid: int) -> list[tuple[Any, str, str | None]]:
-    cur.execute("SELECT subscription_id, change_kind, event_ref FROM notification_dispatches "
-                "WHERE property_id = %s ORDER BY dispatched_at, change_kind", (pid,))
+    """Each alert on `pid` once per source that caught it: the watchdog (NULL for a collection), kind, event_ref."""
+    cur.execute("SELECT t.subscription_id, d.change_kind, d.event_ref FROM notification_dispatches d "
+                "LEFT JOIN notification_dispatch_triggers t ON t.dispatch_id = d.id "
+                "WHERE d.property_id = %s ORDER BY d.dispatched_at, d.change_kind, t.created_at", (pid,))
     return cur.fetchall()
 
 
 def _new_matches(cur: Any, sid: Any, *pids: int) -> list[tuple[int, str | None, int | None, int | None]]:
-    cur.execute("SELECT property_id, match_reason, trigger_price_czk, prev_price_czk FROM notification_dispatches "
-                "WHERE subscription_id = %s AND change_kind = 'new' AND property_id = ANY(%s) ORDER BY property_id",
-                (sid, list(pids)))
+    cur.execute("SELECT d.property_id, d.match_reason, d.trigger_price_czk, d.prev_price_czk "
+                "FROM notification_dispatches d JOIN notification_dispatch_triggers t ON t.dispatch_id = d.id "
+                "WHERE t.subscription_id = %s AND d.change_kind = 'new' AND d.property_id = ANY(%s) "
+                "ORDER BY d.property_id", (sid, list(pids)))
     return cur.fetchall()
 
 
@@ -583,8 +586,9 @@ def test_a_collection_is_told_a_return_with_or_without_left_the_market(cur: Any,
     cur.execute("SELECT floor(extract(epoch FROM back_on_market_at))::bigint::text FROM properties WHERE id = %s",
                 (pid,))
     back = cur.fetchone()[0]
-    cur.execute("SELECT change_kind, event_ref FROM notification_dispatches WHERE collection_id = %s "
-                "ORDER BY change_kind", (cid,))
+    cur.execute("SELECT d.change_kind, d.event_ref FROM notification_dispatches d "
+                "JOIN notification_dispatch_triggers t ON t.dispatch_id = d.id WHERE t.collection_id = %s "
+                "ORDER BY d.change_kind", (cid,))
     left = [("inactive", str(int(gone_at.timestamp())))] if "inactive" in kinds else []
     assert cur.fetchall() == [*left, ("reactivated", back)]
 
@@ -624,8 +628,8 @@ def test_a_collection_that_left_out_new_portal_is_not_told_one(cur: Any) -> None
 
     stats = nf.match_lifecycle_once(cur.connection)
     assert stats["monitored_collections"] >= 2
-    cur.execute("SELECT collection_id, change_kind, event_ref FROM notification_dispatches WHERE property_id = %s",
-                (pid,))
+    cur.execute("SELECT t.collection_id, d.change_kind, d.event_ref FROM notification_dispatches d "
+                "JOIN notification_dispatch_triggers t ON t.dispatch_id = d.id WHERE d.property_id = %s", (pid,))
     assert cur.fetchall() == [(every, "new_source", str(joined))], f"collection {quiet} tells price drops only"
 
 

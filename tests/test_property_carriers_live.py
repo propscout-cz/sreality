@@ -350,8 +350,8 @@ def _seed_dispatches(cur: Any, accounts: tuple[uuid.UUID, uuid.UUID]) -> dict[st
 
 
 def _dispatches(cur: Any, colls: list[int]) -> dict[uuid.UUID, tuple[int, uuid.UUID | None]]:
-    cur.execute("SELECT id, property_id, duplicate_of FROM notification_dispatches "
-                "WHERE collection_id = ANY(%s)", (colls,))
+    cur.execute("SELECT id, property_id, duplicate_of FROM notification_dispatches WHERE account_id IN "
+                "(SELECT c.account_id FROM collections c WHERE c.id = ANY(%s))", (colls,))
     return {nid: (int(pid), dup) for nid, pid, dup in cur.fetchall()}
 
 

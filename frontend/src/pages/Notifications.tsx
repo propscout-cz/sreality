@@ -63,7 +63,7 @@ import {
   useRowPhotoSize,
   type RowPhotoSize,
 } from '@/components/RowPhoto';
-import type { WatchdogDispatch } from '@/lib/types';
+import type { DispatchTrigger, WatchdogDispatch } from '@/lib/types';
 
 const PAGE_SIZE = 50;
 const noop = () => {};
@@ -255,11 +255,11 @@ function RowsPage({ rows, photoSize }: { rows: WatchdogDispatch[]; photoSize: Ro
 }
 
 /* One feed row. A share has no listing subject, so it renders as a text row;
- * watchdog + collection_monitor rows render the listing card. One component per
- * shape so each calls its hooks unconditionally (rules-of-hooks) — the
- * dispatcher itself uses none. */
+ * an event a watchdog or collection caught renders the listing card. One
+ * component per shape so each calls its hooks unconditionally (rules-of-hooks) —
+ * the dispatcher itself uses none. */
 function NotificationRow({ dispatch: d, photoSize }: { dispatch: WatchdogDispatch; photoSize: RowPhotoSize }) {
-  if (d.source_kind === 'share') return <ShareNotificationRow dispatch={d} />;
+  if (d.share_kind != null) return <ShareNotificationRow dispatch={d} />;
   return <StandardNotificationRow dispatch={d} photoSize={photoSize} />;
 }
 
@@ -316,6 +316,12 @@ function UnreadDot({ unread, id, color }: { unread: boolean; id: string; color: 
 
 /* A wrapped line ends on " ·", never starts on one. */
 const NBSP = '\u00a0';
+/* A source that caught the event, its kind first, so a watchdog's name never
+ * reads as the ad's title. */
+const triggerLabel = (t: DispatchTrigger) => {
+  const kind = t.kind === 'collection_monitor' ? 'Collection' : 'Watchdog';
+  return t.name ? `${kind} · ${t.name}` : kind;
+};
 /* A row line on the phone: text and figures as items that wrap whole. */
 const PHONE_FIGURES = 'max-md:flex max-md:flex-wrap max-md:items-baseline max-md:gap-x-2 max-md:whitespace-normal';
 
@@ -332,12 +338,6 @@ function StandardNotificationRow({ dispatch: d, photoSize }: { dispatch: Watchdo
     dot: 'var(--color-ink-3)',
   };
   const place = d.display_label ?? '—';
-  /* The kind of source first, so a watchdog's name never reads as the ad's title. */
-  const [sourceKind, sourceName] =
-    d.source_kind === 'collection_monitor'
-      ? ['Collection', d.collection_name]
-      : ['Watchdog', d.subscription_name];
-  const sourceLabel = sourceName ? `${sourceKind} · ${sourceName}` : sourceKind;
   const to = dispatchTarget(d);
   const newTab = useNewTabProps();
   /* The row's one control: the text, stretched over the whole row (globals.css
@@ -368,7 +368,13 @@ function StandardNotificationRow({ dispatch: d, photoSize }: { dispatch: Watchdo
         )}
       </p>
       <p className={`mt-0.5 text-[0.78rem] text-[var(--color-ink-3)] truncate ${PHONE_FIGURES}`}>
-        {sourceLabel}
+        {/* Every source that caught the event, in the order it caught it (rule 16). */}
+        {d.triggers.map((t, i) => (
+          <span key={`${t.kind}:${t.id}`}>
+            {i > 0 && <span className="max-md:hidden">{' '}· </span>}
+            {triggerLabel(t)}
+          </span>
+        ))}
         {/* A New match names why it entered the watchdog's slice (migration 735). */}
         {d.change_kind === 'new' && (
           <span className="whitespace-nowrap">

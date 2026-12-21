@@ -227,11 +227,11 @@ def test_a_seen_event_a_new_event_and_a_retired_watchdog_each_bump_notifications
     edit share follows none of it (own-only), and a service-role bulk insert bumps the account once."""
     a = world.a
     with _watch(svc, _accounts(world)) as moved:
-        _one(svc, _EVENT + " RETURNING id", (world.watchdog, a.acc, "price_drop", world.props[13], "snap-1"))
+        event = _one(svc, _EVENT + " RETURNING id", (world.watchdog, a.acc, "price_drop", world.props[13], "snap-1"))
     assert moved == {(a.acc, "notifications"): 1}, "a producer's event"
     with _watch(svc, _accounts(world)) as moved:
-        assert _as(a.user, "UPDATE notification_dispatches SET seen_at = now() WHERE subscription_id = %s "
-                           "AND seen_at IS NULL AND change_kind = 'price_drop'", (world.watchdog,)) == 1
+        assert _as(a.user, "UPDATE notification_dispatches SET seen_at = now() WHERE id = %s "
+                           "AND seen_at IS NULL AND change_kind = 'price_drop'", (event,)) == 1
     assert moved == {(a.acc, "notifications"): 1}, "marked seen"
     with _watch(svc, _accounts(world)) as moved:
         with svc.cursor() as cur:

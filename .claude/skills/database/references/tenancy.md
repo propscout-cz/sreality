@@ -184,9 +184,8 @@ there (`docs/design/pipeline-sharing.md` §3.7; pinned offline by
   append it as `edited_by_account_id` + `edited_at`, and the API's note and card projections call it.
   `share_party_emails()` (every share kind, plus every actor in the caller's own ledger, so a revoked
   delegate stays named) is the label door; deleting the actor's account nulls the actor, not the row.
-- **One notification kind.** `notification_dispatches.source_kind = 'share'` for every kind
-  (`collection_id` set for a collection share, NULL for a pipeline or dashboard share; 641 renamed
-  `collection_share`); `api/shares.py` writes all three with `change_kind` `shared_<collection|pipeline|dashboard>`
+- **One notification kind.** A share is the `notification_dispatches` row with no property (and no trigger
+  row; since 787 no source column); `api/shares.py` writes all three with `change_kind` `shared_<collection|pipeline|dashboard>`
   (652), the sharer as `actor_account_id` and the collection id, the dashboard id or the mode as `event_ref` and NO text (656 dropped
   `message`: the bell names the sharer through `share_party_emails()`, so the address drops out once no share joins the
   two, unless the sharer is an actor in the recipient's own `delegated_edits` ledger, whose stamp outlives a revoke; and
