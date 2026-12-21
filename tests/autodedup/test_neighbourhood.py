@@ -654,10 +654,12 @@ def test_a_standing_advert_beside_arrivals_retirements_sweeps_rollbacks_and_a_st
     score chunks of one or two pairs, a pass its deadline stops (rolled back, its rejects
     salvaged) and one the pair budget refuses, both then run again. Half way the calibration
     is cut again, so the stamp moves: an advert stamped as somebody's neighbour then stands
-    among neighbours of the old stamp, which the pass recomputes. After EVERY pass the rows,
+    among neighbours of the old stamp, which the pass recomputes. In every third world some
+    stamped rows lose their guard source first (rows from before it was kept): the stamp alone
+    decides, so they are not recomputed for it. After EVERY pass the rows,
     the ledger and the groups are the rule-off arm's; after a re-read of every advert the rows
     and the groups are a fresh drain's."""
-    stood = held = uncut = stopped = refused = 0
+    stood = held = uncut = sourceless = stopped = refused = 0
     for seed in range(60):
         rng = random.Random(1000 + seed)
         listings, images = world(rng, 14, 24)
@@ -715,7 +717,17 @@ def test_a_standing_advert_beside_arrivals_retirements_sweeps_rollbacks_and_a_st
                 store.salvage()
                 return None
 
-        for listings, images, claim, calibration in rounds:
+        for at, (listings, images, claim, calibration) in enumerate(rounds):
+            if at == 2 and seed % 3 == 0:
+                bare = rng.sample(sorted(i for _g, i in conns[0].rt_fp), 6)
+                for conn in conns:
+                    for i in bare:
+                        conn.rt_fp[(GEN, i)]["source"] = None
+                    store = SqlStore(conn, GEN, store_floor=0.02, **LEDGER_KEY)
+                    assert not store.uncut(bare, stamp(settings, calibration)) - {
+                        i for i in bare if conn.rt_fp[(GEN, i)].get("cut")
+                        != stamp(settings, calibration)}
+                sourceless += len(bare)
             works = [Work(claim) for _ in conns]
             while not works[0].exhausted():
                 for item in works[0].claim(batch):
@@ -744,7 +756,7 @@ def test_a_standing_advert_beside_arrivals_retirements_sweeps_rollbacks_and_a_st
                         outs.append(out or drained(conn, work, calibration))
                 stood += outs[0].stood
                 held += outs[0].ledger_held
-                uncut += outs[0].dirty - len(outs[0].claimed) if outs[0].stood else 0
+                uncut += outs[0].uncut
                 on, off = conns
                 assert _rows(on) == _rows(off), seed
                 assert _ledger(on) == _ledger(off), seed
@@ -755,3 +767,4 @@ def test_a_standing_advert_beside_arrivals_retirements_sweeps_rollbacks_and_a_st
         assert _rows(conns[0]) == _rows(fresh), seed
         assert conns[0].cluster_members == fresh.cluster_members, seed
     assert stood > 300 and held > 0 and uncut > 0 and stopped > 20 and refused > 20
+    assert sourceless == 120

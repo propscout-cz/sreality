@@ -1003,6 +1003,10 @@ class PassResult:
     # row was written for because one side's facts could not be read.
     ledger_probed: int = 0
     ledger_held: int = 0
+    # E1003: the neighbours of another stamp recomputed for a standing listing (`uncut`), and
+    # the clean partners read once more for their own probe labels (`reread`, E1002 B).
+    uncut: int = 0
+    reread: int = 0
     undecided: int = 0
     pairs_scored: int = 0
     pairs_written: int = 0
@@ -1067,6 +1071,8 @@ class PassResult:
                 "witnessed": self.witnessed,
                 "ledger_probed": self.ledger_probed,
                 "ledger_held": self.ledger_held,
+                "uncut": self.uncut,
+                "reread": self.reread,
                 "undecided": self.undecided,
                 "pairs_scored": self.pairs_scored,
                 "pairs_written": self.pairs_written,
@@ -1660,9 +1666,10 @@ def run_pass(
             elif listing_id in posted_keys:
                 checked_keys[listing_id] = posted_keys[listing_id]
     # E1003: who can hold a standing listing: everything that probes a key it keeps. One of
-    # them retrieved under another stamp (a deploy, a walk-back, a re-cut since) or stored
-    # without its guard source is recomputed, as before: its stored pairs and its ledger rows
-    # say what another engine's retrieval held, so neither can witness for it.
+    # them retrieved under another stamp (a deploy, a walk-back, a re-cut since) is recomputed,
+    # as before: its stored pairs and its ledger rows say what another engine's retrieval held,
+    # so neither can witness for it. The stamp alone says so: a row stored without its guard
+    # source and stamped since was retrieved by this engine off that same row.
     reach: dict[int, set[int]] = {}
     if standing:
         posters = view.lookup_many(sorted({key for keys in standing.values()
@@ -1673,7 +1680,9 @@ def run_pass(
         others = sorted(set().union(*reach.values()) - dirty)
         for start in range(0, len(others), KEY_CHUNK):
             _in_time(deadline, stopping)
-            dirty |= store.uncut(others[start:start + KEY_CHUNK], cut)
+            stale = store.uncut(others[start:start + KEY_CHUNK], cut)
+            result.uncut += len(stale)
+            dirty |= stale
     result.dirty = len(dirty)
     result.stood = len(standing)
 
@@ -1775,7 +1784,11 @@ def run_pass(
     # direction's probes, so the clean side's retrieval is read once more for its own. E1003:
     # likewise where the recomputed side was last retrieved under another stamp: the set names
     # that engine's probes for it, and a standing listing would carry them for ever.
-    restamped = store.uncut(sorted(cand), cut)
+    restamped: set[int] = set()
+    recomputed = sorted(cand)
+    for start in range(0, len(recomputed), KEY_CHUNK):
+        _in_time(deadline, stopping)
+        restamped |= store.uncut(recomputed[start:start + KEY_CHUNK], cut)
     lost = [(lo, hi, lo if lo in cand else hi) for (lo, hi), row in stored.items()
             if (lo in cand) != (hi in cand) and row.from_lo and row.from_hi
             and lo not in retired and hi not in retired
@@ -1783,7 +1796,9 @@ def run_pass(
                  or (lo if lo in cand else hi) in restamped)]
     if lost:
         again: dict[int, dict[int, set[str]]] = {}
-        fill({hi if moved == lo else lo for lo, hi, moved in lost}, again)
+        reread = {hi if moved == lo else lo for lo, hi, moved in lost}
+        result.reread = len(reread)
+        fill(reread, again)
         for lo, hi, moved in lost:
             clean = hi if moved == lo else lo
             kept = again.get(clean, {}).get(moved)
@@ -1794,6 +1809,10 @@ def run_pass(
                 wanted[(lo, hi)]["probes"] = set(kept)
             elif kept is not None:
                 wanted[(lo, hi)]["probes"] = set(own) | set(kept)
+            elif clean in again:
+                # The clean side's direction was another engine's: this one does not hold it.
+                wanted[(lo, hi)].update(probes=set(own), from_lo=moved == lo,
+                                        from_hi=moved == hi)
 
     # E1003: a standing listing is retrieved alone, so a pair only the OTHER side's retrieval
     # holds is found off the store: a stored row keeps that side's direction (above); a pair

@@ -100,6 +100,7 @@ from autodedup.incremental import (
     _in_time,
     bootstrap_key,
     engine_digest,
+    retrieval_stamp,
     key_token,
     rss_mb,
     run_pass_bounded,
@@ -2567,6 +2568,11 @@ def pass_rate_key(generation: str) -> str:
     return f"{PASS_RATE_SETTING}:{generation}"
 
 
+def pass_rate_cut_key(generation: str) -> str:
+    """`rt_pass_rate_cut:<generation>` — the retrieval stamp that rate was measured under."""
+    return f"rt_pass_rate_cut:{generation}"
+
+
 def engine_key(generation: str) -> str:
     """`rt_engine:<generation>` — the engine digest the lane runs under and since when (E960):
     the reconcile applies a merge only on members refreshed after it."""
@@ -3410,14 +3416,23 @@ def _engine_since(conn: Any, generation: str, recorded: Any, digest: str) -> str
         "updated_by": f"{LANE_NAME}:engine"})[0][0])
 
 
-def _rate_under(recorded: Any, digest: str, rate_per_s: float) -> float:
-    """The claim rate a pass starts from: the stored one while the engine is the recorded one,
-    else no more than the default. A rate learned on passes that retrieved one advert a claim
-    (E1003) says nothing of the first passes of another engine, which retrieve every
-    neighbour once; the doubling finds the new rate again."""
-    if not isinstance(recorded, Mapping) or recorded.get("digest") in (None, digest):
+def _rate_under(conn: Any, generation: str, recorded: Any, cut: str,
+                rate_per_s: float) -> float:
+    """The claim rate a pass starts from: the stored one while the retrieval stamp is the one
+    it was measured under, else no more than the default. A rate learned on passes that
+    retrieved one advert a claim (E1003) says nothing of the first passes after the stamp moves
+    (a deploy, a switch, a re-cut, a widening's new calibration), which retrieve every
+    neighbour once; the doubling finds the new rate again. The capped rate is written before
+    the stamp, so a pass that dies between the two is capped again."""
+    if recorded == cut:
         return rate_per_s
-    return min(rate_per_s, PASS_RATE_PER_S)
+    if recorded is not None:
+        rate_per_s = min(rate_per_s, PASS_RATE_PER_S)
+        _write_rate(conn, generation, rate_per_s, "stamp")
+    _exec(conn, RT_SETTING_WRITE_SQL, {
+        "key": pass_rate_cut_key(generation), "value": json.dumps(cut),
+        "updated_by": f"{LANE_NAME}:stamp"})
+    return rate_per_s
 
 
 def _stale_budget(conn: Any, generation: str, record: Mapping[str, Any], why: str) -> None:
@@ -3737,6 +3752,7 @@ def run_incremental(conn_factory: Callable[[], Any], *,
                                        scope_setting_key(generation),
                                        bootstrap_setting_key(generation),
                                        pass_rate_key(generation),
+                                       pass_rate_cut_key(generation),
                                        seed_version_key(generation),
                                        claim_cap_key(generation),
                                        engine_key(generation),
@@ -3815,7 +3831,9 @@ def run_incremental(conn_factory: Callable[[], Any], *,
                          store_floor=settings.store_floor, model_version=model.version)
         facts = SqlFacts(conn, deadline=deadline, stopping=stopping)
         engine = engine_digest(settings, model)
-        rate_per_s = _rate_under(control.get(engine_key(generation)), engine, rate_per_s)
+        rate_per_s = _rate_under(conn, generation,
+                                 control.get(pass_rate_cut_key(generation)),
+                                 retrieval_stamp(settings, model, calibration), rate_per_s)
         engine_since = _engine_since(conn, generation, control.get(engine_key(generation)),
                                      engine)
         handed = reconcile.handed_groups(control.get(reconcile.redecide_key(generation)))

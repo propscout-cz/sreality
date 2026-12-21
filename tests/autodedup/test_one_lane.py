@@ -3112,14 +3112,27 @@ def test_the_pass_readout_names_its_slowest_statements() -> None:
     assert len(top) == lane.SQL_TOP and next(iter(top.items())) == ("S19", [3, 20.0, 24])
 
 
-def test_a_rate_learned_under_another_engine_starts_again_at_the_default() -> None:
+def test_a_rate_learned_under_another_stamp_starts_again_at_the_default(monkeypatch) -> None:
     """E1003: a pass of a standing claim retrieves one advert a claim, so the stored rate
-    outruns the first passes after a deploy, a switch or a walk-back, which retrieve every
-    neighbour once. The rate is kept while the engine is the recorded one, and never raised."""
-    from autodedup.incremental_lane import PASS_RATE_PER_S, _rate_under
+    outruns the first passes after the retrieval stamp moves (a deploy, a switch, a re-cut),
+    which retrieve every neighbour once. The rate is kept while the stamp is the recorded one,
+    never raised, and the capped rate is stored before the stamp."""
+    from autodedup import incremental_lane
+    from autodedup.incremental_lane import (PASS_RATE_PER_S, _rate_under, pass_rate_cut_key,
+                                            pass_rate_key)
+    from tests.autodedup import lane_world
 
-    recorded = {"digest": "engine-a", "since": "2026-12-20T00:00:00+00:00"}
-    assert _rate_under(recorded, "engine-a", 4.0) == 4.0
-    assert _rate_under(recorded, "engine-b", 4.0) == PASS_RATE_PER_S
-    assert _rate_under(None, "engine-a", 4.0) == 4.0, "no engine recorded yet: nothing moved"
-    assert _rate_under(recorded, "engine-b", PASS_RATE_PER_S / 4) == PASS_RATE_PER_S / 4
+    conn = lane_world.world()
+    wrote: list[str] = []
+    real = incremental_lane._exec
+    monkeypatch.setattr(incremental_lane, "_exec", lambda c, sql, params: (
+        wrote.append(params["key"]), real(c, sql, params))[1])
+    assert _rate_under(conn, "rt", None, "cut-a", 4.0) == 4.0, "no stamp recorded: nothing moved"
+    assert wrote == [pass_rate_cut_key("rt")] and conn.settings[wrote[0]] == "cut-a"
+    assert _rate_under(conn, "rt", "cut-a", "cut-a", 4.0) == 4.0
+    assert len(wrote) == 1, "the recorded stamp writes nothing"
+    assert _rate_under(conn, "rt", "cut-a", "cut-b", 4.0) == PASS_RATE_PER_S
+    assert wrote[1:] == [pass_rate_key("rt"), pass_rate_cut_key("rt")]
+    assert conn.settings[pass_rate_key("rt")] == PASS_RATE_PER_S
+    assert conn.settings[pass_rate_cut_key("rt")] == "cut-b"
+    assert _rate_under(conn, "rt", "cut-b", "cut-a", PASS_RATE_PER_S / 4) == PASS_RATE_PER_S / 4

@@ -1033,14 +1033,14 @@ update autodedup.rt_fp f
    and f.cut is distinct from %(cut)s::text
 """
 
-# E1003: which of these listings were retrieved under another stamp, or stored without their
-# guard source: a standing advert's pass recomputes them (their rows witness another engine).
+# E1003: which of these listings were retrieved under another stamp: a standing advert's pass
+# recomputes them (their rows witness another engine).
 RT_FP_UNCUT_SQL = """
 select f.listing_id
   from autodedup.rt_fp f
  where f.generation = %(generation)s::text
    and f.listing_id = any(%(ids)s::bigint[])
-   and (f.cut is distinct from %(cut)s::text or f.source is null)
+   and f.cut is distinct from %(cut)s::text
 """
 
 RT_FP_DD_SQL = """

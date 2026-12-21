@@ -7,7 +7,9 @@ through `SqlStore` on the replayed schema, so the statements themselves answer: 
 After every pass the rows, the ledger and the groups are the ones reached with the rule off, and
 the rows and groups those of a fresh drain. A last round runs under a second calibration, so
 the stamp moves and `RT_FP_UNCUT_SQL` names the neighbours of the old one. The three
-generations are emptied before and after each world. DB_RAILS_REQUIRED=1 turns a missing
+generations are emptied before and after each world (`reset_generation`, which also clears
+the lane's `scan_cursor` rows by name, as the sibling live tests do: the database is CI's own).
+DB_RAILS_REQUIRED=1 turns a missing
 TEST_DATABASE_URL in the migrations lane into a failure instead of a green skip.
 """
 
@@ -29,7 +31,7 @@ from autodedup.incremental_store import CohortFacts
 from autodedup.model import hand_initialised
 from tests.autodedup.fake_pg import LEDGER_KEY
 from tests.autodedup.test_incremental import _calibration
-from tests.autodedup.test_neighbourhood import Work, dataset, tight, world
+from tests.autodedup.test_neighbourhood import Work, dataset, stamp, tight, world
 
 _DB_URL = os.environ.get("TEST_DATABASE_URL")
 _REQUIRED = os.environ.get("DB_RAILS_REQUIRED") == "1"
@@ -91,6 +93,7 @@ def test_on_postgres_a_standing_advert_owes_no_pair(
                            store_floor=FLOOR)
         first = _calibration(dataset(listings, images), settings)
         second = _calibration(dataset({i: listings[i] for i in ids[::2]}, images), settings)
+        assert stamp(settings, first) != stamp(settings, second), seed
         rounds = [(listings, images, rng.sample(ids, len(ids)), first)]
         for step in range(1, 5):
             listings, images = dict(listings), dict(images)
@@ -132,8 +135,7 @@ def test_on_postgres_a_standing_advert_owes_no_pair(
                         drained(off, works[1], calibration)
                     stood += out.stood
                     held += out.ledger_held
-                    if calibration is second and out.stood:
-                        uncut += out.dirty - len(out.claimed)
+                    uncut += out.uncut
                     rows = _pairs(conn, on)
                     assert rows == _pairs(conn, off), seed
                     assert _ledger(conn, on) == _ledger(conn, off), seed
@@ -144,6 +146,17 @@ def test_on_postgres_a_standing_advert_owes_no_pair(
                                 Limits(max_listings=500, max_pairs=10 ** 9, max_component=400))
                         assert rows == _pairs(conn, fresh), seed
                         assert _groups(conn, on) == _groups(conn, fresh), seed
+            # A stamped row without its guard source (stored before it was kept) is of this
+            # stamp: `RT_FP_UNCUT_SQL` names a row by its stamp alone.
+            with conn.transaction(), conn.cursor() as cur:
+                cur.execute("update autodedup.rt_fp set source = null where generation = %s "
+                            "and listing_id = %s", (on, ids[0]))
+                cur.execute("update autodedup.rt_fp set cut = 'other' where generation = %s "
+                            "and listing_id = %s", (on, ids[1]))
+                store = SqlStore(conn, on, store_floor=FLOOR, **LEDGER_KEY)
+                cur.execute("select cut from autodedup.rt_fp where generation = %s "
+                            "and listing_id = %s", (on, ids[0]))
+                assert store.uncut(ids[:2], cur.fetchone()[0]) == {ids[1]}, seed
             evicted += len(_ledger(conn, on))
             stored += len(_pairs(conn, on))
         finally:
