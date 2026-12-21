@@ -16,7 +16,7 @@ import { Link } from 'react-router-dom';
 import CollectionMark from '@/components/CollectionMark';
 import CollectionSaveMenu from '@/components/CollectionSaveMenu';
 import CurationMarks from '@/components/CurationMarks';
-import ImageCarousel, { type ImageCarouselHandle } from '@/components/ImageCarousel';
+import ImageCarousel, { pagePhotosOnArrows, type ImageCarouselHandle } from '@/components/ImageCarousel';
 import InfiniteSentinel from '@/components/InfiniteSentinel';
 import Spinner from '@/components/Spinner';
 import DismissButton from '@/components/DismissButton';
@@ -522,14 +522,7 @@ function Card({
       onMouseEnter={merge ? undefined : () => onHover([r])}
       onMouseLeave={merge ? undefined : () => onHover(null)}
       onMouseMove={merge ? () => focusFromPointer(selectRef.current) : undefined}
-      /* ← → page the photos from wherever focus sits on the card (the title
-       * link, the merge button); the chevrons stay for the mouse. A menu
-       * portalled out of the card still bubbles here: its arrows are its own. */
-      onKeyDown={(e) => {
-        if (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight') return;
-        if (!e.currentTarget.contains(e.target as Node)) return;
-        if (carouselRef.current?.step(e.key === 'ArrowRight' ? 1 : -1)) e.preventDefault();
-      }}
+      onKeyDown={pagePhotosOnArrows(carouselRef)}
       className={wrapperClass}
     >
       <ImageCarousel

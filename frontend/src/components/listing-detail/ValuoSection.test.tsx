@@ -578,13 +578,15 @@ describe('<ValuoSection> states', () => {
     expect(second.getByText(t(fmtTomDays(1)))).toBeInTheDocument();
   });
 
-  it('opens a comparable photo in the app lightbox, and leaves a dashed box where one does not load', async () => {
+  it('opens a comparable photo in the app lightbox, pages its photos in the row, and leaves a dashed box where one does not load', async () => {
     renderSection(page({ history: [V3] }));
-    const thumb = await screen.findByRole('img', { name: 'Testovací 148, Sandboxov' });
-    expect(thumb).toHaveAttribute('src', 'https://pics.valuo.cz/pt/a/1.jpg');
-    expect(thumb).toHaveAttribute('loading', 'lazy');
     // Its own name: the address link in the next cell opens Valuo's advert, this opens the photos.
-    fireEvent.click(screen.getByRole('button', { name: 'Fotografie (2): Testovací 148, Sandboxov' }));
+    const open = await screen.findByRole('button', { name: 'Fotografie (2): Testovací 148, Sandboxov' });
+    const cell = open.closest('td')!;
+    const thumb = () => cell.querySelector('img');
+    expect(thumb()).toHaveAttribute('src', 'https://pics.valuo.cz/pt/a/1.jpg');
+    expect(thumb()).toHaveAttribute('loading', 'lazy');
+    fireEvent.click(open);
     const dialog = await screen.findByRole('dialog');
     expect(within(dialog).getByText('1 / 2')).toBeInTheDocument();
     expect(within(dialog).getByTestId('lightbox-actions')).toHaveTextContent(t(`Testovací 148, Sandboxov · ${fmtCzk(5_900_000)}`));
@@ -592,9 +594,17 @@ describe('<ValuoSection> states', () => {
     fireEvent.keyDown(document, { key: 'Escape' });
     await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
 
-    fireEvent.error(screen.getByRole('img', { name: 'Testovací 148, Sandboxov' }));
-    expect(screen.queryByRole('img', { name: 'Testovací 148, Sandboxov' })).not.toBeInTheDocument();
-    expect(screen.queryByRole('button', { name: /^Fotografie/ })).not.toBeInTheDocument();
+    // Paging is not opening; the larger steps draw Valuo's full photo.
+    fireEvent.click(within(cell).getByRole('button', { name: 'Next photo' }));
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+    expect(within(cell).getByText('2 / 2')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Large' }));
+    expect(thumb()!.getAttribute('src')).toMatch(/^https:\/\/pics\.valuo\.cz\/p\//);
+    localStorage.removeItem('sreality.valuo.photoSize');
+
+    fireEvent.error(thumb()!);
+    expect(thumb()).toBeNull();
+    expect(cell.querySelector('[class*="border-dashed"]')).not.toBeNull();
   });
 
   it('draws no comparables for a row without them', async () => {

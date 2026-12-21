@@ -49,7 +49,6 @@ vi.mock('@/lib/queries', async (importOriginal) => {
   return {
     ...actual,
     fetchImagesForListingIds: vi.fn(async () => new Map()),
-    fetchListingCovers: vi.fn(async () => new Map()),
     fetchListingFloors: vi.fn(async () => new Map()),
     fetchPropertyCollectionMemberSet: vi.fn(async () => new Map()),
     /* The card's pipeline funnel reads these two shared queries. Unmocked they
@@ -307,19 +306,18 @@ describe('<ListingCards> photo hydration', () => {
   });
 
   /* The north star as a test: every surface pays only for what it RENDERS.
-     Browse cards show no cover thumbnail and no broker line, so mounting the
-     shared provider must not fetch either.
+     Browse cards show no broker line and no storey read of their own, so
+     mounting the shared provider must not fetch either.
 
      This is a REGRESSION TEST for a defect that reached production. W7a's first
-     cut made only `photos` opt-in and left covers and brokers always-on, so
+     cut made only `photos` opt-in and left covers (since removed) and brokers always-on, so
      Browse began quietly fetching a cover per card and a broker per card that
      nothing on the page displays — caught on the live post-deploy smoke run,
      /browse 22 -> 24 requests. Asymmetric defaults are how that happens. */
-  it('fetches ONLY what the grid renders — no covers, no brokers', async () => {
+  it('fetches ONLY what the grid renders — no brokers, no floors', async () => {
     renderGrid();
 
     expect(await screen.findByText(/Sadová/)).toBeInTheDocument();
-    expect(queries.fetchListingCovers).not.toHaveBeenCalled();
     expect(brokers.fetchListingBrokersByIds).not.toHaveBeenCalled();
     expect(queries.fetchListingFloors).not.toHaveBeenCalled();
   });

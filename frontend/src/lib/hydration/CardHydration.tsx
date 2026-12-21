@@ -22,23 +22,18 @@ import type { ImagePublic } from '@/lib/types';
 import type { BrokerSubject } from './keys';
 import {
   NO_PHOTOS,
-  useListingCovers,
   useListingFloors,
   useListingPhotos,
   usePropertyBrokers,
   type BrokersByPropertyId,
-  type CoverByListingId,
   type FloorsByListingId,
   type PhotosByListingId,
 } from './useCardHydration';
 
 export interface CardHydration {
-  /* The cover image URL for a listing, or null when there is none / not yet. */
-  coverFor: (listingId: number | null | undefined) => string | null;
   /* A property's broker list (MS7), or null when it has none / not yet. */
   brokersFor: (propertyId: number) => PropertyBrokers | null;
-  /* Every photo a listing's carousel renders (W7a) — as opposed to coverFor's
-   * single thumbnail. Always an array, never null: a card with no photos and a
+  /* Every photo a listing's carousel renders (W7a). Always an array, never null: a card with no photos and a
    * card whose photos have not landed both render the carousel's own empty
    * state, and `photosPending` is what tells them apart. Returns a stable empty
    * singleton so a consumer can memoize on identity. */
@@ -50,17 +45,14 @@ export interface CardHydration {
   /* True while the decoration is still in flight, so a card can reserve its
    * space instead of reflowing when the value lands. Distinct from "resolved to
    * nothing", which is a real answer and must not render as a skeleton. */
-  coversPending: boolean;
   brokersPending: boolean;
   photosPending: boolean;
 }
 
 const EMPTY: CardHydration = {
-  coverFor: () => null,
   brokersFor: () => null,
   photosFor: () => NO_PHOTOS,
   floorFor: () => null,
-  coversPending: false,
   brokersPending: false,
   photosPending: false,
 };
@@ -75,7 +67,7 @@ export const useCardHydration = (): CardHydration => useContext(Ctx);
  * it has no use for.
  *
  * This was learned the expensive way. W7a's first cut made only `photos` opt-in
- * and left covers + brokers always-on, reasoning about the direction the board
+ * and left covers (a read since removed) + brokers always-on, reasoning about the direction the board
  * cared about and not the one Browse did — so Browse mounted the provider and
  * silently began fetching a cover per card and a broker per card that nothing on
  * the page displays. Caught on the live post-deploy smoke run: /browse 22 -> 24
@@ -83,8 +75,6 @@ export const useCardHydration = (): CardHydration => useContext(Ctx);
  * `POST /brokers/by-listings`. Asymmetric defaults are how that happens; there
  * are none now. */
 export interface CardDecorations {
-  /* One thumbnail per card, via listing_cover_public's server-side DISTINCT ON. */
-  covers?: boolean;
   /* The broker line: each card's property and canonical ad (MS7). */
   brokers?: readonly BrokerSubject[];
   /* Several photos per card for a carousel — the value is the client-side
@@ -112,10 +102,6 @@ export function CardHydrationProvider({
   renders: CardDecorations;
   children: ReactNode;
 }) {
-  const wanted = (on: boolean | undefined) => (on ? listingIds : NO_IDS);
-  const { covers, isPending: coversPending } = useListingCovers(
-    wanted(renders.covers),
-  );
   const { brokers, isPending: brokersPending } = usePropertyBrokers(
     renders.brokers ?? NO_SUBJECTS,
   );
@@ -128,13 +114,12 @@ export function CardHydrationProvider({
   const value = useMemo<CardHydration>(
     () =>
       makeHydration(
-        covers,
         brokers,
         photos,
-        { coversPending, brokersPending, photosPending },
+        { brokersPending, photosPending },
         floors,
       ),
-    [covers, brokers, photos, coversPending, brokersPending, photosPending, floors],
+    [brokers, photos, brokersPending, photosPending, floors],
   );
 
   return <Ctx.Provider value={value}>{children}</Ctx.Provider>;
@@ -148,22 +133,18 @@ export function CardHydrationProvider({
  * positional boolean is exactly the kind of argument that gets passed in the
  * wrong order and silently makes a surface claim it is loading forever. */
 export function makeHydration(
-  covers: CoverByListingId,
   brokers: BrokersByPropertyId,
   photos: PhotosByListingId = EMPTY_PHOTOS_MAP,
   pending: {
-    coversPending?: boolean;
     brokersPending?: boolean;
     photosPending?: boolean;
   } = {},
   floors: FloorsByListingId = EMPTY_FLOORS_MAP,
 ): CardHydration {
   return {
-    coverFor: (id) => (id == null ? null : covers.get(id) ?? null),
     brokersFor: (id) => brokers.get(id) ?? null,
     photosFor: (id) => (id == null ? NO_PHOTOS : photos.get(id) ?? NO_PHOTOS),
     floorFor: (id) => (id == null ? null : floors.get(id) ?? null),
-    coversPending: pending.coversPending ?? false,
     brokersPending: pending.brokersPending ?? false,
     photosPending: pending.photosPending ?? false,
   };
@@ -171,7 +152,4 @@ export function makeHydration(
 
 const EMPTY_PHOTOS_MAP: PhotosByListingId = new Map();
 const EMPTY_FLOORS_MAP: FloorsByListingId = new Map();
-/* A stable identity, so switching a decoration off doesn't hand its hook a fresh
- * array every render and re-run its memo. */
-const NO_IDS: readonly number[] = [];
 const NO_SUBJECTS: readonly BrokerSubject[] = [];

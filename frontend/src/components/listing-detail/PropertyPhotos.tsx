@@ -17,7 +17,7 @@ import { TwoStep } from '@/components/TwoStep';
 import { PaperclipIcon } from '@/components/icons';
 import Panel, { PanelEmpty } from '@/components/Panel';
 import { readFailed } from '@/components/ReadFailedMark';
-import { PHOTO_DARK } from '@/components/phone/CardPhotoStrip';
+import { PHOTO_DARK } from '@/lib/photoDark';
 import { actingKey, actOpts, useActAs } from '@/lib/acting';
 import { deleteAttachment, fetchAttachmentBlob, listAttachments, uploadAttachment } from '@/lib/api';
 import { attachmentProblem, isPreviewableImage } from '@/lib/attachments';
