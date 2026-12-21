@@ -180,8 +180,8 @@ class Dispatches:
         "WHERE r.property_id = %(survivor)s AND r.duplicate_of IS NOT NULL AND r.seen_at IS NOT NULL "
         "GROUP BY r.duplicate_of) x WHERE s.id = x.lead AND s.seen_at IS NULL"
     )
-    # A MOVE, never an INSERT: an UPDATE of dispatch_id re-checks no source foreign key, so the merge
-    # takes no lock on a collection or a watchdog and a source deleted meanwhile is just not there.
+    # A MOVE, never an INSERT: a source deleted meanwhile is just not there, and an UPDATE of
+    # dispatch_id re-checks no source foreign key (but for a row an earlier step of this set moved).
     # One row per lead and source moves; a source the lead already has stays for LEAVE.
     MOVE_TRIGGERS_SQL = (
         "UPDATE notification_dispatch_triggers t SET dispatch_id = m.lead FROM ("

@@ -29,6 +29,7 @@ from fastapi import HTTPException
 from api import attachments
 from api import schemas as s
 from api import shares
+from toolkit.property_carriers import NOTIFICATION_EVENTS_SHARED_LOCK_SQL
 from toolkit.property_identity import (
     merged_since,
     resolve_active_property_id,
@@ -212,6 +213,8 @@ def delete_collection(
 ) -> dict[str, Any]:
     # The DELETE is the ownership gate; the 409 raised inside the transaction rolls it back.
     with conn.transaction(), conn.cursor() as cur:
+        # Its cascade removes notification trigger rows a merge may be moving: behind the merge.
+        cur.execute(NOTIFICATION_EVENTS_SHARED_LOCK_SQL)
         cur.execute(
             "DELETE FROM collections WHERE id = %s RETURNING is_system", (collection_id,),
         )

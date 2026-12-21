@@ -369,7 +369,7 @@ function StandardNotificationRow({ dispatch: d, photoSize }: { dispatch: Watchdo
       </p>
       <p className={`mt-0.5 text-[0.78rem] text-[var(--color-ink-3)] truncate ${PHONE_FIGURES}`}>
         {/* Every source that caught the event, in the order it caught it (rule 16). */}
-        {d.triggers.map((t, i) => (
+        {(d.triggers ?? []).map((t, i) => (
           <span key={`${t.kind}:${t.id}`}>
             {i > 0 && <span className="max-md:hidden">{' '}· </span>}
             {triggerLabel(t)}

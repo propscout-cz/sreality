@@ -17,7 +17,10 @@
 --   write subscription_id / collection_id / source_kind (a shared event must not die with the first collection
 --   that caught it, whose foreign key cascades). So notification_dispatches_source_ck goes, source_kind loses NOT
 --   NULL and its default ('watchdog', 206), and sync_notification_dispatches_account_id() derives the account only when the writer gave none (the
---   code deployed until wave 1, which is served unchanged) and raises when there is none.
+--   code deployed until wave 1, which is served unchanged) and raises when there is none. The two source foreign
+--   keys go too (the old code loses only their cascade, for the minutes until the deploy: an alert of a collection
+--   deleted in between stays, nameless, and leaves the feed with the deploy), and a collection share gets its
+--   collection id as event_ref.
 --
 -- NOT HERE. The event's own identity (786: the fold of the past doubles, then the five-column unique index) and the
 --   drop of notification_dispatches.subscription_id / collection_id / source_kind (787, destructive, operator's OK).
@@ -26,9 +29,11 @@
 --   until the deploy). Never after the deploy: an alert the old producers wrote in between gets its trigger row from
 --   786's step 0, inside the marking transaction, so a double is never shown with a trigger of its own. A retry
 --   after a lock timeout, before the deploy, is safe (every statement is idempotent).
--- LOCKS: a brief SHARE ROW EXCLUSIVE on notification_dispatches, notification_subscriptions, collections and
---   accounts for the four foreign keys, and ACCESS EXCLUSIVE on notification_dispatches for two catalog-only ALTERs
---   (no scan, no rewrite), all under lock_timeout 5 s; the backfill reads ~1,100 rows.
+-- LOCKS, one transaction under lock_timeout 5 s: SHARE ROW EXCLUSIVE on notification_dispatches,
+--   notification_subscriptions, collections and accounts (the new table's four foreign keys); ACCESS EXCLUSIVE on
+--   notification_dispatches (catalog-only ALTERs, no scan) and, for the two foreign-key drops, on
+--   notification_subscriptions and collections as well. A writer of those three tables waits until the commit
+--   (under 2 s; the backfill reads ~1,100 rows); the file fails whole and is retried if a lock is not free in 5 s.
 -- ROLLBACK: forward only (rule 1): drop the table.
 
 set lock_timeout = '5s';
@@ -96,8 +101,27 @@ insert into public.notification_dispatch_triggers (dispatch_id, account_id, subs
 select coalesce(d.duplicate_of, d.id), d.account_id, d.subscription_id,
        case when d.source_kind = 'collection_monitor' then d.collection_id end, d.dispatched_at
   from public.notification_dispatches d
- where d.source_kind in ('watchdog', 'collection_monitor')
+ where (d.source_kind = 'watchdog'
+        and exists (select 1 from public.notification_subscriptions s where s.id = d.subscription_id))
+    or (d.source_kind = 'collection_monitor'
+        and exists (select 1 from public.collections c where c.id = d.collection_id))
 on conflict (dispatch_id, subscription_id, collection_id) do nothing;
+
+-- A collection share names its collection in event_ref (as a dashboard share names its dashboard), so the feed
+-- opens it without collection_id from the first minute of wave 1.
+update public.notification_dispatches d
+   set event_ref = d.collection_id::text
+ where d.change_kind = 'shared_collection' and d.event_ref is null and d.collection_id is not null
+   and d.duplicate_of is null
+   and not exists (select 1 from public.notification_dispatches o
+                    where o.id <> d.id and o.duplicate_of is null and o.change_kind = 'shared_collection'
+                      and o.account_id = d.account_id and o.collection_id = d.collection_id
+                      and o.actor_account_id is not distinct from d.actor_account_id);
+
+-- The event row's two source foreign keys go: ON DELETE CASCADE, so deleting the first collection that caught an
+-- event deleted it for every other source. The trigger rows above carry that link now, with their own keys.
+alter table public.notification_dispatches drop constraint if exists notification_dispatches_subscription_id_fkey;
+alter table public.notification_dispatches drop constraint if exists notification_dispatches_collection_id_fkey;
 
 commit;
 
@@ -136,6 +160,11 @@ begin
      or exists (select 1 from pg_attrdef x join pg_attribute a on a.attrelid = x.adrelid and a.attnum = x.adnum
                  where x.adrelid = 'public.notification_dispatches'::regclass and a.attname = 'source_kind') then
     raise exception '785: an event row must be allowed to stand without a source';
+  end if;
+  if exists (select 1 from pg_constraint where conrelid = 'public.notification_dispatches'::regclass
+                and conname in ('notification_dispatches_subscription_id_fkey',
+                                'notification_dispatches_collection_id_fkey')) then
+    raise exception '785: a source foreign key still cascades into the event row';
   end if;
   select count(*) into v_missing
     from public.notification_dispatches d

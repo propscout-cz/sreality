@@ -18,11 +18,8 @@
 --      account within 10 minutes of the one before (one matcher pass) repeat the first of that run. A repeat that
 --      was seen marks the row it repeats seen (the earliest sighting): the user did see that event.
 --   3. A marked repeat's trigger rows join the row it repeats (each source once), so triggers sit on the row a tap
---      opens. The same two statements the merge carrier runs (toolkit/property_carriers.Dispatches).
---   4. The foreign keys of a row many sources share. The two source keys go (subscription_id, collection_id: ON
---      DELETE CASCADE, so deleting the first collection that caught an event deleted it for every other source;
---      nothing reads the columns since wave 1 and 787 drops them). duplicate_of turns from ON DELETE SET NULL to
---      CASCADE: un-marking the repeats of a deleted row put two of them into the unique index at once. Only an
+--      opens (copied, then removed from the repeat; the merge carrier moves them instead, to take no source lock).
+--   4. duplicate_of turns from ON DELETE SET NULL to CASCADE: un-marking the repeats of a deleted row put two of them into the unique index at once. Only an
 --      account's deletion deletes an event from here on (properties are never deleted), and it takes every row of
 --      that account, so a repeat dies only with its whole account.
 --   5. LAST, outside any transaction: notification_dispatches_event_uq, CREATE UNIQUE INDEX CONCURRENTLY, then $post$.
@@ -39,12 +36,16 @@
 --   coordinator confirms that before the apply.
 -- LOCKS: the notification-events advisory lock, EXCLUSIVE, for the marking transaction (the producers take it
 --   SHARED per statement and wait; a merge takes it EXCLUSIVE and waits), ~1,100 rows, well under a second. The
---   foreign keys take ACCESS EXCLUSIVE on notification_dispatches three times, catalog-only and each its own
---   statement under lock_timeout 5 s (a merge or a producer writing the table waits that long at most; the file
---   fails and is re-run if it cannot get the lock); the new duplicate_of key is added NOT VALID and validated in a
---   statement of its own (SHARE UPDATE EXCLUSIVE, ~1,100 rows). The index build takes no write lock but waits for every older transaction (an engine pass: up to ~18 minutes).
--- RECOVERY. A double written between the commit and the index build fails the build and leaves an INVALID index.
---   Re-run the file: it renames the INVALID leftover aside, marks again, drops it and builds again.
+--   duplicate_of swap takes ACCESS EXCLUSIVE on notification_dispatches once, catalog-only, under lock_timeout 5 s
+--   (a merge or a producer writing the table waits that long at most; the file fails and is re-run if it cannot
+--   get the lock); the new key is added NOT VALID and validated in a statement of its own (SHARE UPDATE EXCLUSIVE,
+--   ~1,100 rows). The index build takes no write lock but waits for every older transaction (an engine pass: up
+--   to ~18 minutes).
+-- RECOVERY. Wave 1's producers write no event that an unmarked row already tells, so only two workers telling one
+--   new event in the same instant (a deploy overlap) can put a double between the marking and the build. That
+--   fails the build and leaves an INVALID index, which constrains nothing and which no statement names. Re-run the
+--   file: it renames the INVALID leftover aside, marks again (the double included), drops it and builds again.
+--   Every step before the build is safe to repeat after any later step failed.
 -- ROLLBACK: forward only (rule 1). Every statement is idempotent.
 
 set lock_timeout = '5s';
@@ -52,6 +53,15 @@ set statement_timeout = '120s';
 
 do $pre$
 begin
+  -- Wave 1's producers write no source; one written in the last half hour means the old code is still telling.
+  -- (A quiet half hour passes this, so the rollout is confirmed first: scripts/rollout_wait.sh.)
+  if exists (select 1 from public.notification_dispatches d
+              where d.source_kind is not null and d.dispatched_at > now() - interval '30 minutes') then
+    raise exception '786 refused: an alert written in the last 30 minutes names its source: wave 1 is not live';
+  end if;
+  if to_regclass('public.notification_dispatch_triggers') is null then
+    raise exception '786 refused: migration 785 is not applied';
+  end if;
   if exists (select 1 from pg_index i where i.indexrelid = to_regclass('public.notification_dispatches_event_uq')
                 and not i.indisvalid) then
     alter index public.notification_dispatches_event_uq rename to notification_dispatches_event_uq_invalid;
@@ -62,12 +72,15 @@ begin;
 
 select pg_advisory_xact_lock(hashtext('notification_events'));
 
--- 0. 785's backfill, verbatim.
+-- 0. 785's backfill, verbatim: a source that no longer exists has no trigger to write.
 insert into public.notification_dispatch_triggers (dispatch_id, account_id, subscription_id, collection_id, created_at)
 select coalesce(d.duplicate_of, d.id), d.account_id, d.subscription_id,
        case when d.source_kind = 'collection_monitor' then d.collection_id end, d.dispatched_at
   from public.notification_dispatches d
- where d.source_kind in ('watchdog', 'collection_monitor')
+ where (d.source_kind = 'watchdog'
+        and exists (select 1 from public.notification_subscriptions s where s.id = d.subscription_id))
+    or (d.source_kind = 'collection_monitor'
+        and exists (select 1 from public.collections c where c.id = d.collection_id))
 on conflict (dispatch_id, subscription_id, collection_id) do nothing;
 
 -- 1. A collection share names its collection in event_ref; one told twice is marked before the fill.
@@ -147,10 +160,7 @@ delete from public.notification_dispatch_triggers t
 
 commit;
 
--- 4. The foreign keys, each statement its own short lock.
-alter table public.notification_dispatches drop constraint if exists notification_dispatches_subscription_id_fkey;
-alter table public.notification_dispatches drop constraint if exists notification_dispatches_collection_id_fkey;
-
+-- 4. duplicate_of cascades.
 begin;
 alter table public.notification_dispatches drop constraint if exists notification_dispatches_duplicate_of_fkey;
 alter table public.notification_dispatches add constraint notification_dispatches_duplicate_of_fkey
@@ -197,13 +207,11 @@ begin
              where q.duplicate_of is not null) then
     raise exception '786: a repeat points at a repeat';
   end if;
-  if exists (select 1 from pg_constraint k
-              where k.conrelid = 'public.notification_dispatches'::regclass and k.contype = 'f'
-                and (k.conname in ('notification_dispatches_subscription_id_fkey',
-                                   'notification_dispatches_collection_id_fkey')
-                     or (k.conname = 'notification_dispatches_duplicate_of_fkey'
-                         and (k.confdeltype <> 'c' or not k.convalidated)))) then
-    raise exception '786: a source foreign key is still there, or duplicate_of does not cascade';
+  if not exists (select 1 from pg_constraint k
+                  where k.conrelid = 'public.notification_dispatches'::regclass
+                    and k.conname = 'notification_dispatches_duplicate_of_fkey'
+                    and k.confdeltype = 'c' and k.convalidated) then
+    raise exception '786: duplicate_of does not cascade';
   end if;
   if exists (select 1 from public.notification_dispatches d
               where d.change_kind = 'shared_collection' and d.event_ref is null and d.collection_id is not null) then

@@ -28,6 +28,7 @@ from api import main as api_main
 from api import schemas as _s
 from api import tenant_pool
 from api.notifications import ON_EVENT_CONFLICT
+from toolkit.property_carriers import NOTIFICATION_EVENTS_SHARED_LOCK_SQL
 from tests.api._script_conn import ScriptConn
 
 _SUB = "11111111-1111-1111-1111-111111111111"
@@ -723,7 +724,9 @@ def test_update_collection_empty_patch_is_422_and_touches_nothing(payload):
 def test_delete_collection_is_one_delete():
     conn = ScriptConn([(lambda q: q.startswith("DELETE FROM collections"), [(False,)])])
     assert curation.delete_collection(conn, 1) == {"deleted": True}
-    [(sql, params)] = conn.executed
+    # Behind any merge first: its cascade removes notification trigger rows a merge may be moving.
+    (lock, _), (sql, params) = conn.executed
+    assert lock == NOTIFICATION_EVENTS_SHARED_LOCK_SQL
     assert "RETURNING is_system" in sql and params == (1,)
     assert conn.tx == ["commit"]
 
@@ -733,8 +736,8 @@ def test_delete_collection_not_owned_is_404_not_a_false_deleted():
     with pytest.raises(fastapi.HTTPException) as exc:
         curation.delete_collection(conn, 1)
     assert exc.value.status_code == 404
-    assert len(conn.executed) == 1 and _probes(conn) == []
-    assert conn.executed[0][0].startswith("DELETE FROM collections")
+    assert len(conn.executed) == 2 and _probes(conn) == []
+    assert conn.executed[1][0].startswith("DELETE FROM collections")
 
 
 def test_delete_system_collection_is_refused_409_and_rolled_back():
@@ -742,7 +745,7 @@ def test_delete_system_collection_is_refused_409_and_rolled_back():
     with pytest.raises(fastapi.HTTPException) as exc:
         curation.delete_collection(conn, 6)
     assert exc.value.status_code == 409
-    assert len(conn.executed) == 1
+    assert len(conn.executed) == 2
     assert conn.tx == ["rollback"]
 
 
@@ -1123,7 +1126,7 @@ def test_a_new_share_writes_one_recipient_stamped_notification_and_returns_the_c
     assert len([q for q, _ in identity.executed if "notification_dispatches" in q]) == 1
     sql, params = dispatch
     # A share names no source (migration 787): the event is the share, the collection its event_ref.
-    assert "(change_kind, account_id, actor_account_id, event_ref) VALUES (%(change_kind)s::text," in sql
+    assert "(change_kind, account_id, actor_account_id, event_ref) SELECT %(change_kind)s::text," in sql
     assert "source_kind" not in sql and "collection_id" not in sql
     # One notification per (collection, recipient) ever: no time in the identity, so a revoke +
     # re-share loop cannot refill the recipient's inbox.

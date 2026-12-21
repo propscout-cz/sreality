@@ -9,7 +9,7 @@ from __future__ import annotations
 
 from typing import Any
 
-from tests._live_property import REQUIRED_DB, _account, _advert, _collection, _property, _snapshot
+from tests._live_property import REQUIRED_DB, _account, _advert, _caught, _collection, _property, _snapshot
 from tests.migration_defs import MIGRATIONS
 from tests.test_735_watchdog_notify_kinds_live import _old, _served, _watchdog, _watched
 
@@ -133,7 +133,8 @@ def test_786_folds_the_doubles_written_before_it(cur: Any) -> None:
     new_later = told(wd2, None, "new", "9000", 30)
     pass_first, pass_second = told(wd, None, "new", "5000", 200), told(wd2, None, "new", "5000", 150)
     cur.execute("INSERT INTO notification_dispatches (source_kind, collection_id, change_kind, account_id, "
-                "actor_account_id) VALUES ('share', %s, 'shared_collection', %s, %s) RETURNING id", (coll, sharer, acc))
+                "actor_account_id, dispatched_at) VALUES ('share', %s, 'shared_collection', %s, %s, "
+                "now() - interval '1 hour') RETURNING id", (coll, sharer, acc))
     share = cur.fetchone()[0]
     cur.execute("INSERT INTO notification_dispatches (change_kind, account_id, actor_account_id, event_ref) "
                 "VALUES ('shared_collection', %s, %s, %s) RETURNING id", (sharer, acc, str(coll)))
@@ -284,3 +285,36 @@ def test_deleting_a_collection_never_deletes_an_event_another_source_caught(cur:
     assert nf.match_changes_once(cur.connection)["changes_inserted"] == 0
     [row] = [r for r in nf.list_dispatches(cur.connection)["data"] if r["property_id"] == pid]
     assert [(t["kind"], t["id"]) for t in row["triggers"]] == [("watchdog", str(sid))]
+
+
+def test_an_event_told_before_the_wave_is_not_written_again(cur: Any) -> None:
+    """Before 786 only 653's index stands, and it tells a pre-wave row (it names its source) from a new one
+    (it names none). The producers' own check does not: a watchdog that catches a drop a collection told before
+    the wave joins that row and writes no second one; a re-share of a collection shared before it writes none."""
+    from api import notifications as nf
+    from api import shares
+
+    acc, sharer = _account(cur), _account(cur)
+    pid, step = _dropped(cur)
+    coll = _watched(cur, acc, pid, None)
+    cur.execute("DROP INDEX notification_dispatches_event_uq")
+    cur.execute("INSERT INTO notification_dispatches (collection_id, source_kind, property_id, change_kind, "
+                "event_ref) VALUES (%s, 'collection_monitor', %s, 'price_drop', %s) RETURNING id",
+                (coll, pid, str(step)))
+    old = cur.fetchone()[0]
+    _caught(cur)
+    sid = _watchdog(cur, acc, ["price_drop"])
+
+    assert nf.match_changes_once(cur.connection)["changes_inserted"] == 0
+    cur.execute("SELECT id FROM notification_dispatches WHERE property_id = %s", (pid,))
+    assert cur.fetchall() == [(old,)]
+    assert _events(cur, pid) == [("price_drop", str(step), [sid], [coll])]
+
+    share = shares._share_dispatch("shared_collection", sharer, acc, str(coll))
+    cur.execute("INSERT INTO notification_dispatches (source_kind, collection_id, change_kind, account_id, "
+                "actor_account_id, event_ref) VALUES ('share', %s, 'shared_collection', %s, %s, %s)",
+                (coll, acc, sharer, str(coll)))
+    cur.execute(shares._INSERT_SHARE_DISPATCH_SQL, share)
+    cur.execute("SELECT count(*) FROM notification_dispatches WHERE account_id = %s "
+                "AND change_kind = 'shared_collection'", (acc,))
+    assert cur.fetchone()[0] == 1

@@ -84,7 +84,7 @@ def test_a_new_pipeline_share_upserts_the_mode_and_notifies_once_per_owner_recip
     assert "ON CONFLICT (account_id, recipient_account_id) DO UPDATE SET mode = EXCLUDED.mode" in upsert[0]
     assert "WHERE s.mode <> EXCLUDED.mode" in upsert[0]
     [(sql, params)] = _dispatches(identity)
-    assert "(change_kind, account_id, actor_account_id, event_ref) VALUES (%(change_kind)s::text," in sql
+    assert "(change_kind, account_id, actor_account_id, event_ref) SELECT %(change_kind)s::text," in sql
     assert "source_kind" not in sql and "collection_id" not in sql
     assert sql.endswith(ON_EVENT_CONFLICT) and "dedupe_key" not in sql
     # The kind names what opens, the actor is the owner (migration 652), the mode tells two apart.

@@ -837,6 +837,8 @@ def mark_all_seen(conn: "psycopg.Connection", feed: FeedFilter = EVERY_ALERT) ->
     """
     where, params = feed.where()
     with conn.cursor() as cur:
+        # Many rows a merge may be re-pointing: behind the merge, never interleaved with it.
+        cur.execute(NOTIFICATION_EVENTS_SHARED_LOCK_SQL)
         cur.execute(
             f"UPDATE notification_dispatches d SET seen_at = now() WHERE d.seen_at IS NULL AND {where}",
             params,
@@ -926,7 +928,10 @@ def _tell(column: str) -> str:
         "events AS ("
         f"  INSERT INTO notification_dispatches ({_EVENT_COLUMNS}) "
         "  SELECT " + ", ".join(f"t.{c}" for c in _EVENT_COLUMNS.split(", "))
-        + f" FROM told t {ON_EVENT_CONFLICT} "
+        # Told already (an unmarked row of the same event, whatever index knows it): not written again.
+        + " FROM told t WHERE NOT EXISTS (SELECT 1 FROM notification_dispatches d "
+        f"WHERE {_SAME_EVENT.format(x='d')} AND d.actor_account_id IS NULL AND d.duplicate_of IS NULL) "
+        f"{ON_EVENT_CONFLICT} "
         "  RETURNING id, account_id, change_kind, property_id, event_ref, dispatched_at"
         "), "
         "triggers AS ("

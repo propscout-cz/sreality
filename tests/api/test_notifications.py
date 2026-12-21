@@ -823,7 +823,7 @@ def test_a_start_takes_the_slice_and_tells_only_what_was_published_after_it() ->
     assert params["category_type"] == "pronajem"
     assert params["district_codes_obec"] == [554782]
     assert "l.obec_id = ANY(%(district_codes_obec)s)" in sql
-    assert _TELLS_WATCHDOG in sql and f"FROM told t {ON_EVENT_CONFLICT} RETURNING id" in sql
+    assert _TELLS_WATCHDOG in sql and f"AND d.duplicate_of IS NULL) {ON_EVENT_CONFLICT} RETURNING id" in sql
     assert params["entry_ref"].isdigit(), "the pass's own second, one for every watchdog of the pass"
     assert conn.transactions == 2, "the forget, then one transaction per watchdog"
     executed = " ".join(statements)
@@ -1460,10 +1460,14 @@ def test_every_in_app_read_count_and_update_carries_visible() -> None:
     get_subscription(conn, "s-1")  # type: ignore[arg-type]
     list_subscriptions(conn)  # type: ignore[arg-type]
     shown = [s for s, _ in conn.executed if "notification_dispatches" in s]
+    # mark-all-seen touches many rows a merge may be re-pointing: it goes behind the merge.
+    from toolkit.property_carriers import NOTIFICATION_EVENTS_SHARED_LOCK_SQL
+    assert [s for s, _ in conn.executed].count(NOTIFICATION_EVENTS_SHARED_LOCK_SQL) == 2
+    before = len(conn.executed)
     mark_dispatch_seen(conn, "d-1")  # type: ignore[arg-type]
     # mark-seen's first statement only resolves the id it was handed (to the row a merge marked it
     # a duplicate of); the row it stamps and returns is REACHABLE-checked.
-    tapped = [s for s, _ in conn.executed[len(shown):]
+    tapped = [s for s, _ in conn.executed[before:]
               if "notification_dispatches" in s and s != resolve]
     assert len(shown) == 7 and len(tapped) == 2
     for sql in shown:
@@ -2097,7 +2101,9 @@ def test_every_producer_writes_the_event_once_and_its_source_as_a_trigger() -> N
         columns = {c.strip() for c in head.split(",")}
         assert set(nf.EVENT_IDENTITY) - {"actor_account_id"} <= columns, sql
         assert "dedupe_key" not in sql and "trigger_snapshot_id" not in sql, sql
-        assert f"FROM told t {nf.ON_EVENT_CONFLICT} RETURNING id, " in sql
+        # An event an unmarked row already tells is not written again, whatever index knows it.
+        assert "FROM told t WHERE NOT EXISTS (SELECT 1 FROM notification_dispatches d WHERE d.account_id" in sql
+        assert f"AND d.actor_account_id IS NULL AND d.duplicate_of IS NULL) {nf.ON_EVENT_CONFLICT} RETURNING id, " in sql
         assert sql.count("INSERT INTO notification_dispatch_triggers (") == 1
         assert (f"SELECT e.id, e.dispatched_at FROM events e WHERE {same.format(x='e')} UNION ALL "
                 f"SELECT d.id, d.dispatched_at FROM notification_dispatches d WHERE {same.format(x='d')} "

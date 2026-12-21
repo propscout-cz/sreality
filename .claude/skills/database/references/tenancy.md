@@ -82,8 +82,8 @@ insert **fails closed** — a `with check (true)` here would instead silently wr
 Service-role writers bypass RLS entirely but still get correctly-stamped rows because
 their parent lookups see every row. Since migration 651 (notifications W1), `authenticated` may UPDATE only `seen_at`
 on `notification_dispatches`, and no admin arm reads or updates another account's rows (651 dropped 619's two). Since
-656 the dispatch trigger stamps no SYSTEM account: it raises for any source but `watchdog` / `collection_monitor` /
-`share` (656 deleted the system_health history, ruling R2 (b)), so every dispatch is one account's own. Who caught an event is
+785 the producers write a dispatch's account themselves (it names no source) and the trigger raises on a row with none,
+so every dispatch is one account's own. Who caught an event is
 `notification_dispatch_triggers` (785): its event's `account_id`, written by the service-role producers and the merge
 carrier, `authenticated` SELECT only.
 

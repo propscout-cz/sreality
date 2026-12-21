@@ -393,7 +393,7 @@ class _Ledger:
 
     def _dispatch_flatten(self, p: dict[str, Any]) -> None:
         """`Dispatches.FLATTEN_SQL`: a repeat of a survivor row that is itself marked repeats that row's lead."""
-        for row in self.dispatches.values():
+        for row in list(self.dispatches.values()):
             lead = self.dispatches.get(row["duplicate_of"])
             if lead and lead["duplicate_of"] is not None and lead["property_id"] == p["survivor"]:
                 row["duplicate_of"] = lead["duplicate_of"]
