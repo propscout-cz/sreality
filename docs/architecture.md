@@ -4488,11 +4488,9 @@ renumber.** Navigate by area:
     rendered a bare "Načítání…" until all of it settled. It now reads ONE relation and returns —
     `pipeline_board_public` (migration 417, `security_invoker = true`) joins the account's
     pipeline rows to their properties server-side, so even the two structural reads W1 left
-    behind became one; the cover photo (keyed on the surrogate `listing_id`) and the broker line
+    behind became one; the card's photos (keyed on the surrogate `listing_id`) and the broker line
     (keyed on each card's property and canonical ad, MS7) are independent React Query reads,
-    delivered to cards through `CardHydrationProvider`, and
-    the cover comes from `listing_cover_public` (migration 416), which reduces to one row per
-    listing BEFORE the CLIP-tag lateral instead of after. Three rules hold this
+    delivered to cards through `CardHydrationProvider`. Three rules hold this
     in place. (1) **Decoration keys live in their own top-level `['hydration', …]` namespace** — never
     under `['pipeline']` — because every card write re-reads `['pipeline','board']` and
     `['pipeline','members']` and the stage editor re-reads stages, board and members
@@ -4575,12 +4573,10 @@ renumber.** Navigate by area:
     `POST/DELETE /pipeline/cards` (bookmark/remove) + `PATCH /pipeline/cards/{id}` (move) routes —
     no extension-specific write path, no second secret. The `/pipeline` kanban board reads
     `property_pipeline_public` + `pipeline_stages_public` hydrated against `properties_public`
-    (street + `mf_gross_yield_pct` from the view; one thumbnail per card via `listing_cover_public`
-    (migration 416, W4) through the shared `lib/hydration` layer's `useListingCovers` — a
-    server-side `DISTINCT ON`, deliberately a different QUERY from the multi-image
-    `useListingPhotos` that Browse cards and the estimation comparables share (W7a): asking the
-    multi-image read for one photo per card is the fetch-everything-then-discard W4 measured at
-    901 rows / 3,995 buffers for 44 cards (Browse cards also opt into `floors` —
+    (street + `mf_gross_yield_pct` from the view; every photo of each card's ad through the shared
+    `lib/hydration` layer's `useListingPhotos`, the read Browse cards and the estimation comparables
+    share, since the row photo pages through them (#2754; the one-cover view `listing_cover_public`
+    is dropped, migration 788) (Browse cards also opt into `floors` —
     `useListingFloors`, `id,floor,total_floors` from `listings_public` per page-sized bucket, the
     storey as a small tag beside the place ("3. podlaží z 5", never in the headline) for apartments and
     commercial units — because `browse_list` carries no

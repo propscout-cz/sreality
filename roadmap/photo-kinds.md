@@ -21,7 +21,7 @@ rows, so the CLIP lane stays; only its product read paths go.
 - [ ] **W2** `feature/photo-kinds-decision` — migration 646 (additive; number taken, renumber): `kind_floor` + `shown_heads` on the model version, `display_name` on the vocabulary, views `image_photo_kinds` + `photo_kinds_public`, `images_public` appended; `tag_model gate` (read-only report); `/new-dedup/tags/*` deleted (R5).
 - [ ] **W3** `feature/photo-kinds-lane` — redesign first (actions-exit placement: GPU runs are attended RunPod dispatches). The scheduled GPU lane: identity from the registry, R2 vectors, in-pass scores, selection-side re-arm, done record, coverage health cell; then the active-listing backfill (R2).
 - [ ] **W4** `feature/photo-kinds-spa` — every photo surface reads the kind; CLIP, render pill and head-score reads leave the SPA (R3).
-- [ ] **W5** `cleanup/photo-kinds-contract` — migration 648 (destructive, operator window; number taken, renumber): `images_public` 15 → 8 columns, `listing_cover_public` 11 → 3, `image_dinov3_embeddings` dropped (R7).
+- [ ] **W5** `cleanup/photo-kinds-contract` — migration 648 (destructive, operator window; number taken, renumber): `images_public` 15 → 8 columns, `listing_cover_public` already dropped (migration 788), `image_dinov3_embeddings` dropped (R7).
 
 ## Next (named, not in this sprint)
 
