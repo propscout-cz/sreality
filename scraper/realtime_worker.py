@@ -2236,6 +2236,7 @@ def _autodedup_outcome(
             # and whether the pass had room and doubled the rate instead of blending it.
             pass_budget_s=(summary.get("claim_bound") or {}).get("pass_budget_s"),
             rate_doubled=bool(summary.get("rate_doubled")),
+            ramp_hold=summary.get("ramp_hold"),
             # E948: the claim cap a death halves ({cap, reason, limit_mb}; a bigger container
             # resets it, E948b), and the lease of a dead predecessor of this container this
             # pass released (None: there was none).
