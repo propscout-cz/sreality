@@ -17,7 +17,7 @@ account via `tenant_pool.require_account_id`. Doctrine:
 from __future__ import annotations
 
 import uuid
-from typing import Any, Literal
+from typing import Annotated, Any, Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel, Field
@@ -118,28 +118,30 @@ def delete_subscription(
 # --- dispatches (the feed) ------------------------------------------------
 
 
+def _feed_filter(
+    source_kind: Annotated[list[nf.SourceKind], Query()] = [],
+    subscription_id: Annotated[list[uuid.UUID], Query()] = [],
+    collection_id: Annotated[list[int], Query()] = [],
+    change_kind: Annotated[list[nf.WatchdogKind], Query()] = [],
+    seen: Literal["all", "unseen"] = "all",
+) -> nf.FeedFilter:
+    """The feed's filter off the query string, each list a repeated key; the one reader for both routes below."""
+    return nf.FeedFilter(
+        tuple(source_kind), tuple(subscription_id), tuple(collection_id), tuple(change_kind), seen)
+
+
+FeedFilterQuery = Annotated[nf.FeedFilter, Depends(_feed_filter)]
+
+
 @router.get("/dispatches")
 def get_dispatches(
     conn: tenant_pool.TenantConn,
-    subscription_id: str | None = None,
-    collection_id: int | None = None,
-    source_kind: nf.SourceKindFilter = "all",
-    seen: Literal["all", "seen", "unseen"] = "all",
+    feed: FeedFilterQuery,
     limit: int = Query(default=50, ge=1, le=200),
-    offset: int = Query(default=0, ge=0),
     cursor: str | None = Query(default=None, description="Keyset cursor (next_cursor)"),
 ) -> dict[str, Any]:
     try:
-        return nf.list_dispatches(
-            conn,
-            subscription_id=subscription_id,
-            collection_id=collection_id,
-            source_kind=source_kind,
-            seen=seen,
-            limit=limit,
-            offset=offset,
-            cursor=cursor,
-        )
+        return nf.list_dispatches(conn, feed, limit=limit, cursor=cursor)
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
 
@@ -155,14 +157,14 @@ def get_unread_count(
 @router.post("/mark-all-seen")
 def post_mark_all_seen(
     conn: tenant_pool.TenantConn,
-    source_kind: nf.SourceKindFilter = "all",
+    feed: FeedFilterQuery,
 ) -> dict[str, int]:
-    """Mark every unseen dispatch (optionally scoped to a source) as seen.
+    """Mark seen every unseen dispatch the feed shows under the same filter.
 
     The UPDATE is account-blind SQL; the tenant pool's RLS UPDATE policy scopes it
     to the caller's own dispatches.
     """
-    return {"updated": nf.mark_all_seen(conn, source_kind=source_kind)}
+    return {"updated": nf.mark_all_seen(conn, feed)}
 
 
 @router.post("/dispatches/{dispatch_id}/mark-seen")

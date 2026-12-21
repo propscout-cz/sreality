@@ -1,6 +1,7 @@
 /* The one Notifications feed: watchdog matches, collection-monitor change
  * events and things shared with me, from one endpoint. A read/triage surface —
- * filter by source / seen, mark one or all read, open what a row is about
+ * filter by where a row comes from, its event and unread (the URL holds the filter,
+ * lib/feedFilter; "Mark read" marks what it shows), mark one read, open what a row is about
  * (lib/dispatchTarget; on the desktop in a new tab, so the feed stays where it
  * was — lib/linkGestures `useNewTabProps`). The deal pipeline, the watchdog list and this feed stay
  * distinct; this is where "what changed about things I care about" lives, and
@@ -23,7 +24,7 @@
  * A coalesced push opens this page as `/notifications?d={delivery}`: the open is
  * reported once and the parameter dropped (lib/push). */
 
-import { useId, useMemo, useRef, useState, type MouseEvent } from 'react';
+import { useId, useMemo, useRef, type MouseEvent } from 'react';
 import { Link } from 'react-router-dom';
 import { useMutation, useQueryClient, type InfiniteData } from '@tanstack/react-query';
 import {
@@ -32,6 +33,7 @@ import {
   markWatchdogDispatchSeen,
 } from '@/lib/api';
 import { revalidateTables, tableReads } from '@/lib/curationSync';
+import { narrowsFeed, useFeedFilter, type FeedFilter } from '@/lib/feedFilter';
 import { notificationKeys } from '@/lib/queries';
 import { cachePatch } from '@/lib/revalidate';
 import { useListHold } from '@/lib/useListHold';
@@ -50,6 +52,7 @@ import { CHANGE_META, matchReasonLabel } from '@/lib/changeKinds';
 import { CardHydrationProvider } from '@/lib/hydration';
 import { PHOTOS_PER_CARD } from '@/lib/hydration/cardPhotos';
 import ErrorBanner from '@/components/ErrorBanner';
+import FeedFilterBar from '@/components/FeedFilterBar';
 import { pagePhotosOnArrows, type ImageCarouselHandle } from '@/components/ImageCarousel';
 import InfiniteSentinel from '@/components/InfiniteSentinel';
 import {
@@ -59,14 +62,7 @@ import {
   useRowPhotoSize,
   type RowPhotoSize,
 } from '@/components/RowPhoto';
-import { SegmentedBar, type SegmentOption } from '@/components/controls';
-import type {
-  NotificationSourceKind,
-  WatchdogDispatch,
-  WatchdogSeenFilter,
-} from '@/lib/types';
-
-type SourceFilter = NotificationSourceKind | 'all';
+import type { WatchdogDispatch } from '@/lib/types';
 
 const PAGE_SIZE = 50;
 const noop = () => {};
@@ -77,33 +73,16 @@ const PHOTO_SIZE_KEY = 'sreality.notifications.photoSize';
 /* dispatchTarget's answer for a row with nothing to open: the feed itself. */
 const FEED = ROUTES.notifications.build();
 
-/* The two filters each pick one: the one joined bar (SegmentedBar), in the phone
- * tone inside the phone frame (chosen = ink on the inset well, never copper). */
-const SOURCE_OPTS: ReadonlyArray<SegmentOption<SourceFilter>> = [
-  { value: 'all', label: 'All' },
-  { value: 'collection_monitor', label: 'Collections' },
-  { value: 'watchdog', label: 'Watchdogs' },
-  { value: 'share', label: 'Shared' },
-];
-
-const SEEN_OPTS: ReadonlyArray<SegmentOption<WatchdogSeenFilter>> = [
-  { value: 'all', label: 'All' },
-  { value: 'unseen', label: 'Unread' },
-];
-
 export default function Notifications() {
   const qc = useQueryClient();
-  const [source, setSource] = useState<SourceFilter>('all');
-  const [seen, setSeen] = useState<WatchdogSeenFilter>('all');
+  const [filter, setFilter] = useFeedFilter();
   usePushOpenedParam();
 
-  const feedKey = notificationKeys.feed({ source, seen });
+  const feedKey = notificationKeys.feed(filter);
   const feed = useInfiniteList<WatchdogDispatch>({
     queryKey: feedKey,
     queryFn: async (cursor) => {
-      const resp = await listNotifications({
-        source_kind: source === 'all' ? undefined : source,
-        seen,
+      const resp = await listNotifications(filter, {
         limit: PAGE_SIZE,
         cursor: (cursor as string | null) ?? undefined,
       });
@@ -119,7 +98,7 @@ export default function Notifications() {
   const hand = useListHold([feedKey]);
 
   const markAll = useMutation({
-    mutationFn: () => markAllNotificationsSeen(),
+    mutationFn: () => markAllNotificationsSeen(filter),
     onSuccess: () => revalidateTables(qc, ['notification_dispatches']),
   });
 
@@ -155,17 +134,21 @@ export default function Notifications() {
     <div className="px-6 py-8 max-w-5xl mx-auto max-md:px-4 max-md:pt-5 max-md:pb-6">
       <Header
         unread={unread}
+        narrowed={narrowsFeed(filter)}
         onMarkAll={() => markAll.mutate()}
         markAllPending={markAll.isPending}
       />
 
-      <div className="mt-6 flex flex-wrap items-center gap-x-6 gap-y-3 max-md:mt-4 max-md:gap-y-2">
-        <SegmentedBar hug tone={tone} label="Source" options={SOURCE_OPTS} value={source} onChange={setSource} />
-        <SegmentedBar hug tone={tone} label="Read state" options={SEEN_OPTS} value={seen} onChange={setSeen} />
-        <div className="ml-auto max-md:hidden">
-          <RowPhotoSizeToggle size={photoSize} />
-        </div>
-      </div>
+      <FeedFilterBar
+        filter={filter}
+        onChange={setFilter}
+        tone={tone}
+        trailing={
+          <div className="ml-auto max-md:hidden">
+            <RowPhotoSizeToggle size={photoSize} />
+          </div>
+        }
+      />
 
       <div {...hand} className="mt-7 max-md:mt-4">
         {feed.isLoading ? (
@@ -173,7 +156,7 @@ export default function Notifications() {
         ) : failed && rows.length === 0 ? (
           failed
         ) : rows.length === 0 ? (
-          <EmptyState seen={seen} />
+          <EmptyState filter={filter} />
         ) : (
           <>
             <ul className="divide-y divide-[var(--color-rule-soft)] border-t border-b border-[var(--color-rule-soft)] max-md:-mx-4">
@@ -202,10 +185,13 @@ export default function Notifications() {
 
 function Header({
   unread,
+  narrowed,
   onMarkAll,
   markAllPending,
 }: {
   unread: number;
+  /* A From or Type filter is on: the button marks what it shows, and says so. */
+  narrowed: boolean;
   onMarkAll: () => void;
   markAllPending: boolean;
 }) {
@@ -235,7 +221,7 @@ function Header({
         disabled={markAllPending || unread === 0}
         className="shrink-0 px-3 py-1.5 text-[0.78rem] rounded-[var(--radius-sm)] border border-[var(--color-rule)] text-[var(--color-ink-2)] hover:border-[var(--color-rule-strong)] hover:text-[var(--color-ink)] disabled:opacity-40 disabled:cursor-not-allowed transition-colors max-md:h-9 max-md:py-0 max-md:text-[13px]"
       >
-        {markAllPending ? 'Marking…' : 'Mark all read'}
+        {markAllPending ? 'Marking…' : narrowed ? 'Mark these read' : 'Mark all read'}
       </button>
     </header>
   );
@@ -525,11 +511,15 @@ function ShareNotificationRow({ dispatch: d }: { dispatch: WatchdogDispatch }) {
   );
 }
 
-function EmptyState({ seen }: { seen: WatchdogSeenFilter }) {
+function EmptyState({ filter }: { filter: FeedFilter }) {
   return (
     <div className="px-6 py-12 text-center border border-dashed border-[var(--color-rule)] rounded-[var(--radius-md)] max-md:px-4 max-md:py-8">
       <p className="text-[0.7rem] tracking-[0.18em] uppercase text-[var(--color-ink-3)]">
-        {seen === 'unseen' ? 'Nothing unread' : 'No notifications yet'}
+        {narrowsFeed(filter)
+          ? 'Nothing matches these filters'
+          : filter.unread
+            ? 'Nothing unread'
+            : 'No notifications yet'}
       </p>
       <p className="mt-2 text-sm text-[var(--color-ink-2)]">
         Turn on monitoring for a collection, or save a watchdog, and changes show
