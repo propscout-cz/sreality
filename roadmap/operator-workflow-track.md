@@ -171,6 +171,8 @@ account's iPhones (the installed PWA). Channels: the in-app feed, iPhone push, e
       bottom sheet in the phone frame), the filter lives in the URL (`lib/feedFilter`), and the watchdog list and a
       monitored collection link to their own alerts (ruled). Deleted: offset paging, the feed total and its count query,
       `seen=seen`, the SPA's ignored `change_kind` parameter. No migration. First-visit JS 329,371 B (budget 330,000).
+      Review follow-up (same day): the phone collection page links to its alerts too (⋯), a lit menu is ink on inset in
+      the phone frame, Shared and a Type never stand together, every own collection is offered, one "Mark all read".
 - [x] **The publication gate (this PR; migrations 668 + 669; operator rulings 2026-10-23 Q1–Q6; closes F13)** — a
       property is shown (Browse, the map, Stats) and told (the watchdog) only once published: `properties.settled_at`,
       stamped by the maintenance pass when its first photo is stored (or it has none) and the engine is done with its

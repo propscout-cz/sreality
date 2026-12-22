@@ -2,24 +2,27 @@
  * from (From), which events (Type) and unread only, over the one filter of lib/feedFilter.
  * From and Type are the app's filter menus (components/FilterMenu: a popover on the desktop,
  * the bottom sheet in the phone frame) holding pick-several chips; the row under the bar
- * names every choice that is on, each with its own ×. A whole source and its named members
- * never stand together: "All watchdogs" already holds each of them, so picking one side
- * lets go of the other. A picked watchdog or collection the lists no longer hold (retired,
- * unmonitored, a stale link) stays as a clearable "#id" chip, never an invisible filter. */
+ * names every choice that is on, each with its own ×. Two pairs never stand together, and
+ * picking one side lets go of the other: a whole source and its named members ("All
+ * watchdogs" already holds each of them), and the shared source and a type (a share is no
+ * property event). Every collection of mine is offered, monitored or not, as one whose
+ * monitoring was switched off keeps its alerts. A picked watchdog or collection the lists
+ * no longer hold (retired, a stale link) stays as a clearable "#id" chip, never an
+ * invisible filter. */
 import { useId, type ReactNode } from 'react';
 import { useQuery } from '@tanstack/react-query';
 
 import { ActiveFilters, FilterMenu, type ActiveFilter, type FilterWords } from '@/components/FilterMenu';
 import { Label, PickButton, SegmentedBar, type SegmentOption } from '@/components/controls';
-import { readFailed } from '@/components/ReadFailedMark';
+import ReadFailedMark, { readFailed } from '@/components/ReadFailedMark';
 import { listWatchdogSubscriptions } from '@/lib/api';
 import { CHANGE_META } from '@/lib/changeKinds';
 import { useCollections } from '@/lib/collectionCache';
 import { collectionLabel } from '@/lib/collectionRules';
 import { fromCount, toggled, type FeedFilter } from '@/lib/feedFilter';
-import { WATCHDOG_KINDS } from '@/lib/notifyKinds';
+import { WATCHDOG_KINDS, toggleNotifyKind } from '@/lib/notifyKinds';
 import { watchdogKeys } from '@/lib/queries';
-import type { NotificationSourceKind } from '@/lib/types';
+import type { NotificationSourceKind, WatchdogKind } from '@/lib/types';
 
 const WORDS: FilterWords = {
   failed: 'did not load',
@@ -27,6 +30,7 @@ const WORDS: FilterWords = {
   active: 'Active filters',
   remove: 'Remove filter',
 };
+const RETRY_WORDS = { failed: WORDS.failed, retry: 'Retry' };
 
 const WHOLE_SOURCE: Record<NotificationSourceKind, string> = {
   collection_monitor: 'All collections',
@@ -44,6 +48,12 @@ interface Named<T> {
   label: string;
 }
 
+/* The known items, then every picked id they no longer hold. */
+const withStale = <T,>(known: Named<T>[], picked: T[], stale: (id: T) => string): Named<T>[] => [
+  ...known,
+  ...picked.filter((id) => !known.some((k) => k.id === id)).map((id) => ({ id, label: stale(id) })),
+];
+
 function ChipGroup({ label, children }: { label: string; children: ReactNode }) {
   const id = useId();
   return (
@@ -51,14 +61,6 @@ function ChipGroup({ label, children }: { label: string; children: ReactNode }) 
       <Label id={id}>{label}</Label>
       <div className="mt-1.5 flex flex-wrap gap-1">{children}</div>
     </div>
-  );
-}
-
-function Retry({ what, onRetry }: { what: string; onRetry: () => void }) {
-  return (
-    <button type="button" onClick={onRetry} className="text-xs text-[var(--color-brick)] underline underline-offset-2">
-      {what} {WORDS.failed}. Retry
-    </button>
   );
 }
 
@@ -80,69 +82,98 @@ export default function FeedFilterBar({
   });
   const { mine, byId, query: collectionsRead } = useCollections();
 
-  const known = watchdogsRead.data?.data ?? [];
-  const watchdogs: Named<string>[] = [
-    ...known.map((w) => ({ id: w.id, label: w.name })),
-    ...filter.watchdogs
-      .filter((id) => !known.some((w) => w.id === id))
-      .map((id) => ({ id, label: `#${id.slice(0, 8)}` })),
-  ];
-  const monitored = mine.filter((c) => c.monitoring_enabled);
-  const collections: Named<number>[] = [
-    ...monitored.map((c) => ({ id: c.id, label: c.name })),
-    ...filter.collections
-      .filter((id) => !monitored.some((c) => c.id === id))
-      .map((id) => {
-        const c = byId.get(id);
-        return { id, label: c ? collectionLabel(c) : `#${id}` };
-      }),
+  /* A source with named members: its group in From, and its side of the never-together rule. */
+  const members = <K extends 'watchdog' | 'collection'>(
+    kind: NotificationSourceKind,
+    key: K,
+    title: string,
+    word: string,
+    items: Named<FeedFilter[K][number]>[],
+    read: { isError: boolean; data: unknown; refetch: () => unknown },
+  ) => ({
+    kind,
+    key,
+    title,
+    read,
+    chips: items.map(({ id, label }) => ({
+      id,
+      label,
+      active: `${word} · ${label}`,
+      on: (filter[key] as (typeof id)[]).includes(id),
+      toggle: () =>
+        onChange({
+          ...filter,
+          source: filter.source.filter((s) => s !== kind),
+          [key]: toggled(filter[key] as (typeof id)[], id),
+        }),
+    })),
+  });
+  const groups = [
+    members(
+      'collection_monitor',
+      'collection',
+      'Collections',
+      'Collection',
+      withStale(
+        mine.map((c) => ({ id: c.id, label: c.name })),
+        filter.collection,
+        (id) => {
+          const c = byId.get(id);
+          return c ? collectionLabel(c) : `#${id}`;
+        },
+      ),
+      collectionsRead,
+    ),
+    members(
+      'watchdog',
+      'watchdog',
+      'Watchdogs',
+      'Watchdog',
+      withStale(
+        (watchdogsRead.data?.data ?? []).map((w) => ({ id: w.id, label: w.name })),
+        filter.watchdog,
+        (id) => `#${id.slice(0, 8)}`,
+      ),
+      watchdogsRead,
+    ),
   ];
 
-  const toggleSource = (kind: NotificationSourceKind) =>
+  const toggleSource = (kind: NotificationSourceKind) => {
+    const on = !filter.source.includes(kind);
+    const named = groups.find((g) => g.kind === kind)?.key;
     onChange({
       ...filter,
-      sources: toggled(filter.sources, kind),
-      watchdogs: kind === 'watchdog' ? [] : filter.watchdogs,
-      collections: kind === 'collection_monitor' ? [] : filter.collections,
+      source: toggled(filter.source, kind),
+      ...(named && { [named]: [] }),
+      ...(on && kind === 'share' && { type: [] }),
     });
-  const without = (kind: NotificationSourceKind) => filter.sources.filter((s) => s !== kind);
-  const toggleWatchdog = (id: string) =>
-    onChange({ ...filter, sources: without('watchdog'), watchdogs: toggled(filter.watchdogs, id) });
-  const toggleCollection = (id: number) =>
+  };
+  const toggleType = (kind: WatchdogKind) =>
     onChange({
       ...filter,
-      sources: without('collection_monitor'),
-      collections: toggled(filter.collections, id),
-    });
-  const toggleKind = (kind: (typeof filter.kinds)[number]) =>
-    /* Stored order, whatever order they were clicked in: one link per filter. */
-    onChange({
-      ...filter,
-      kinds: WATCHDOG_KINDS.map((k) => k.kind).filter((k) => toggled(filter.kinds, kind).includes(k)),
+      source: filter.source.filter((s) => s !== 'share'),
+      type: toggleNotifyKind(filter.type, kind),
     });
 
   const whole = (kind: NotificationSourceKind) => (
-    <PickButton variant="solid" on={filter.sources.includes(kind)} onClick={() => toggleSource(kind)}>
+    <PickButton variant="solid" on={filter.source.includes(kind)} onClick={() => toggleSource(kind)}>
       {WHOLE_SOURCE[kind]}
     </PickButton>
   );
 
   const active: ActiveFilter[] = [
-    ...filter.sources.map((kind) => ({
+    ...filter.source.map((kind) => ({
       key: `source:${kind}`,
       label: WHOLE_SOURCE[kind],
       onRemove: () => toggleSource(kind),
     })),
-    ...collections
-      .filter((c) => filter.collections.includes(c.id))
-      .map((c) => ({ key: `collection:${c.id}`, label: `Collection · ${c.label}`, onRemove: () => toggleCollection(c.id) })),
-    ...watchdogs
-      .filter((w) => filter.watchdogs.includes(w.id))
-      .map((w) => ({ key: `watchdog:${w.id}`, label: `Watchdog · ${w.label}`, onRemove: () => toggleWatchdog(w.id) })),
-    ...filter.kinds.map((kind) => ({
-      key: `kind:${kind}`,
+    ...groups.flatMap((g) =>
+      g.chips.filter((c) => c.on).map((c) => ({ key: `${g.key}:${c.id}`, label: c.active, onRemove: c.toggle })),
+    ),
+    ...filter.type.map((kind) => ({
+      key: `type:${kind}`,
       label: CHANGE_META[kind].label,
-      onRemove: () => toggleKind(kind),
+      onRemove: () => toggleType(kind),
     })),
   ];
 
@@ -152,53 +183,39 @@ export default function FeedFilterBar({
         <FilterMenu
           label="From"
           count={fromCount(filter)}
-          failed={readFailed(watchdogsRead) || readFailed(collectionsRead)}
+          failed={groups.some((g) => readFailed(g.read))}
           words={WORDS}
         >
           <div className="space-y-3">
-            <ChipGroup label="Collections">
-              {whole('collection_monitor')}
-              {collections.map((c) => (
-                <PickButton
-                  key={c.id}
-                  variant="solid"
-                  on={filter.collections.includes(c.id)}
-                  onClick={() => toggleCollection(c.id)}
-                >
-                  {c.label}
-                </PickButton>
-              ))}
-              {readFailed(collectionsRead) && (
-                <Retry what="Collections" onRetry={() => void collectionsRead.refetch()} />
-              )}
-            </ChipGroup>
-            <ChipGroup label="Watchdogs">
-              {whole('watchdog')}
-              {watchdogs.map((w) => (
-                <PickButton
-                  key={w.id}
-                  variant="solid"
-                  on={filter.watchdogs.includes(w.id)}
-                  onClick={() => toggleWatchdog(w.id)}
-                >
-                  {w.label}
-                </PickButton>
-              ))}
-              {readFailed(watchdogsRead) && (
-                <Retry what="Watchdogs" onRetry={() => void watchdogsRead.refetch()} />
-              )}
-            </ChipGroup>
+            {groups.map((g) => (
+              <ChipGroup key={g.kind} label={g.title}>
+                {whole(g.kind)}
+                {g.chips.map((c) => (
+                  <PickButton key={c.id} variant="solid" on={c.on} onClick={c.toggle}>
+                    {c.label}
+                  </PickButton>
+                ))}
+                {readFailed(g.read) && (
+                  <ReadFailedMark
+                    what={g.title}
+                    onRetry={() => void g.read.refetch()}
+                    variant="header"
+                    words={RETRY_WORDS}
+                  />
+                )}
+              </ChipGroup>
+            ))}
             <ChipGroup label="Shared">{whole('share')}</ChipGroup>
           </div>
         </FilterMenu>
-        <FilterMenu label="Type" count={filter.kinds.length} words={WORDS}>
+        <FilterMenu label="Type" count={filter.type.length} words={WORDS}>
           <div className="flex flex-wrap gap-1">
             {WATCHDOG_KINDS.map(({ kind, hint }) => (
               <PickButton
                 key={kind}
                 variant="solid"
-                on={filter.kinds.includes(kind)}
-                onClick={() => toggleKind(kind)}
+                on={filter.type.includes(kind)}
+                onClick={() => toggleType(kind)}
                 title={hint}
               >
                 {CHANGE_META[kind].label}

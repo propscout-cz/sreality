@@ -3596,7 +3596,8 @@ renumber.** Navigate by area:
     whole sources, named watchdogs and named collections add up, event kinds and unread narrow), read
     off the same query string by the list and by mark-all-seen, so the button marks exactly the rows
     shown; the SPA holds it in the URL (`frontend/src/lib/feedFilter.ts`), so a watchdog's or a
-    collection's own alerts are a link (`lib/feedHref.ts`).)
+    collection's own alerts are a link (`lib/feedHref.ts`). A share is no property event, so the SPA never
+    holds the shared source and an event kind together (the last pick wins, a link holding both reads as the kind).)
     **The Stats tab is a dashboard over the SAME cohort (migration 626, `docs/design/stats-dashboard.md`).**
     One pivot RPC, `browse_stats_properties(<625's 74 cohort parameters>, spec)`, keeps 625's WHERE byte
     for byte (`tests/test_626_stats_dashboard.py`), so a chart counts exactly the properties the list
