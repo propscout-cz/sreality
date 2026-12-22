@@ -537,7 +537,7 @@ def test_a_share_notification_is_stamped_to_the_recipient_and_read_by_them_only(
         )
         did, stamped = cur.fetchone()
         assert stamped == b.acc
-        with pytest.raises(psycopg.errors.NotNullViolation, match='"account_id"'):
+        with pytest.raises(psycopg.errors.RaiseException, match="a notification needs its account"):
             cur.execute(
                 "INSERT INTO notification_dispatches (change_kind, actor_account_id, event_ref) "
                 "VALUES ('shared_collection', %s, %s)",

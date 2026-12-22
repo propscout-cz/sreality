@@ -2183,8 +2183,8 @@ def _legacy_source_uses(texts: list[str]) -> list[str]:
 
 def test_no_code_reads_or_writes_the_event_rows_source_columns() -> None:
     """Who caught an event is its trigger rows (migration 785): nothing in api/, toolkit/ or scripts/ reads or
-    writes notification_dispatches.subscription_id, .collection_id or .source_kind (migration 787 dropped
-    them). Each file's SQL is read as written and, for a module naming the table, as it
+    writes notification_dispatches.subscription_id, .collection_id or .source_kind (787 lets a row go without them;
+    a later migration drops them). Each file's SQL is read as written and, for a module naming the table, as it
     renders it (the producers compose theirs from f-strings). Nothing is allowed to remain."""
     import importlib
     from pathlib import Path

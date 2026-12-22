@@ -24,18 +24,18 @@ from typing import Any, Callable
 import pytest
 
 from api import notifications as nf
-from tests._live_property import OP, REQUIRED_DB, _alert, db_url
+from tests._live_property import OP, REQUIRED_DB, db_url
 from toolkit.property_carriers import NOTIFICATION_EVENTS_SHARED_LOCK_SQL
 from toolkit.property_identity import merge_property_set
 
 pytestmark = REQUIRED_DB
 
-# A 'new' over these properties, shaped as the producer's event (properties_public is
+# A watchdog 'new' over these properties, shaped as the producer's (properties_public is
 # `status = 'active'`): what a snapshot taken before a merge commits would still see as active.
 _PRODUCER = (
     "INSERT INTO notification_dispatches "
-    "  (account_id, property_id, listing_id, change_kind, trigger_price_czk, event_ref) "
-    "SELECT %(account)s, p.id, NULL, 'new', NULL, NULL "
+    "  (subscription_id, source_kind, property_id, listing_id, change_kind, trigger_price_czk, event_ref) "
+    "SELECT %(subscription_id)s, 'watchdog', p.id, NULL, 'new', NULL, NULL "
     "FROM properties p WHERE p.id = ANY(%(ids)s) AND p.status = 'active' "
     + nf.ON_EVENT_CONFLICT
 )
@@ -49,16 +49,22 @@ def _connect() -> Any:
 
 
 class _World:
-    """Committed seeds: one account, two ad-less active properties (S, lower id, survives) and the
-    account's 'new' on R; `cleanup` deletes all of it."""
+    """Committed seeds: one account, a watchdog, two ad-less active properties (S, lower id, survives)
+    and the watchdog's 'new' on R; `cleanup` deletes all of it."""
 
     def __init__(self, conn: Any) -> None:
         self.conn = conn
         self.account = conn.execute("INSERT INTO accounts (kind, name) VALUES ('personal', %s) "
                                     "RETURNING id", (f"lk-{uuid.uuid4().hex[:8]}",)).fetchone()[0]
+        self.sub = conn.execute("INSERT INTO notification_subscriptions (account_id, name, filter_spec) "
+                                "VALUES (%s, 'lk', '{}'::jsonb) RETURNING id",
+                                (self.account,)).fetchone()[0]
         self.s = int(conn.execute("INSERT INTO properties DEFAULT VALUES RETURNING id").fetchone()[0])
         self.r = int(conn.execute("INSERT INTO properties DEFAULT VALUES RETURNING id").fetchone()[0])
-        self.r_new = _alert(conn.cursor(), self.account, "new", property_id=self.r)
+        self.r_new = conn.execute(
+            "INSERT INTO notification_dispatches (subscription_id, source_kind, property_id, change_kind, "
+            "event_ref) VALUES (%s, 'watchdog', %s, 'new', NULL) RETURNING id",
+            (self.sub, self.r)).fetchone()[0]
 
     def alerts(self) -> dict[Any, tuple[int, Any]]:
         rows = self.conn.execute("SELECT id, property_id, duplicate_of FROM notification_dispatches "
@@ -72,6 +78,7 @@ class _World:
     def cleanup(self) -> None:
         c = self.conn
         c.execute("DELETE FROM notification_dispatches WHERE account_id = %s", (self.account,))
+        c.execute("DELETE FROM notification_subscriptions WHERE id = %s", (self.sub,))
         c.execute("DELETE FROM property_merge_events WHERE survivor_property_id = ANY(%(p)s) "
                   "OR retired_property_id = ANY(%(p)s)", {"p": [self.s, self.r]})
         c.execute("DELETE FROM properties WHERE id = ANY(%s)", ([self.s, self.r],))
@@ -120,7 +127,7 @@ def test_a_producer_whose_snapshot_predates_the_merge_commit_inserts_nothing_for
             # The producer statement starts while the merge is uncommitted, R still active in every
             # snapshot but the merge's own.
             thread, out = _in_thread(lambda: nf._commit_one(
-                producer, _PRODUCER, {"account": world.account, "ids": [world.s, world.r]}))
+                producer, _PRODUCER, {"subscription_id": world.sub, "ids": [world.s, world.r]}))
             _wait_until_blocked_on_the_lock(observer, producer.info.backend_pid)
         assert _joined(thread, out) == 0, "a 'new' was written after the merge for the retired or the held"
         assert world.alerts() == {world.r_new: (world.s, None)}
@@ -139,7 +146,7 @@ def test_a_merge_after_a_producer_marks_its_row_and_the_s_i_interleaving_never_d
             cur.execute(NOTIFICATION_EVENTS_SHARED_LOCK_SQL)                    # S
             thread, out = _in_thread(lambda: world.merge(merger))
             _wait_until_blocked_on_the_lock(observer, merger.info.backend_pid)  # I, asked
-            cur.execute(_PRODUCER + " RETURNING id", {"account": world.account, "ids": [world.s]})
+            cur.execute(_PRODUCER + " RETURNING id", {"subscription_id": world.sub, "ids": [world.s]})
             (s_new,) = cur.fetchone()                                           # S's FK check waited on nothing
         data = _joined(thread, out)
         assert (data["survivor_id"], data["retired_ids"]) == (world.s, [world.r])

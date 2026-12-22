@@ -70,7 +70,7 @@ live over the replayed schema's effective grants).
 UPDATE` trigger** from the owning parent row (a plain `DEFAULT` can't see a sibling
 column on `NEW`, and a trigger also covers ad-hoc SQL / forgotten code paths that a
 column default would miss): `collection_properties` (parent `collections`),
-`property_tags` (parent `tags`), `estimation_cohort_entries`,
+`property_tags` (parent `tags`), `notification_dispatches`, `estimation_cohort_entries`,
 `estimation_trace_payloads`, `estimation_feedback`, `building_run_attachments` (592's
 `property_note_attachments` was one until 660 made it `property_attachments`, account from the
 route, a `(note_id, account_id)` key in place of the trigger). Because
@@ -81,9 +81,9 @@ the parent is merely shared with it (migration 610) — and `WITH CHECK` refuses
 insert **fails closed** — a `with check (true)` here would instead silently write invisible orphan rows.
 Service-role writers bypass RLS entirely but still get correctly-stamped rows because
 their parent lookups see every row. Since migration 651 (notifications W1), `authenticated` may UPDATE only `seen_at`
-on `notification_dispatches`, and no admin arm reads or updates another account's rows (651 dropped 619's two). The
-service-role producers write a dispatch's account themselves (NOT NULL; it names no source, and 787 dropped its
-deriving trigger), so every dispatch is one account's own. Who caught an event is
+on `notification_dispatches`, and no admin arm reads or updates another account's rows (651 dropped 619's two). Since
+785 the producers write a dispatch's account themselves (it names no source) and the trigger raises on a row with none,
+so every dispatch is one account's own. Who caught an event is
 `notification_dispatch_triggers` (785): its event's `account_id`, written by the service-role producers and the merge
 carrier, `authenticated` SELECT only.
 

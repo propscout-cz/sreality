@@ -45,8 +45,9 @@ def test_a_watchdog_restarts_when_created_switched_on_or_edited(cur: Any) -> Non
 def test_a_share_notification_goes_with_its_sharer(cur: Any) -> None:
     owner, recipient = _account(cur), _account(cur)
     cur.execute(
-        "INSERT INTO notification_dispatches (change_kind, account_id, actor_account_id, event_ref) "
-        "VALUES ('shared_pipeline', %s, %s, 'read') RETURNING id", (recipient, owner))
+        "INSERT INTO notification_dispatches (source_kind, change_kind, account_id, "
+        "actor_account_id, event_ref) VALUES ('share', 'shared_pipeline', %s, %s, "
+        "'read') RETURNING id", (recipient, owner))
     did = cur.fetchone()[0]
     cur.execute("DELETE FROM accounts WHERE id = %s", (owner,))
     cur.execute("SELECT count(*) FROM notification_dispatches WHERE id = %s", (did,))

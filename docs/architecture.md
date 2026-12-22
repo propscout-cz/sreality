@@ -3320,7 +3320,7 @@ renumber.** Navigate by area:
     repeat, written by that statement or long before (a source that catches an event already told
     adds itself and notifies nothing). A watchdog's New match takes the epoch second its pass
     began at as `event_ref`, one for every watchdog of the pass, so two that a property enters
-    together tell one. The event row names no source (785; 787 dropped the three columns): the
+    together tell one. Since 785 the event row names no source (787 drops the three columns): the
     feed lists them as `triggers`, first catch first. A share (a `shared_*` kind) stores no text (its sender is
     `actor_account_id`, named in the bell through `share_party_emails()` while a share joins the two
     accounts, or while the sharer stands in the reader's own delegated-edit ledger, and the shared thing
@@ -3329,10 +3329,10 @@ renumber.** Navigate by area:
     (twins of re-pointed rows), the pre-W3 merge carrier's twin collapse, and ruling R2 (b)'s
     `system_health` history (the fourth producer until W1, ~900 rows, never read; migration 656,
     2026-10, after the `backup_before_drop.yml` backup labelled `notifications-w6`); account and
-    deletion still cascades (a collection's takes its trigger rows, never the event; 786). Every writer gives the account (NOT NULL; 787 dropped the trigger that derived it)
+    deletion still cascades (a collection's takes its trigger rows, never the event; 786). Since 785 the account trigger raises on a row with no account
     and the CHECK refuses any other kind. Rows are
     deduped by **ONE event identity** (migration 786; 653's eight-column index, which also named the
-    source, went with 787): the unique index
+    source, stays beside it until 787): the unique index
     `notification_dispatches_event_uq` over `EVENT_IDENTITY` (`api/notifications.py`) =
     `(account_id, change_kind, property_id, event_ref, actor_account_id)`, NULLS NOT DISTINCT,
     partial on `duplicate_of IS NULL` — a `new`
@@ -3594,7 +3594,9 @@ renumber.** Navigate by area:
     (collection-sharing ruling 5(e)'s in-app-only superseded 2026-10-21,
     `docs/design/notifications-push/PROGRAM.md` § 3.1); the push names what opens, never who. Migration
     641 renamed 610's `collection_share` rows and keys. It is stamped to
-    the RECIPIENT by the route on the service role (tenants hold no INSERT on the table). Like the deleted `system_health` rows it is NOT property-grain
+    the RECIPIENT by the route on the service role (tenants hold no INSERT on the table), and the
+    `sync_notification_dispatches_account_id()` trigger KEEPS the supplied account for this kind
+    and raises when none is supplied. Like the deleted `system_health` rows it is NOT property-grain
     (`property_id` NULL), so no carrier touches it. ONE `SourceKind` alias in
     `api/notifications.py` names the kinds every list/unread/mark route accepts.
     The unified in-app **Notifications**

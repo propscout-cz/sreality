@@ -232,7 +232,8 @@ one property = two alerts".
       count, REACHABLE: caught by a source that is not a retired watchdog), the feed row carries `triggers` in place
       of the four source fields and the grey line lists them; the event row names no source, so it outlives the
       first collection or watchdog that caught it.
-- [ ] **Wave 2, destructive (migration 787; the operator's OK + a backup; gate #2759 due 2026-12-29)**: the producers name 786's index; drop
+- [ ] **Wave 2 (the producers name 786's index: #2775), then destructive (migration 787, after gate #2759, due
+      2026-12-29; the operator's OK + a backup)**: drop
       653's index and `notification_dispatches.subscription_id` / `collection_id` / `source_kind`.
 
 ### Phase U-NEW-PROPERTY: a property from a pasted ad link (in progress, 2026-10-20)
