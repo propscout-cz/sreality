@@ -381,6 +381,8 @@ def test_the_phases_run_in_the_one_full_order():
         "ruian_boundaries.load_pack(",
         "name_index.rebuild(",
         "ruian_boundaries.missing_geometry(",
+        "ruian_boundaries.record_absorbed(",
+        "load_assertions.boundary_completeness(missing)",
         "publish(conn, version_id)",
     ]
     positions = [source.index(step) for step in order]
@@ -526,6 +528,7 @@ class _Load:
         monkeypatch.setattr(ruian_load, "load_address_points", hit("load_address_points", {}))
         monkeypatch.setattr(ruian_boundaries, "load_pack", self._load_pack)
         monkeypatch.setattr(name_index, "rebuild", hit("gazetteer", 5))
+        monkeypatch.setattr(ruian_boundaries, "record_absorbed", hit("record_absorbed", []))
         monkeypatch.setattr(ruian_boundaries, "missing_geometry", lambda conn, v: self.missing)
         monkeypatch.setattr(ruian_load, "publish", self._publish)
         monkeypatch.setattr(ruian_load, "refresh_rent_map_cells", hit("refresh_rent_map_cells"))
