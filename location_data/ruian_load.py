@@ -1296,9 +1296,13 @@ def run(
                                  counts={"name_index": rebuilt})
         LOG.info("RUIAN gazetteer rows=%d", rebuilt)
 
-        completeness = load_assertions.boundary_completeness(
-            ruian_boundaries.missing_geometry(conn, version_id)
-        )
+        missing = ruian_boundaries.missing_geometry(conn, version_id)
+        if missing:
+            for level, code, into in ruian_boundaries.record_absorbed(conn, version_id):
+                LOG.warning("RUIAN %s %s is a member the pack no longer draws; its ground is in %s",
+                            level, code, into)
+            missing = ruian_boundaries.missing_geometry(conn, version_id)
+        completeness = load_assertions.boundary_completeness(missing)
         report([completeness])
         if not completeness.ok:
             loader_db.abort(
