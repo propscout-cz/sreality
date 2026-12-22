@@ -171,6 +171,8 @@ account's iPhones (the installed PWA). Channels: the in-app feed, iPhone push, e
       bottom sheet in the phone frame), the filter lives in the URL (`lib/feedFilter`), and the watchdog list and a
       monitored collection link to their own alerts (ruled). Deleted: offset paging, the feed total and its count query,
       `seen=seen`, the SPA's ignored `change_kind` parameter. No migration. First-visit JS 329,371 B (budget 330,000).
+      Review follow-up (same day): the phone collection page links to its alerts too (⋯), a lit menu is ink on inset in
+      the phone frame, Shared and a Type never stand together, every own collection is offered, one "Mark all read".
 - [x] **The publication gate (this PR; migrations 668 + 669; operator rulings 2026-10-23 Q1–Q6; closes F13)** — a
       property is shown (Browse, the map, Stats) and told (the watchdog) only once published: `properties.settled_at`,
       stamped by the maintenance pass when its first photo is stored (or it has none) and the engine is done with its
@@ -217,6 +219,21 @@ account's iPhones (the installed PWA). Channels: the in-app feed, iPhone push, e
       feed and bell load, gauge review recorded.
 - [ ] **Next:** W2b merges after the 48 h overlap (migration 655 first) · W6 after W2b (backup, then your
       "yes, apply it") · the on-device proof of W5 (your iPhone, a second account; after the VAPID key).
+
+#### One notification per market event (approved 2026-12-21)
+
+North star: one market event on one property is one notification per account; who caught it (a watchdog, a watched
+collection) is provenance listed on it, never part of its identity. Replaces the 2026-11-25 ruling "two watchdogs on
+one property = two alerts".
+- [ ] **Wave 1 (migrations 785, 786)**: `notification_dispatch_triggers`; every producer statement ends in one
+      tail that writes the event once and adds each source as a trigger; a New match's `event_ref` is its pass's second;
+      the merge carrier folds on the five-column identity and moves a repeat's triggers; 786 folds the past doubles and
+      builds `notification_dispatches_event_uq`. The feed's rules read triggers too (filters, the per-watchdog
+      count, REACHABLE: caught by a source that is not a retired watchdog), the feed row carries `triggers` in place
+      of the four source fields and the grey line lists them; the event row names no source, so it outlives the
+      first collection or watchdog that caught it.
+- [ ] **Wave 2, destructive (migration 787; the operator's OK + a backup)**: the producers name 786's index; drop
+      653's index and `notification_dispatches.subscription_id` / `collection_id` / `source_kind`.
 
 ### Phase U-NEW-PROPERTY: a property from a pasted ad link (in progress, 2026-10-20)
 

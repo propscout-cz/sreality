@@ -958,6 +958,16 @@ jobs:
           DB_RAILS_REQUIRED: "1"
         run: pytest tests/test_735_watchdog_notify_kinds_live.py -q
 
+      # Migrations 785, 786: one market event on one property is one notification per account -- a price step a
+      # watchdog and two collections catch is one event with three triggers, two watchdogs of one pass tell one
+      # New match, and 786's marking folds the doubles written before it.
+      - name: One notification per market event
+        timeout-minutes: 5
+        env:
+          TEST_DATABASE_URL: postgresql://postgres:postgres@localhost:5432/postgres
+          DB_RAILS_REQUIRED: "1"
+        run: pytest tests/test_785_one_event_per_market_event_live.py -q
+
       # The broker book (migration 692): one row per (property, canonical broker), kept by the
       # property maintenance pass on every path that changes one -- a delist, a revival, a merge and
       # its detach, a re-attribution, and every broker re-point (operator merge and unmerge, the

@@ -317,6 +317,20 @@ def test_the_runner_s_own_stop_decides_before_the_exit_code(
     assert job_runner.settle(reason, code, stopping=stopping, db_heavy=True) == heavy
 
 
+@pytest.mark.parametrize("reason,code,stopping,expected", [
+    ("timeout", 0, False, ("timeout", "slot")),
+    ("timeout", 143, False, ("timeout", "slot")),
+    ("timeout", -9, True, ("timeout", "slot")),
+    (None, 1, False, ("failed", "backoff")),  # only the timeout changes: a failed walk still backs off
+    ("deploy", 143, True, ("interrupted", "now")),  # and a deploy's cut is still resumed at once
+    (None, 0, False, ("ok", "slot")),
+])
+def test_a_job_that_waits_for_its_slot_starts_no_retry_after_a_timeout(
+        reason: job_process.Stop | None, code: int | None, stopping: bool, expected: tuple[str, str]) -> None:
+    """#2766: a walk cut at its timeout would retry as a second full walk inside its cadence."""
+    assert job_runner.settle(reason, code, stopping=stopping, db_heavy=False, slot_after_timeout=True) == expected
+
+
 def test_the_error_text_names_the_cause_and_never_the_log() -> None:
     job = _job(timeout_s=900)
     assert job_runner.cause(job, "timeout", -9, peak_mb=80, stragglers=0) == "stopped at timeout_s=900; exit -9"

@@ -71,7 +71,7 @@ export const useCardHydration = (): CardHydration => useContext(Ctx);
  * cared about and not the one Browse did — so Browse mounted the provider and
  * silently began fetching a cover per card and a broker per card that nothing on
  * the page displays. Caught on the live post-deploy smoke run: /browse 22 -> 24
- * requests, the two extra being `listing_cover_public` and
+ * requests, the two extra being the cover view (dropped, migration 788) and
  * `POST /brokers/by-listings`. Asymmetric defaults are how that happens; there
  * are none now. */
 export interface CardDecorations {

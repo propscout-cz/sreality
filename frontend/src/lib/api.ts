@@ -2744,10 +2744,10 @@ export const markWatchdogDispatchSeen = (
 /* The query string both feed routes read (api/routes/notifications `_feed_filter`), a list as
  * a repeated key: the one spelling of lib/feedFilter's filter on the wire. */
 export const feedQuery = (f: FeedFilter): Record<string, QueryValue> => ({
-  source_kind: f.sources,
-  subscription_id: f.watchdogs,
-  collection_id: f.collections,
-  change_kind: f.kinds,
+  source_kind: f.source,
+  subscription_id: f.watchdog,
+  collection_id: f.collection,
+  change_kind: f.type,
   seen: f.unread ? 'unseen' : undefined,
 });
 

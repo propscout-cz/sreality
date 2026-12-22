@@ -329,12 +329,12 @@ prodej + pronájem today). Image-URL rows are recorded by the drain; the realtim
 `images` lane downloads the bytes to R2 (source-agnostic).
 
 **Data source (mmreality.cz).** A crawler (`scraper/mmreality_client.py`,
-`mmreality_parser.py`, `mmreality_main.py`, workflow `scrape_mmreality.yml` — pilot,
-cron `50 */6` — **every request rides the residential proxy** (`SCRAPER_PROXY_URL`,
-`USE_PROXY=True`): Cloudflare hard-403s datacenter IPs (the first 101 direct scheduled runs
-ingested zero listings), so the proxy is mandatory from ANY datacenter egress, GitHub or
-Railway alike; the cron is offset from ceskereality's `25 */6` so the two proxied portals
-don't hammer the shared proxy at the same minute) tagged `source='mmreality'`. M&M Reality is server-rendered HTML
+`mmreality_parser.py`, `mmreality_main.py`, the job runner's `walk_mmreality` since #2030 (every 12 h, its proxy traffic at GitHub's ~2 walks a day: operator decision 2026-11-27;
+`scrape_mmreality.yml` before) — pilot — **every request rides the residential proxy** (`SCRAPER_PROXY_URL`,
+`USE_PROXY=True`; job-runner reads the worker's by reference): Cloudflare hard-403s datacenter IPs (the first 101
+direct scheduled runs ingested zero listings), so the proxy is mandatory from ANY datacenter egress, GitHub or
+Railway alike; its runner slot (`jobs._walks()` spreads each cadence's walks evenly; mmreality is the 12 h group's) is off ceskereality's
+`25 */6` minute) tagged `source='mmreality'`. M&M Reality is server-rendered HTML
 but **every detail page embeds a COMPLETE structured estate object** as a Vue
 `:property` prop (HTML-entity-encoded JSON), so `mmreality_parser.parse_detail` decodes
 that JSON rather than scraping markup: precise per-listing coordinates (`point`), typed
@@ -360,8 +360,8 @@ inactive on a second one at least the dwell later (rule #3's hysteresis).
 Registered as a scraper portal (migration 117, sort 35).
 
 **Data source (remax-czech.cz).** A scheduled scraper (`scraper/remax_client.py`,
-`remax_parser.py`, `remax_main.py`, workflow `scrape_remax.yml` — pilot, every 6h +
-dispatch) tagged `source='remax'`. RE/MAX is a national franchise catalogue (~7,900
+`remax_parser.py`, `remax_main.py`, the job runner's `walk_remax` since #2030, every 6 h; `scrape_remax.yml`
+before — pilot) tagged `source='remax'`. RE/MAX is a national franchise catalogue (~7,900
 listings) served as STRUCTURED server-rendered HTML (no JSON API), so
 `remax_parser` is deterministic: the search cards are `<div class="pl-items__item"
 data-url=… data-price=… data-gps=… data-title=…>` (price, coordinates and title
@@ -1710,9 +1710,9 @@ on 2026-12-01, and until then a file of that name would override the applied set
   daily `property_sweep` (03:00 UTC) and `broker_sweep` (06:00 UTC) since #2027, which never run beside each other
   or any other DB-heavy job (`job_lease`'s heavy turn), of the hourly claim intake `location_intake` since #2028
   and the RÚIAN registry load `ruian_load` since #2033, daily (§ Location data), and of the walks whose
-  `walk_timeout_s` fits `jobs.RUNNER_WALK_TIMEOUT_S` (50 min: web, maxima and bezrealitky since #2029, each
-  `walk_<source>` every 6 h, and sreality hourly since #2030, with no `--max-seconds`, the runner's SIGTERM at the
-  timeout its one budget; the longer walks wait on their workflows):
+  `walk_timeout_s` fits `jobs.RUNNER_WALK_TIMEOUT_S` (60 min: web, maxima and bezrealitky since #2029, remax and
+  mmreality since #2030, each `walk_<source>` every 6 h (mmreality 12 h), and sreality hourly since #2030, with no `--max-seconds`,
+  the runner's SIGTERM at the timeout its one budget; the longer walks wait on their workflows):
   - two replicas in the worker's region, each 4 vCPU and 8 GB, restart policy ALWAYS, `checkSuites: false`. Railway
     counts decimal bytes, so 8e9 B is 7,629 MiB in the cgroup, `jobs.REPLICA_MEMORY_MB` (a test ties them); the BOOT
     line and every beat carry `memory_limit_mb` and `cpus` as the replica's cgroup reads them;
@@ -3288,7 +3288,7 @@ renumber.** Navigate by area:
     up to ~22 min on Large), and a patch a rebuild's swap superseded is re-queued the pass after;
     the publishing health check counts a held property in its expected `unpublished` stage, judged
     at the newest rebuild's start, never as a blocker. **A false 'new' withdraws itself (ruling 5):** `VISIBLE_SQL` (the feed, the badge,
-    push) = `REACHABLE_SQL` (not a repeat, not dismissed, its watchdog not retired) AND NOT
+    push) = `REACHABLE_SQL` (not a repeat, not dismissed, caught by a source that is not a retired watchdog: `caught_by_sql`, over the trigger rows) AND NOT
     retracted: a 'new' told as newly listed (`match_reason` 'listed', or NULL before migration 735) is retracted
     when the property it now names was published more than `NEW_WINDOW` (24 h) before the alert was told, and a
     'new' its watchdog already told about the same property inside `NEW_WINDOW` (twins a merge joined: each entry
@@ -3308,9 +3308,20 @@ renumber.** Navigate by area:
     market; the desktop collection page reads by id and shows a held property its phone twin hides
     for up to 6 h.
     `notification_dispatches` is the **unified notification event table** (migration 206 —
-    physical name kept; conceptually "notifications"): one source-generic event row per
-    `(source_kind ∈ {watchdog, collection_monitor, share}, subject,
-    change_kind)` — **property-grain** for the first two; a `share` row stores no text (its sender is
+    physical name kept; conceptually "notifications"): one row per market event on a property per
+    account, or per share. **Who caught a property event is never part of it** (operator ruling
+    2026-12-21, replacing 2026-11-25's "two watchdogs on one property = two alerts"): each watchdog
+    or watched collection that tells an event is one row of `notification_dispatch_triggers`
+    (migration 785: `dispatch_id` + `subscription_id` or `collection_id`, the event's `account_id`,
+    read-only to `authenticated`, on the notifications curation clock), so a price step a watchdog
+    and two collections catch is one notification, one unread count and one push, naming all three.
+    Every producer statement ends in one tail (`api/notifications._tell`): its `told` rows are
+    written as events once and each source joins the event's row, the earliest one not a marked
+    repeat, written by that statement or long before (a source that catches an event already told
+    adds itself and notifies nothing). A watchdog's New match takes the epoch second its pass
+    began at as `event_ref`, one for every watchdog of the pass, so two that a property enters
+    together tell one. Since 785 the event row names no source (787 drops the three columns): the
+    feed lists them as `triggers`, first catch first. A share (a `shared_*` kind) stores no text (its sender is
     `actor_account_id`, named in the bell through `share_party_emails()` while a share joins the two
     accounts, or while the sharer stands in the reader's own delegated-edit ledger, and the shared thing
     by its live name). The table is **append-only for its producers' events since W3** (migration 653:
@@ -3318,16 +3329,18 @@ renumber.** Navigate by area:
     (twins of re-pointed rows), the pre-W3 merge carrier's twin collapse, and ruling R2 (b)'s
     `system_health` history (the fourth producer until W1, ~900 rows, never read; migration 656,
     2026-10, after the `backup_before_drop.yml` backup labelled `notifications-w6`); account and
-    collection deletion still cascade. Since 656 the account trigger raises and the CHECKs refuse any
-    other source or kind (the `SourceKind` alias in `api/notifications.py` is the list). Rows are
-    deduped by **ONE event identity** (notifications W3, migration 653): the unique index
-    `notification_dispatches_identity_uq` over `EVENT_IDENTITY` (`api/notifications.py`) =
-    `(account_id, source_kind, subscription_id, collection_id, change_kind, property_id, event_ref,
-    actor_account_id)`, NULLS NOT DISTINCT, partial on `duplicate_of IS NULL` — a watchdog's `new`
-    once per entry into its slice (the entry's epoch), a price step **once per snapshot** (`event_ref`), so a property that keeps
+    deletion still cascades (a collection's takes its trigger rows, never the event; 786). Since 785 the account trigger raises on a row with no account
+    and the CHECK refuses any other kind. Rows are
+    deduped by **ONE event identity** (migration 786; 653's eight-column index, which also named the
+    source, stays beside it until 787): the unique index
+    `notification_dispatches_event_uq` over `EVENT_IDENTITY` (`api/notifications.py`) =
+    `(account_id, change_kind, property_id, event_ref, actor_account_id)`, NULLS NOT DISTINCT,
+    partial on `duplicate_of IS NULL` — a `new`
+    once per pass a property enters a slice at (the pass's epoch), a price step **once per snapshot** (`event_ref`), so a property that keeps
     dropping fires once per real cut — and so does the collection-monitor producer. Every producer
-    INSERT and the share grant end in `ON CONFLICT (<EVENT_IDENTITY>) WHERE duplicate_of IS NULL DO
-    NOTHING` (`ON_EVENT_CONFLICT`, a test pins all of them and the index to one tuple); the pre-W3
+    INSERT and the share grant end in `ON_EVENT_CONFLICT` (target-less until 787's wave names 786's index;
+    a test pins every statement and the index to one tuple; a collection share's `event_ref` is its
+    collection id, as a dashboard share's is its dashboard id); the pre-W3
     `dedupe_key` (with its UNIQUE) and `trigger_snapshot_id` were dropped by migration 656, and nothing
     parses a key (F24). **The producers run on ONE
     clock (notifications W2a, migration 652):** the realtime worker's `notifications` lane runs
@@ -3393,7 +3406,9 @@ renumber.** Navigate by area:
     (rule #18, `toolkit/property_carriers.Dispatches`), so they never orphan onto a `merged_away`
     property: ONE UPDATE re-points every alert of the retired property and, where the survivor already
     holds the same identity (`Dispatches.IDENTITY` = `EVENT_IDENTITY` without `property_id`, NULL-safe,
-    the survivor's unmarked rows, the earliest), marks it `duplicate_of` that row. **A merge deletes no
+    the survivor's unmarked rows, the earliest), marks it `duplicate_of` that row; no source is in the
+    identity, so two watchdogs' alerts for one event fold, and a marked repeat's trigger rows then join
+    the row it repeats (two statements, each source once: triggers sit on the row a tap opens). **A merge deletes no
     alert:** W3 retired the collapse on `(subscription_id, collection_id, change_kind,
     trigger_snapshot_id)`, which erased distinct events as "twins" (audit F6: two epochs' Delisted),
     and its `channel_sends` LOCK/RESEND steps (no writer since W1). The re-pointed row is also what
@@ -3449,12 +3464,12 @@ renumber.** Navigate by area:
     `/notifications?d=`), which `POST /push/opened` stamps. The endpoint is a secret: validated before
     SQL, never logged, never in an error. **A SECOND producer is live (Sprint C):
     the collection monitor (its lifecycle kinds in `match_lifecycle_once`, its price half in `match_changes_once`,
-    both on the lane's 300 s clock over a 7-day window, the same detectors a watchdog set to those kinds runs) emits
-    `source_kind='collection_monitor'` dispatches for every property in a `monitoring_enabled`
+    both on the lane's 300 s clock over a 7-day window, the same detectors a watchdog set to those kinds runs) tells
+    the collection (its trigger row) about every property in a `monitoring_enabled`
     collection, of the kinds that collection keeps (`notify_kinds`, migration 735) — `price_drop`/`price_rise` (per-snapshot), `inactive`/`reactivated` (lifecycle;
     `reactivated` reads the property's own return, `back_on_market_at`, migration 754), and `new_source` (a sibling listing on a
     new portal). It is set-based (one `INSERT…SELECT` per kind across all monitored collections),
-    idempotent on the one identity (collection, kind, property, `event_ref`); until W1 it also stamped
+    idempotent on the one identity (account, kind, property, `event_ref`); until W1 it also stamped
     `target_channels` from the collection's `notify_channels` (both dropped by migration 656). Every
     detector is **anchored on `monitor_since`**
     (= `greatest(collection_properties.added_at, collections.monitoring_enabled_at)`, migration 230)
@@ -3596,7 +3611,8 @@ renumber.** Navigate by area:
     whole sources, named watchdogs and named collections add up, event kinds and unread narrow), read
     off the same query string by the list and by mark-all-seen, so the button marks exactly the rows
     shown; the SPA holds it in the URL (`frontend/src/lib/feedFilter.ts`), so a watchdog's or a
-    collection's own alerts are a link (`lib/feedHref.ts`).)
+    collection's own alerts are a link (`lib/feedHref.ts`). A share is no property event, so the SPA never
+    holds the shared source and an event kind together (the last pick wins, a link holding both reads as the kind).)
     **The Stats tab is a dashboard over the SAME cohort (migration 626, `docs/design/stats-dashboard.md`).**
     One pivot RPC, `browse_stats_properties(<625's 74 cohort parameters>, spec)`, keeps 625's WHERE byte
     for byte (`tests/test_626_stats_dashboard.py`), so a chart counts exactly the properties the list
@@ -3672,8 +3688,9 @@ renumber.** Navigate by area:
     with collision-collapse; APPEND tables move every row), then `property_artifact_links` (migration
     599: the operator's one "Artifact link" URL per property, a SET table on `account_id` with no
     `at`, so the survivor's link stands on a collision, nothing is recorded, and a detach leaves
-    it where it is); `notification_dispatches` (`Dispatches`, migration 653: ONE UPDATE re-points
-    every alert and marks the one the survivor already holds `duplicate_of`, deleting none, rule 16);
+    it where it is); `notification_dispatches` (`Dispatches`, migrations 653, 785: ONE UPDATE re-points
+    every alert and marks the one the survivor already holds `duplicate_of`, deleting none, then a
+    repeat's triggers join the row it repeats, rule 16);
     the pipeline (rule #22); then
     dismissals, AFTER the pipeline so a live card lifts its account's dismissal. The private
     `_merge_pair` (one per retired property of a `merge_property_set`) is the only writer that
@@ -4489,11 +4506,9 @@ renumber.** Navigate by area:
     rendered a bare "Načítání…" until all of it settled. It now reads ONE relation and returns —
     `pipeline_board_public` (migration 417, `security_invoker = true`) joins the account's
     pipeline rows to their properties server-side, so even the two structural reads W1 left
-    behind became one; the cover photo (keyed on the surrogate `listing_id`) and the broker line
+    behind became one; the card's photos (keyed on the surrogate `listing_id`) and the broker line
     (keyed on each card's property and canonical ad, MS7) are independent React Query reads,
-    delivered to cards through `CardHydrationProvider`, and
-    the cover comes from `listing_cover_public` (migration 416), which reduces to one row per
-    listing BEFORE the CLIP-tag lateral instead of after. Three rules hold this
+    delivered to cards through `CardHydrationProvider`. Three rules hold this
     in place. (1) **Decoration keys live in their own top-level `['hydration', …]` namespace** — never
     under `['pipeline']` — because every card write re-reads `['pipeline','board']` and
     `['pipeline','members']` and the stage editor re-reads stages, board and members
@@ -4576,12 +4591,10 @@ renumber.** Navigate by area:
     `POST/DELETE /pipeline/cards` (bookmark/remove) + `PATCH /pipeline/cards/{id}` (move) routes —
     no extension-specific write path, no second secret. The `/pipeline` kanban board reads
     `property_pipeline_public` + `pipeline_stages_public` hydrated against `properties_public`
-    (street + `mf_gross_yield_pct` from the view; one thumbnail per card via `listing_cover_public`
-    (migration 416, W4) through the shared `lib/hydration` layer's `useListingCovers` — a
-    server-side `DISTINCT ON`, deliberately a different QUERY from the multi-image
-    `useListingPhotos` that Browse cards and the estimation comparables share (W7a): asking the
-    multi-image read for one photo per card is the fetch-everything-then-discard W4 measured at
-    901 rows / 3,995 buffers for 44 cards (Browse cards also opt into `floors` —
+    (street + `mf_gross_yield_pct` from the view; every photo of each card's ad through the shared
+    `lib/hydration` layer's `useListingPhotos`, the read Browse cards and the estimation comparables
+    share, since the row photo pages through them (#2754; the one-cover view `listing_cover_public`
+    is dropped, migration 788) (Browse cards also opt into `floors` —
     `useListingFloors`, `id,floor,total_floors` from `listings_public` per page-sized bucket, the
     storey as a small tag beside the place ("3. podlaží z 5", never in the headline) for apartments and
     commercial units — because `browse_list` carries no

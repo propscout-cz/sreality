@@ -156,10 +156,14 @@ def _as(sub: uuid.UUID, sql: str, params: tuple[Any, ...] = (), *, act_as: uuid.
 
 # --- 1. a tenant-shaped write on each clocked table bumps exactly its (account, family), once --------------------
 
-def _write(w: _World, svc: psycopg.Connection, table: str) -> tuple[uuid.UUID, str, tuple[Any, ...]]:
+def _write(w: _World, svc: psycopg.Connection, table: str) -> tuple[uuid.UUID | None, str, tuple[Any, ...]]:
     """(the writer, its statement, the parameters) for `table`; the share tables are left by their recipient E, and
-    an event is marked seen (the one write a tenant has on it; the producers insert as service_role)."""
+    an event is marked seen (the one write a tenant has on it; the producers insert as service_role). An event's
+    trigger has no tenant write at all: writer None, the service role, as the producers add one (migration 785)."""
     a, nonce = w.a.acc, f"clock-{uuid.uuid4().hex[:10]}"
+    if table == "notification_dispatch_triggers":
+        return None, ("INSERT INTO notification_dispatch_triggers (dispatch_id, account_id, collection_id) "
+                      "VALUES (%s, %s, %s)"), (w.event, a, w.coll)
     if table == "notification_dispatches":
         return w.a.user, "UPDATE notification_dispatches SET seen_at = now() WHERE id = %s AND seen_at IS NULL", (w.event,)
     if table == "pipeline_shares":
@@ -207,7 +211,11 @@ def test_a_write_on_each_clocked_table_bumps_its_family_once(svc: psycopg.Connec
     family = CLOCKED_TABLES[table]
     sub, sql, params = _write(world, svc, table)
     with _watch(svc, _accounts(world)) as moved:
-        assert _as(sub, sql, params) == 1
+        if sub is None:
+            with svc.cursor() as cur:
+                cur.execute(sql, params)
+        else:
+            assert _as(sub, sql, params) == 1
     parties = [world.a.acc, world.e.acc] if family == "shares" else [world.a.acc]
     assert moved == {(acc, family): 1 for acc in parties}
 
@@ -219,11 +227,11 @@ def test_a_seen_event_a_new_event_and_a_retired_watchdog_each_bump_notifications
     edit share follows none of it (own-only), and a service-role bulk insert bumps the account once."""
     a = world.a
     with _watch(svc, _accounts(world)) as moved:
-        _one(svc, _EVENT + " RETURNING id", (world.watchdog, a.acc, "price_drop", world.props[13], "snap-1"))
+        event = _one(svc, _EVENT + " RETURNING id", (world.watchdog, a.acc, "price_drop", world.props[13], "snap-1"))
     assert moved == {(a.acc, "notifications"): 1}, "a producer's event"
     with _watch(svc, _accounts(world)) as moved:
-        assert _as(a.user, "UPDATE notification_dispatches SET seen_at = now() WHERE subscription_id = %s "
-                           "AND seen_at IS NULL AND change_kind = 'price_drop'", (world.watchdog,)) == 1
+        assert _as(a.user, "UPDATE notification_dispatches SET seen_at = now() WHERE id = %s "
+                           "AND seen_at IS NULL AND change_kind = 'price_drop'", (event,)) == 1
     assert moved == {(a.acc, "notifications"): 1}, "marked seen"
     with _watch(svc, _accounts(world)) as moved:
         with svc.cursor() as cur:
@@ -934,8 +942,8 @@ def test_the_board_bumps_read_finds_every_card_change_bumped_and_bites_on_an_unb
                         "VALUES (%s, %s, %s, 'operator')", (a, world.props[10], world.entry))
     out = plat.check_curation_sync(svc, THRESHOLDS)
     cells = {c["subject"]: c for c in out["details"]["cells"]}
-    # 15 clock triggers since migration 783 (the tips).
-    assert (out["status"], cells["triggers"]["value"], cells["board_bumps"]["value"]) == ("ok", 15, 0), out
+    # 16 clock triggers since migration 785 (an event's triggers).
+    assert (out["status"], cells["triggers"]["value"], cells["board_bumps"]["value"]) == ("ok", 16, 0), out
     assert cells["board_bumps"]["facts"]["events_24h"] >= 1
     conn = psycopg.connect(db_url())
     try:
