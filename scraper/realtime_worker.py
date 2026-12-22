@@ -2355,7 +2355,36 @@ def _autodedup_sync() -> dict[str, Any]:
         rss_after_trim_mb = _return_memory()
         _AUTODEDUP_PASS_LOCK.release()
     last.update(rss_at_start_mb=rss_at_start_mb, rss_after_trim_mb=rss_after_trim_mb)
+    # Not an idle tick: at a 60 s cadence those are ~1,440 rows a day that say nothing.
+    if last.get("ran") and (last.get("claimed") or last.get("aborted") or last.get("merged")):
+        _autodedup_history(last)
     return last
+
+
+_AUTODEDUP_HISTORY_SQL = """
+    INSERT INTO autodedup.rt_pass_history (seconds, aborted, claimed, pairs_to_decide, details)
+    VALUES (%(seconds)s, %(aborted)s, %(claimed)s, %(pairs_to_decide)s, %(details)s)
+"""
+
+
+def _autodedup_history(last: dict[str, Any]) -> None:
+    """The heartbeat's `last` of a pass that ran, appended (migration 789, E1006): the heartbeat
+    is latest-wins, so the pass before it is otherwise gone. On a connection of its own, after
+    the pass's is closed, and never a failed pass: a missing table or a refused connection is
+    one warning and the lane goes on."""
+    try:
+        conn = db.connect(attempts=1, connect_timeout=AUTODEDUP_RESCUE_CONNECT_TIMEOUT_SECONDS)
+        try:
+            with conn.cursor() as cur:
+                cur.execute(_AUTODEDUP_HISTORY_SQL, {
+                    "seconds": last["seconds"], "aborted": last.get("aborted"),
+                    "claimed": last["claimed"], "pairs_to_decide": last.get("pairs_to_decide"),
+                    "details": Jsonb(last)})
+        finally:
+            with contextlib.suppress(Exception):
+                conn.close()
+    except Exception as exc:  # noqa: BLE001 — observability: never a failed pass
+        LOG.warning("AUTODEDUP: the pass was not written to rt_pass_history: %s", exc)
 
 
 def _autodedup_run(started: float) -> dict[str, Any]:
