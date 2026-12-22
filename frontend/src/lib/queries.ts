@@ -1360,12 +1360,6 @@ export const fetchImagesForListingIds = async (
   return out;
 };
 
-/* W4: the ONE-cover-per-listing read (the card grid's 48px thumbnail),
- * against listing_cover_public — a server-side DISTINCT ON, not
- * fetchImagesForListingIds(ids, 1)'s fetch-every-image-then-discard.
- * Measured live: 44 real listing ids went from 901 image rows / 901
- * correlated CLIP-tag lookups / 3,995 buffers to 44 rows / 44 lookups / 788
- * buffers — the row count now equals what the card grid actually renders. */
 /* Each board card's ads, for its broker line (MS7): one batched read over the
  * cards' properties, keyed on property_id, each property's ads oldest first —
  * the order the property page lists them in. */
