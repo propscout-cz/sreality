@@ -574,7 +574,9 @@ lane_budget_s=HEALTH_PASS_BUDGET_SECONDS)`, never a copy.
   min, counted from the later of the last pass and the worker's boot, a pass in flight or failing
   for 10 min).
 
-**The heartbeat row (Health dashboard wave 3).** `worker_heartbeats.details` holds one object per
+**The heartbeat row (Health dashboard wave 3).** It is latest-wins; the autodedup lane alone also
+appends its `last` of every pass that ran to `autodedup.rt_pass_history` (mig 789, E1006; ephemeral,
+rows over 30 d safe to delete). `worker_heartbeats.details` holds one object per
 name in `LANES` (the module constant `_amain` registers its lanes from, and asserts) from boot.
 Per lane: `interval_s` (written on EVERY wake, the idle one included, so `interval <= 0` reads off
 rather than absent; null until the lane first wakes in this process, because the boot seed does

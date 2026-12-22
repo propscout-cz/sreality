@@ -288,9 +288,9 @@ def test_the_lane_hands_the_engine_its_connection_and_nothing_else(
         "this process's own holder is never older than its boot")
     assert rw._AUTODEDUP_HOLDER is None and rw._AUTODEDUP_CONN is None, "cleared after"
     seen["kwargs"]["fresh_conn"]()
-    assert connects == [{}, {"attempts": 1,
-                             "connect_timeout": rw.AUTODEDUP_RESCUE_CONNECT_TIMEOUT_SECONDS}]
-    assert conn.executed == [RT_STORE_PRESENT_SQL]
+    bounded = {"attempts": 1, "connect_timeout": rw.AUTODEDUP_RESCUE_CONNECT_TIMEOUT_SECONDS}
+    assert connects == [{}, bounded, bounded], "the pass's, the history row's (E1006), the rescue"
+    assert conn.executed == [RT_STORE_PRESENT_SQL, rw._AUTODEDUP_HISTORY_SQL]
     assert conn.closed
     assert last == {
         "feeds_24h": {"new": 9, "changed": 3}, "feeds_24h_passes": 1, "feeds_24h_hours": 0.0,
@@ -492,6 +492,72 @@ def test_an_aborted_pass_ran_but_counts_as_an_error(monkeypatch: pytest.MonkeyPa
 
     assert last["ran"] is True and last["errors"] == 1
     assert last["aborted"].startswith("max_pairs")
+
+
+def _history(monkeypatch: pytest.MonkeyPatch, fail: bool = False) -> list[tuple[str, Any]]:
+    """Every statement any connection of the tick executed, with its parameters."""
+    seen: list[tuple[str, Any]] = []
+
+    class Conn(_Conn):
+        def cursor(self) -> Any:
+            cur = _Cur(self)
+            real = cur.execute
+
+            def execute(sql: str, params: Any = None) -> None:
+                if fail and "rt_pass_history" in sql:
+                    raise RuntimeError('relation "autodedup.rt_pass_history" does not exist')
+                seen.append((sql, params))
+                real(sql, params)
+
+            cur.execute = execute  # type: ignore[method-assign]
+            return cur
+
+    monkeypatch.setattr(rw.db, "connect", lambda *a, **k: Conn())
+    return seen
+
+
+@pytest.mark.parametrize("aborted", ["", "deadline", "pair_budget"])
+def test_a_pass_that_ran_is_one_row_of_the_pass_history(monkeypatch: pytest.MonkeyPatch,
+                                                        aborted: str) -> None:
+    # E1006: the heartbeat is latest-wins, so each pass that ran (committed, refused, cut by
+    # its deadline) is appended as it ends, with the heartbeat's own `last` as the row.
+    seen = _history(monkeypatch)
+    _settings(monkeypatch)
+    _stub_engine(monkeypatch, _summary(aborted=aborted))
+
+    last = rw._autodedup_sync()
+
+    rows = [params for sql, params in seen if "rt_pass_history" in sql]
+    assert len(rows) == 1
+    assert rows[0]["claimed"] == 12 and rows[0]["pairs_to_decide"] == 21
+    assert rows[0]["aborted"] == (aborted or None) and rows[0]["seconds"] == last["seconds"]
+    assert rows[0]["details"].obj == last and "rss_after_trim_mb" in last, "the whole `last`"
+
+
+@pytest.mark.parametrize("result", [{"skipped": "leased"}, SystemExit("storage budget")])
+def test_a_tick_that_ran_no_pass_writes_no_history(monkeypatch: pytest.MonkeyPatch,
+                                                   result: Any) -> None:
+    seen = _history(monkeypatch)
+    _settings(monkeypatch)
+    _stub_engine(monkeypatch, result)
+
+    rw._autodedup_sync()
+
+    assert not [sql for sql, _ in seen if "rt_pass_history" in sql]
+
+
+def test_a_history_that_cannot_be_written_never_fails_the_pass(
+        monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture) -> None:
+    # Before migration 789 is applied, or on a refused connection: one warning, the pass stands.
+    _history(monkeypatch, fail=True)
+    _settings(monkeypatch)
+    _stub_engine(monkeypatch, _summary())
+
+    with caplog.at_level("WARNING"):
+        last = rw._autodedup_sync()
+
+    assert last["ran"] is True and last["errors"] == 0
+    assert "rt_pass_history" in caplog.text
 
 
 @pytest.mark.parametrize("counts, aborted, expected", [
