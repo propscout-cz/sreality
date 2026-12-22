@@ -651,17 +651,24 @@ def resolve_unit_name(
 
 
 # An open unit the staged CSVs no longer list: ČÚZK abolished it (#2772). Left open it stays in
-# the gazetteer and in every count of a town's open units for ever.
+# the gazetteer and in every count of a town's open units for ever. The units phase only COUNTS
+# them (`refuse_mass_unit_retire`); `close_units_gone` closes them after the pointer swap, so no
+# reader loses a code while the previous version is still the served one.
 _UNIT_GONE = (
     "u.valid_to IS NULL AND u.valid_from < %(d)s AND NOT EXISTS ("
     "SELECT 1 FROM {units} s WHERE s.level = u.level::text AND s.code = u.code)"
 )
 
+# A real month abolishes a handful of units; a cut or partial CSV loses a level's worth. The floor
+# keeps one abolished městská část or okres (0.5 % of 142 or of 77 is under one) from stopping
+# every later load until a code change.
+MAX_UNIT_RETIRE_FLOOR = 3
+
 
 def refuse_mass_unit_retire(conn: psycopg.Connection, stage: Staging, version_id: int,
                             source_date: datetime.date) -> None:
-    """Abort before the mirror moves when a level would lose more than `MAX_RETIRE_FRACTION` of
-    its open units: that is a broken or partial CSV, never ČÚZK's month."""
+    """Abort before the mirror moves when a level would lose more of its open units than
+    `MAX_UNIT_RETIRE_FLOOR` and `MAX_RETIRE_FRACTION` both allow."""
     gone = _UNIT_GONE.format(units=stage.units)
     with conn.cursor() as cur:
         cur.execute(
@@ -675,38 +682,53 @@ def refuse_mass_unit_retire(conn: psycopg.Connection, stage: Staging, version_id
             {"d": source_date, "levels": list(LEVEL_ORDER)},
         )
         counts = cur.fetchall() or []
-    over = {level: {"gone": int(lost), "live": int(live)}
-            for level, lost, live in counts if lost > live * MAX_RETIRE_FRACTION}
+    over = {level: {"gone": int(lost), "live": int(live)} for level, lost, live in counts
+            if lost > max(MAX_UNIT_RETIRE_FLOOR, live * MAX_RETIRE_FRACTION)}
     if over:
         loader_db.abort(
             conn, version_id,
             reason="unit_retire_fraction",
             detail={
                 "assertion": "units_absent_from_baseline",
-                "expected": f"<= {MAX_RETIRE_FRACTION:.3%} of a level's open units",
+                "expected": f"<= {MAX_UNIT_RETIRE_FLOOR} or {MAX_RETIRE_FRACTION:.3%} "
+                            "of a level's open units",
                 "actual": over,
                 "staging": stage.units,
             },
         )
 
 
+# Every unit the version's CSVs list carries `last_version_id` = the version (`upsert_units`), so an
+# open row of a loaded level left behind it is one the CSVs dropped. `last_version_id` stays the
+# last version that held it.
+_CLOSE_GONE_UNITS_SQL = """
+UPDATE ruian_admin_units u
+   SET valid_to = v.source_date
+  FROM registry_versions v
+ WHERE v.id = %(v)s AND u.level::text = ANY(%(levels)s)
+   AND u.valid_to IS NULL AND u.last_version_id < v.id AND u.valid_from < v.source_date
+RETURNING u.level::text, u.code
+"""
+
+
+def close_units_gone(conn: psycopg.Connection, version_id: int) -> list[tuple[str, int]]:
+    with conn.cursor() as cur:
+        cur.execute(_CLOSE_GONE_UNITS_SQL, {"v": version_id, "levels": list(LEVEL_ORDER)})
+        closed = sorted((str(level), int(code)) for level, code in cur.fetchall() or [])
+    for level, code in closed:
+        LOG.warning("RUIAN %s %s left the CSVs and is closed", level, code)
+    return closed
+
+
 def upsert_units(conn: psycopg.Connection, stage: Staging, version_id: int,
                  source_date: datetime.date) -> None:
-    """SCD-2 per level: close a row the CSVs no longer list or whose real name or parent
-    changed, open the replacement, and touch `last_version_id` on everything still present."""
+    """SCD-2 per level: close a row whose real name or parent changed, open the replacement,
+    and touch `last_version_id` on everything still present."""
     refuse_mass_unit_retire(conn, stage, version_id, source_date)
     params = {"v": version_id, "d": source_date}
     for level in LEVEL_ORDER:
         prefix = LABEL_PREFIX[level]
         with conn.cursor() as cur, conn.transaction():
-            cur.execute(
-                f"""
-                UPDATE ruian_admin_units u
-                   SET valid_to = %(d)s, last_version_id = %(v)s
-                 WHERE u.level::text = %(lvl)s AND {_UNIT_GONE.format(units=stage.units)}
-                """,
-                {**params, "lvl": level},
-            )
             cur.execute(
                 f"""
                 UPDATE ruian_admin_units u
@@ -1181,12 +1203,14 @@ def restore_artifacts(
 
 def finish(conn: psycopg.Connection, version_id: int, *, keep_staging: bool) -> None:
     """The steps after the pointer swap, redone by a re-dispatch of a current vintage:
-    drop the staging relations first, so a failing step cannot strand them, land the
+    drop the staging relations first, so a failing step cannot strand them, close the
+    units the vintage's CSVs dropped, land the
     městská část → quarter pairs (own place search answers no shortcut until they do),
     then rebuild MF's rent cells and own place search's fly-to points. A failing step
     skips every one after it; a re-dispatch heals them all."""
     if not keep_staging:
         drop_staging(conn, Staging.for_version(version_id))
+    close_units_gone(conn, version_id)
     write_momc_quarters(conn, version_id)
     refresh_rent_map_cells(conn)
     refresh_place_facts(conn)

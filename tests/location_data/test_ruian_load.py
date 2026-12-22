@@ -198,8 +198,7 @@ def test_the_staged_placeholder_flag_is_a_column_the_scd2_predicate_reads():
     conn = _FakeConn()
     ruian_load.upsert_units(conn, ruian_load.Staging.for_version(1), 1,
                             datetime.date(2026, 7, 31))
-    closes = [sql for sql, _ in conn.executed
-              if sql.startswith("UPDATE ruian_admin_units u SET valid_to") and " s LEFT JOIN " in sql]
+    closes = [sql for sql, _ in conn.executed if sql.startswith("UPDATE ruian_admin_units u SET valid_to")]
     inserts = [sql for sql, _ in conn.executed if sql.startswith("INSERT INTO ruian_admin_units")]
     assert len(closes) == len(ruian_load.LEVEL_ORDER)
     assert len(inserts) == len(ruian_load.LEVEL_ORDER)
@@ -208,33 +207,45 @@ def test_the_staged_placeholder_flag_is_a_column_the_scd2_predicate_reads():
     assert all("coalesce(prev.name, s.name)" in sql for sql in inserts)
 
 
-def test_a_unit_the_csvs_no_longer_list_is_closed_before_the_changed_ones():
+def test_the_units_phase_counts_the_units_the_csvs_dropped_and_closes_none():
     conn = _FakeConn()
     stage = ruian_load.Staging.for_version(7)
     ruian_load.upsert_units(conn, stage, 7, datetime.date(2026, 7, 31))
     gone = " ".join(ruian_load._UNIT_GONE.format(units=stage.units).split())
-    assert "NOT EXISTS" in gone and "u.valid_to IS NULL" in gone and stage.units in gone
     statements = [sql for sql, _ in conn.executed]
     assert gone in statements[0] and statements[0].startswith("SELECT u.level::text")
-    per_level = statements[1:]
-    assert len(per_level) == 4 * len(ruian_load.LEVEL_ORDER)
-    for first in per_level[::4]:
-        assert first.startswith("UPDATE ruian_admin_units u SET valid_to") and gone in first
+    assert len(statements) == 1 + 3 * len(ruian_load.LEVEL_ORDER)
+    assert not any(gone in sql for sql in statements[1:])
 
 
-def test_a_level_that_would_lose_too_many_units_stops_the_load_before_any_write():
-    counts = [("katastralni_uzemi", 66, 13_000), ("obec", 0, 6_258)]
-    conn = _FakeConn([("SELECT u.level::text", counts)])
-    with pytest.raises(loader_db.LoadAborted) as caught:
-        ruian_load.upsert_units(conn, ruian_load.Staging.for_version(7), 7,
-                                datetime.date(2026, 7, 31))
-    assert "unit_retire_fraction" in str(caught.value)
+@pytest.mark.parametrize(("lost", "live", "aborts"), [
+    (66, 13_000, True), (65, 13_000, False),
+    (4, 142, True), (3, 142, False), (1, 77, False), (1, 1, False),
+])
+def test_a_level_that_would_lose_too_many_units_stops_the_load_before_any_write(lost, live, aborts):
+    conn = _FakeConn([("SELECT u.level::text", [("katastralni_uzemi", lost, live), ("obec", 0, 6_258)])])
+    args = (conn, ruian_load.Staging.for_version(7), 7, datetime.date(2026, 7, 31))
+    if not aborts:
+        ruian_load.upsert_units(*args)
+        assert any(sql.startswith("UPDATE ruian_admin_units") for sql, _ in conn.executed)
+        return
+    with pytest.raises(loader_db.LoadAborted, match="unit_retire_fraction"):
+        ruian_load.upsert_units(*args)
     assert not any(sql.startswith(("UPDATE ruian_admin_units", "INSERT INTO ruian_admin_units"))
                    for sql, _ in conn.executed)
 
-    few = _FakeConn([("SELECT u.level::text", [("katastralni_uzemi", 65, 13_000)])])
-    ruian_load.upsert_units(few, ruian_load.Staging.for_version(7), 7, datetime.date(2026, 7, 31))
-    assert any(sql.startswith("UPDATE ruian_admin_units") for sql, _ in few.executed)
+
+def test_the_dropped_units_are_closed_only_after_the_pointer_swap():
+    conn = _FakeConn([("UPDATE ruian_admin_units u SET valid_to = v.source_date",
+                       [("katastralni_uzemi", 798762)])])
+    assert ruian_load.close_units_gone(conn, 7) == [("katastralni_uzemi", 798762)]
+    sql, params = conn.executed[0]
+    assert "u.last_version_id < v.id" in sql and "u.valid_to IS NULL" in sql
+    assert params == {"v": 7, "levels": list(ruian_load.LEVEL_ORDER)}
+    finish = inspect.getsource(ruian_load.finish)
+    assert finish.index("drop_staging(") < finish.index("close_units_gone(conn, version_id)") \
+        < finish.index("write_momc_quarters(conn")
+    assert "close_units_gone" not in inspect.getsource(ruian_load.upsert_units)
 
 
 def test_a_boundary_name_upgrade_survives_the_next_identical_baseline():

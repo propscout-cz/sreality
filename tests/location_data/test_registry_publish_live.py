@@ -198,19 +198,22 @@ def test_a_unit_that_left_the_csvs_is_closed_and_a_broken_csv_closes_nothing(con
 
     _stage_units(conn, half, "katastralni_uzemi", range(codes.start, abolished))
     ruian_load.upsert_units(conn, half, v2, V2_DATE)
+    assert _open_codes(conn, "katastralni_uzemi", codes) == set(codes)
+    members = {level: n for level, n, _sample in rb.missing_geometry(conn, v2)}
+    assert members == {"katastralni_uzemi": len(codes) - 1}
+
+    assert ruian_load.close_units_gone(conn, v1) == []
+    assert ruian_load.close_units_gone(conn, v2) == [("katastralni_uzemi", abolished)]
     assert _open_codes(conn, "katastralni_uzemi", codes) == set(codes) - {abolished}
     with conn.cursor() as cur:
         cur.execute(
             "SELECT valid_to, last_version_id FROM ruian_admin_units "
             "WHERE level = 'katastralni_uzemi' AND code = %s", (abolished,))
-        assert cur.fetchall() == [(V2_DATE, v2)]
-    members = {level: n for level, n, _sample in rb.missing_geometry(conn, v2)}
-    assert members == {"katastralni_uzemi": len(codes) - 1}
-
-    ruian_load.upsert_units(conn, half, v2, V2_DATE)
-    assert _open_codes(conn, "katastralni_uzemi", codes) == set(codes) - {abolished}
+        assert cur.fetchall() == [(V2_DATE, v1)]
+    assert ruian_load.close_units_gone(conn, v2) == []
 
     back = ruian_load.Staging.for_version(v3)
     _stage_units(conn, back, "katastralni_uzemi", codes)
     ruian_load.upsert_units(conn, back, v3, datetime.date(2026, 9, 30))
     assert _open_codes(conn, "katastralni_uzemi", codes) == set(codes)
+    assert ruian_load.close_units_gone(conn, v3) == []
