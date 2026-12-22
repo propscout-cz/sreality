@@ -102,7 +102,7 @@ The runner's own stop decides before the exit code.
 | Run | `outcome` | Next `due_at` |
 |---|---|---|
 | spawn failed (`exit_code` NULL) | `failed` | backoff |
-| stopped at `timeout_s`, whatever it exited | `timeout` | retry: backoff floored at `timeout_s` |
+| stopped at `timeout_s`, whatever it exited | `timeout` | retry: backoff floored at `timeout_s`; a walk: its next slot (#2766) |
 | exit 0 | `ok` | next slot |
 | exit 75 | `ok` | now + 60 s |
 | deploy stop, fence | `interrupted` | now (DB-heavy too) |
@@ -226,7 +226,9 @@ of a sibling on its resource seen since its clock started. The worst condition w
 - **One budget:** the argv is `scraper.<source>_main --index-only` with no `--max-seconds`; the runner's SIGTERM at
   `timeout_s` is the walk's deadline (`stop` → `portal.deadline_reached`). A deploy's SIGTERM ends it 143,
   `interrupted`, re-claimed at once and resumed inside its cycle (a cut group nominates nothing; only the fragment
-  that closes the cycle nominates orphans). A walk stopped at its own timeout is `timeout`, a Problem: W4 keeps each
+  that closes the cycle nominates orphans). A walk stopped at its own timeout is `timeout`, a Problem, and waits for
+  its next slot (`Job.slot_after_timeout`, #2766: a retry would open a fresh cycle, a second full walk inside the
+  cadence, on mmreality ~963 more proxied pages; a request by hand runs one sooner): W4 keeps each
   `walk_timeout_s` above the walk's p95 (7 days to 2026-11-25 on GitHub: web 3 s, maxima 40 s, bezrealitky 137 s;
   to 11-26 sreality 1,518 s, remax 525 s, mmreality 961 s, none near its old `--max-seconds`: 1,800, 2,100, 2,400 s).
 - **Exits:** 0 a walk, a partly failed one included (`errors` in `scrape_runs`); 1 when every category failed or an
@@ -237,7 +239,7 @@ of a sibling on its resource seen since its clock started. The worst condition w
   Egress moves from GitHub's rotating Azure addresses to Railway's, which the worker's drain (and, but for web, its
   probe) already uses on these portals. Of the six only mmreality is proxied (`USE_PROXY`, `PROXY_REQUIRED`): its
   walk rides the residential proxy as on GitHub (below), every 12 h, so its proxy traffic per day stays what GitHub's
-  throttled cron made it (~963 pages a walk, about 1,930 a day). A walk cut at its timeout retries after 1 h (#2766).
+  throttled cron made it (~963 pages a walk, about 1,930 a day).
 - **Run one now:** "Jobs: run now" with `walk_<source>`; args append (`--max-pages 2` on maxima, bezrealitky, remax or
   mmreality stops each category short of its end, so it nominates nothing). A walk writes its `scrape_runs` row (`run_type='index'`)
   as on GitHub, and the runner its `job_runs` row. Slots: `_walks()` spreads one cadence's walks evenly, so a new

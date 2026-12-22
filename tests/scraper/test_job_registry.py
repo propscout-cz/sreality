@@ -177,6 +177,12 @@ def walk_host_problems(entries: Sequence[Job], portals: dict[str, type]) -> list
     return problems
 
 
+def test_only_a_walk_waits_for_its_slot_after_a_timeout() -> None:
+    """#2766: a cut walk's retry is a second full walk inside the portal's cadence; every other job keeps its retry."""
+    assert {j.name for j in jobs.declared() if j.slot_after_timeout} == {
+        j.name for j in jobs.declared() if j.name.startswith(jobs.WALK_PREFIX)}
+
+
 def test_a_walks_host_is_the_cutoffs() -> None:
     assert walk_host_problems(jobs.declared(), _portal_classes()) == []
     hosts = {j.name: j.host for j in jobs.declared() if j.name.startswith(jobs.WALK_PREFIX)}

@@ -147,7 +147,7 @@ production.
 - **Retries**: an interrupted run (deploy, kill) is due again at once and is claimed by the new deployment
   within seconds; exit 75 ("more remains") re-dues after 60 s and replaces every self-chain and PAT; failed
   runs back off exponentially from 60 s, capped at the cadence and the next slot; a timeout retries on that
-  backoff floored at the job's own `timeout_s`; a lost run (lease expired) is re-run once, then backs off. A
+  backoff floored at the job's own `timeout_s` (a walk waits for its next slot instead, #2766); a lost run (lease expired) is re-run once, then backs off. A
   DB-heavy job's failure, timeout and lost retries wait for its own hour (the next day at most); its interrupted
   run is due at once like any other (#2024 R-a), and no DB-heavy job starts while another's run is open (#2027). A SIGKILL the runner did not send (likely the OOM killer) is
   `failed`, with the peak in its error. A pure request run never moves the schedule (its exit 75 only pulls it to
