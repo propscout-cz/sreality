@@ -154,3 +154,63 @@ def test_completeness_reports_members_without_both_rows_and_excuses_only_degener
         ("katastralni_uzemi", 3, [9_900_016, 9_900_017, 9_900_018]),
         ("obec", 1, [9_900_013]),
     ]
+
+
+def _stage_units(conn, stage, level: str, codes: range) -> None:
+    from location_data import ruian_load
+
+    ruian_load.create_staging(conn, stage)
+    with conn.cursor() as cur:
+        cur.execute(f"TRUNCATE {stage.units}")
+        cur.execute(
+            f"INSERT INTO {stage.units} (level, code, name, name_norm, is_placeholder) "
+            "SELECT %s, g, g::text, g::text, true FROM generate_series(%s, %s) g",
+            (level, codes.start, codes.stop - 1),
+        )
+
+
+def _open_codes(conn, level: str, codes: range) -> set[int]:
+    with conn.cursor() as cur:
+        cur.execute(
+            "SELECT code FROM ruian_admin_units WHERE level = %s::ruian_level "
+            "AND code >= %s AND code < %s AND valid_to IS NULL",
+            (level, codes.start, codes.stop),
+        )
+        return {int(code) for code, in cur.fetchall()}
+
+
+def test_a_unit_that_left_the_csvs_is_closed_and_a_broken_csv_closes_nothing(conn):
+    from location_data import ruian_load
+
+    v1 = _version(conn, "gone-v1", V1_DATE)
+    v2 = _version(conn, "gone-v2", V2_DATE)
+    v3 = _version(conn, "gone-v3", datetime.date(2026, 9, 30))
+    codes = range(9_920_000, 9_920_400)
+    for code in codes:
+        _unit(conn, "katastralni_uzemi", code, v1, v1)
+    abolished = codes[-1]
+
+    half = ruian_load.Staging.for_version(v2)
+    _stage_units(conn, half, "katastralni_uzemi", range(codes.start, codes.start + 200))
+    with pytest.raises(loader_db.LoadAborted, match="unit_retire_fraction"):
+        ruian_load.upsert_units(conn, half, v2, V2_DATE)
+    assert _open_codes(conn, "katastralni_uzemi", codes) == set(codes)
+
+    _stage_units(conn, half, "katastralni_uzemi", range(codes.start, abolished))
+    ruian_load.upsert_units(conn, half, v2, V2_DATE)
+    assert _open_codes(conn, "katastralni_uzemi", codes) == set(codes) - {abolished}
+    with conn.cursor() as cur:
+        cur.execute(
+            "SELECT valid_to, last_version_id FROM ruian_admin_units "
+            "WHERE level = 'katastralni_uzemi' AND code = %s", (abolished,))
+        assert cur.fetchall() == [(V2_DATE, v2)]
+    members = {level: n for level, n, _sample in rb.missing_geometry(conn, v2)}
+    assert members == {"katastralni_uzemi": len(codes) - 1}
+
+    ruian_load.upsert_units(conn, half, v2, V2_DATE)
+    assert _open_codes(conn, "katastralni_uzemi", codes) == set(codes) - {abolished}
+
+    back = ruian_load.Staging.for_version(v3)
+    _stage_units(conn, back, "katastralni_uzemi", codes)
+    ruian_load.upsert_units(conn, back, v3, datetime.date(2026, 9, 30))
+    assert _open_codes(conn, "katastralni_uzemi", codes) == set(codes)
