@@ -2355,7 +2355,8 @@ def _autodedup_sync() -> dict[str, Any]:
         rss_after_trim_mb = _return_memory()
         _AUTODEDUP_PASS_LOCK.release()
     last.update(rss_at_start_mb=rss_at_start_mb, rss_after_trim_mb=rss_after_trim_mb)
-    if last.get("ran"):
+    # Not an idle tick: at a 60 s cadence those are ~1,440 rows a day that say nothing.
+    if last.get("ran") and (last.get("claimed") or last.get("aborted") or last.get("merged")):
         _autodedup_history(last)
     return last
 

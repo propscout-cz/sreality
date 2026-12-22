@@ -534,7 +534,10 @@ def test_a_pass_that_ran_is_one_row_of_the_pass_history(monkeypatch: pytest.Monk
     assert rows[0]["details"].obj == last and "rss_after_trim_mb" in last, "the whole `last`"
 
 
-@pytest.mark.parametrize("result", [{"skipped": "leased"}, SystemExit("storage budget")])
+@pytest.mark.parametrize("result", [
+    {"skipped": "leased"}, SystemExit("storage budget"),
+    # an idle tick: the pass ran, claimed nothing and merged nothing
+    {"counts": {"claimed": 0}, "aborted": "", "reconcile": {"counts": {"applied": 0}}}])
 def test_a_tick_that_ran_no_pass_writes_no_history(monkeypatch: pytest.MonkeyPatch,
                                                    result: Any) -> None:
     seen = _history(monkeypatch)

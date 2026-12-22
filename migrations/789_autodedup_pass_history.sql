@@ -8,8 +8,8 @@
 --
 -- WHAT. The heartbeat's `last` of every pass that RAN, appended as it ends: committed, refused
 -- by the pair budget or cut by its deadline. Four values are lifted out of the JSON because they
--- are what a reader filters and sorts on. A skipped tick (leased, unseeded, a re-cut) and a
--- pass that raised write none.
+-- are what a reader filters and sorts on. An idle tick (nothing claimed, nothing merged), a
+-- skipped tick (leased, unseeded, a re-cut) and a pass that raised write none.
 --
 -- EPHEMERAL, as `listing_freshness_checks` is (CLAUDE.md rule 9): observability, not history.
 -- No auto-prune; a row older than 30 days is safe to delete. Size: ~4 KB a row, 60 to 300
