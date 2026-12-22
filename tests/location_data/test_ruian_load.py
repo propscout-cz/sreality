@@ -214,8 +214,19 @@ def test_the_units_phase_counts_the_units_the_csvs_dropped_and_closes_none():
     gone = " ".join(ruian_load._UNIT_GONE.format(units=stage.units).split())
     statements = [sql for sql, _ in conn.executed]
     assert gone in statements[0] and statements[0].startswith("SELECT u.level::text")
-    assert len(statements) == 1 + 3 * len(ruian_load.LEVEL_ORDER)
-    assert not any(gone in sql for sql in statements[1:])
+    assert gone in statements[1] and "autodedup_apply_scope" in statements[1] \
+        and "rt\\_scope:%" in statements[1]
+    assert len(statements) == 2 + 3 * len(ruian_load.LEVEL_ORDER)
+    assert not any(gone in sql for sql in statements[2:])
+
+
+def test_a_dropped_unit_a_dedup_scope_names_stops_the_load_before_any_write():
+    conn = _FakeConn([("WITH scoped AS", [("cast_obce", 490245)])])
+    with pytest.raises(loader_db.LoadAborted, match="unit_in_dedup_scope.*cast_obce:490245"):
+        ruian_load.upsert_units(conn, ruian_load.Staging.for_version(7), 7,
+                                datetime.date(2026, 7, 31))
+    assert not any(sql.startswith(("UPDATE ruian_admin_units", "INSERT INTO ruian_admin_units"))
+                   for sql, _ in conn.executed)
 
 
 @pytest.mark.parametrize(("lost", "live", "aborts"), [
@@ -223,7 +234,7 @@ def test_the_units_phase_counts_the_units_the_csvs_dropped_and_closes_none():
     (4, 142, True), (3, 142, False), (1, 77, False), (1, 1, False),
 ])
 def test_a_level_that_would_lose_too_many_units_stops_the_load_before_any_write(lost, live, aborts):
-    conn = _FakeConn([("SELECT u.level::text", [("katastralni_uzemi", lost, live), ("obec", 0, 6_258)])])
+    conn = _FakeConn([("count(*) FILTER", [("katastralni_uzemi", lost, live), ("obec", 0, 6_258)])])
     args = (conn, ruian_load.Staging.for_version(7), 7, datetime.date(2026, 7, 31))
     if not aborts:
         ruian_load.upsert_units(*args)

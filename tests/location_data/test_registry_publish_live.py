@@ -197,6 +197,26 @@ def test_a_unit_that_left_the_csvs_is_closed_and_a_broken_csv_closes_nothing(con
     assert _open_codes(conn, "katastralni_uzemi", codes) == set(codes)
 
     _stage_units(conn, half, "katastralni_uzemi", range(codes.start, abolished))
+    quarter, town = _unit(conn, "cast_obce", 9_930_001, v1, v1), _unit(conn, "obec", 9_930_002, v1, v1)
+    assert quarter and town
+    with conn.cursor() as cur:
+        cur.execute("SAVEPOINT scopes")
+        cur.execute(
+            "INSERT INTO app_settings (key, value) VALUES ('autodedup_apply_scope', %s::jsonb) "
+            "ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value",
+            ('{"blocks": ["quarter:9930001", "town:1", "nonsense"]}',))
+        cur.execute(
+            "INSERT INTO autodedup.settings (key, value) VALUES ('rt_scope:rt', %s::jsonb) "
+            "ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value",
+            ('[{"code": 9930002, "grain": "obec"}, {"code": 3201, "grain": "okres"}]',))
+    with pytest.raises(loader_db.LoadAborted,
+                       match=r"unit_in_dedup_scope.*cast_obce:9930001.*obec:9930002"):
+        ruian_load.upsert_units(conn, half, v2, V2_DATE)
+    assert _open_codes(conn, "katastralni_uzemi", codes) == set(codes)
+    with conn.cursor() as cur:
+        cur.execute("ROLLBACK TO SAVEPOINT scopes")
+        cur.execute("UPDATE ruian_admin_units SET valid_to = %s WHERE code IN (9930001, 9930002)",
+                    (V1_DATE + datetime.timedelta(days=1),))
     ruian_load.upsert_units(conn, half, v2, V2_DATE)
     assert _open_codes(conn, "katastralni_uzemi", codes) == set(codes)
     members = {level: n for level, n, _sample in rb.missing_geometry(conn, v2)}

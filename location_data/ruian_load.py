@@ -665,10 +665,37 @@ _UNIT_GONE = (
 MAX_UNIT_RETIRE_FLOOR = 3
 
 
+# The dedup engine reads each block of its scope through that unit's OPEN row and stops every pass
+# on a block the registry cannot place (`RT_SCOPE_PARENT_OBEC_SQL`). So a dropped unit that a
+# live scope still names stops THIS load before the mirror moves: the scope is corrected first,
+# and the next load closes the unit. Both scope rows spell a block as level and code.
+_GONE_UNITS_IN_SCOPE_SQL = """
+WITH scoped AS (
+  SELECT CASE split_part(b, ':', 1) WHEN 'town' THEN 'obec' WHEN 'quarter' THEN 'cast_obce'
+                                    ELSE 'okres' END AS level,
+         split_part(b, ':', 2)::bigint AS code
+    FROM app_settings a, jsonb_array_elements_text(a.value -> 'blocks') b
+   WHERE a.key = 'autodedup_apply_scope' AND jsonb_typeof(a.value -> 'blocks') = 'array'
+     AND b ~ '^(town|quarter|district):[0-9]+$'
+  UNION
+  SELECT e ->> 'grain', (e ->> 'code')::bigint
+    FROM autodedup.settings r, jsonb_array_elements(r.value) e
+   WHERE r.key LIKE 'rt\_scope:%%' AND jsonb_typeof(r.value) = 'array'
+     AND e ->> 'code' ~ '^[0-9]+$'
+)
+SELECT u.level::text, u.code
+  FROM ruian_admin_units u
+  JOIN scoped c ON c.level = u.level::text AND c.code = u.code
+ WHERE u.level::text = ANY(%(levels)s) AND {gone}
+ ORDER BY 1, 2
+"""
+
+
 def refuse_mass_unit_retire(conn: psycopg.Connection, stage: Staging, version_id: int,
                             source_date: datetime.date) -> None:
     """Abort before the mirror moves when a level would lose more of its open units than
-    `MAX_UNIT_RETIRE_FLOOR` and `MAX_RETIRE_FRACTION` both allow."""
+    `MAX_UNIT_RETIRE_FLOOR` and `MAX_RETIRE_FRACTION` both allow, or when a unit the CSVs
+    dropped is still a block of a dedup scope."""
     gone = _UNIT_GONE.format(units=stage.units)
     with conn.cursor() as cur:
         cur.execute(
@@ -693,6 +720,21 @@ def refuse_mass_unit_retire(conn: psycopg.Connection, stage: Staging, version_id
                 "expected": f"<= {MAX_UNIT_RETIRE_FLOOR} or {MAX_RETIRE_FRACTION:.3%} "
                             "of a level's open units",
                 "actual": over,
+                "staging": stage.units,
+            },
+        )
+    with conn.cursor() as cur:
+        cur.execute(_GONE_UNITS_IN_SCOPE_SQL.format(gone=gone),
+                    {"d": source_date, "levels": list(LEVEL_ORDER)})
+        scoped = [f"{level}:{code}" for level, code in cur.fetchall() or []]
+    if scoped:
+        loader_db.abort(
+            conn, version_id,
+            reason="unit_in_dedup_scope",
+            detail={
+                "assertion": "dropped_units_outside_dedup_scope",
+                "expected": "no unit the CSVs dropped is a block of autodedup_apply_scope or rt_scope",
+                "actual": scoped,
                 "staging": stage.units,
             },
         )
