@@ -22,8 +22,8 @@ from tests._live_property import (
     OP,
     REQUIRED_DB,
     _account,
-    _caught,
     _advert,
+    _alert,
     _collection,
     _property,
     _recompute,
@@ -314,22 +314,6 @@ def test_artifact_links_keep_the_survivors_per_account_and_stay_through_a_detach
 # --- notification dispatches ------------------------------------------------------------
 
 
-def _dispatch(cur: Any, coll: int, pid: int, listing_id: int, kind: str, *,
-              event_ref: str | None = None, price: int | None = None,
-              prev: int | None = None) -> uuid.UUID:
-    """A collection_monitor event, columns as the producer writes them (api/notifications.py)."""
-    cur.execute(
-        "INSERT INTO notification_dispatches "
-        "  (source_kind, collection_id, property_id, listing_id, change_kind, "
-        "   trigger_price_czk, prev_price_czk, event_ref) "
-        "VALUES ('collection_monitor', %s, %s, %s, %s, %s, %s, %s) RETURNING id",
-        (coll, pid, listing_id, kind, price, prev, event_ref),
-    )
-    dispatch = cur.fetchone()[0]
-    _caught(cur)
-    return dispatch
-
-
 def _seed_dispatches(cur: Any, accounts: tuple[uuid.UUID, uuid.UUID]) -> dict[str, Any]:
     """A's collection alerted 'new' on S and on R, a price drop on R and 'inactive' on each at
     its own epoch; B's 'new' on R only."""
@@ -337,15 +321,19 @@ def _seed_dispatches(cur: Any, accounts: tuple[uuid.UUID, uuid.UUID]) -> dict[st
     s, r, s_advert, r_advert = _pair(cur)
     ca, cb = _collection(cur, a), _collection(cur, b)
     drop = _snapshot(cur, r_advert, 4_900_000, 1)
+
+    def told(acc: uuid.UUID, coll: int, pid: int, advert: int, kind: str, **facts: Any) -> uuid.UUID:
+        return _alert(cur, acc, kind, collection=coll, property_id=pid, listing_id=advert, **facts)
+
     return {
         "s": s, "r": r, "advert": r_advert, "colls": [ca, cb],
-        "s_new": _dispatch(cur, ca, s, s_advert, "new"),
-        "r_new": _dispatch(cur, ca, r, r_advert, "new"),
-        "r_drop": _dispatch(cur, ca, r, r_advert, "price_drop", event_ref=str(drop),
-                            price=4_900_000, prev=5_000_000),
-        "s_gone": _dispatch(cur, ca, s, s_advert, "inactive", event_ref="1760000500"),
-        "r_gone": _dispatch(cur, ca, r, r_advert, "inactive", event_ref="1760000100"),
-        "b_new": _dispatch(cur, cb, r, r_advert, "new"),
+        "s_new": told(a, ca, s, s_advert, "new"),
+        "r_new": told(a, ca, r, r_advert, "new"),
+        "r_drop": told(a, ca, r, r_advert, "price_drop", event_ref=str(drop),
+                       trigger_price_czk=4_900_000, prev_price_czk=5_000_000),
+        "s_gone": told(a, ca, s, s_advert, "inactive", event_ref="1760000500"),
+        "r_gone": told(a, ca, r, r_advert, "inactive", event_ref="1760000100"),
+        "b_new": told(b, cb, r, r_advert, "new"),
     }
 
 
@@ -402,24 +390,23 @@ def test_a_second_new_after_two_fresh_properties_merge_never_fires(cur, accounts
         subs.append(cur.fetchone()[0])
     once, both = subs
     s, r, s_advert, r_advert = _pair(cur)
-    new = ("INSERT INTO notification_dispatches "
-           "  (subscription_id, source_kind, property_id, listing_id, change_kind, event_ref) "
-           "VALUES (%s, 'watchdog', %s, %s, 'new', 'pass-1') " + ON_EVENT_CONFLICT + " RETURNING id")
+    new = ("INSERT INTO notification_dispatches (account_id, property_id, listing_id, change_kind, event_ref) "
+           "VALUES (%s, %s, %s, 'new', 'pass-1') " + ON_EVENT_CONFLICT + " RETURNING id")
     caught = ("INSERT INTO notification_dispatch_triggers (dispatch_id, account_id, subscription_id) "
               "VALUES (%s, %s, %s)")
     rows = {}
-    for sub, pid, advert in ((once, r, r_advert), (both, s, s_advert)):
-        cur.execute(new, (sub, pid, advert))
+    for pid, advert in ((r, r_advert), (s, s_advert)):
+        cur.execute(new, (a, pid, advert))
         told = cur.fetchone()
         _require(told is not None, "a seed 'new' did not land")
         rows[pid] = told[0]
-    cur.execute(new, (both, r, r_advert))
+    cur.execute(new, (a, r, r_advert))
     assert cur.fetchone() is None, "a second watchdog wrote the pass's New match on R again"
     for pid, sub in ((r, once), (r, both), (s, both)):
         cur.execute(caught, (rows[pid], a, sub))
 
     _merged(cur, s, r)
-    cur.execute(new, (once, s, s_advert))
+    cur.execute(new, (a, s, s_advert))
     assert cur.fetchone() is None, "the survivor's 'new' was told a second time"
     cur.execute("SELECT d.id, d.duplicate_of, " + VISIBLE_SQL + ", "
                 "  (SELECT array_agg(t.subscription_id ORDER BY t.subscription_id) "

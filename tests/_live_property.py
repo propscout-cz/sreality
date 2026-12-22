@@ -1,5 +1,5 @@
 """Shared setup for the live property-identity tests: the `REQUIRED_DB` guard, `db_url()`, and seed
-helpers for properties, adverts, accounts and the operator's property-anchored state. Every seed lands
+helpers for properties, adverts, accounts, notifications and the operator's property-anchored state. Every seed lands
 inside the test's transaction (the rollback-always `cur` fixture in tests/conftest.py) and rolls back;
 only `signups` commits, and deletes what it made."""
 
@@ -157,12 +157,17 @@ def signups(svc: Any, prefix: str, *keys: str) -> Iterator[dict[str, Any]]:
             cur.execute("DELETE FROM auth.users WHERE id = ANY(%s)", (list(users.values()),))
 
 
-def _caught(cur: Any) -> None:
-    """Every alert a test wrote by hand gets its trigger row, as the producers write one (migration 785's backfill)."""
-    cur.execute(
-        "INSERT INTO notification_dispatch_triggers (dispatch_id, account_id, subscription_id, collection_id, "
-        "  created_at) "
-        "SELECT coalesce(d.duplicate_of, d.id), d.account_id, d.subscription_id, "
-        "  CASE WHEN d.source_kind = 'collection_monitor' THEN d.collection_id END, d.dispatched_at "
-        "FROM notification_dispatches d WHERE d.source_kind IN ('watchdog', 'collection_monitor') "
-        "ON CONFLICT (dispatch_id, subscription_id, collection_id) DO NOTHING")
+def _alert(cur: Any, account: Any, kind: str, *, watchdog: Any = None, collection: int | None = None,
+           ago: str = "0", **facts: Any) -> Any:
+    """An event told to `account` `ago` (an interval) before now(), `facts` its other notification_dispatches columns,
+    with the trigger row of the `watchdog` or `collection` that caught it, stamped at the event's time (migration 785);
+    a share names neither. Returns the event's id."""
+    row = {"account_id": account, "change_kind": kind, **facts}
+    cur.execute(f"INSERT INTO notification_dispatches ({', '.join(row)}, dispatched_at) "
+                f"VALUES ({', '.join(['%s'] * len(row))}, now() - %s::interval) RETURNING id", [*row.values(), ago])
+    event = cur.fetchone()[0]
+    if watchdog is not None or collection is not None:
+        cur.execute("INSERT INTO notification_dispatch_triggers (dispatch_id, account_id, subscription_id, "
+                    "  collection_id, created_at) SELECT id, account_id, %s::uuid, %s::bigint, dispatched_at "
+                    "FROM notification_dispatches WHERE id = %s", (watchdog, collection, event))
+    return event

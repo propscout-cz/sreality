@@ -23,7 +23,7 @@ import pytest
 
 from tests._admin_gate_registry import ADMIN_ONLY_RELATIONS, UNGATED, live_allowlist
 from tests._admin_gate_shape import gate_is_sound
-from tests._live_property import signups
+from tests._live_property import _alert, signups
 from tests._tenant_registry import BROWSER_WRITE_COLUMNS, TENANT_TABLES
 from tests._tenant_scope import scoped
 
@@ -1172,15 +1172,15 @@ def test_an_admin_reads_the_registry_view_as_the_caller(
                 assert cur.fetchone() == ("ok", "ok", True, [])
 
 
-# System alerts are no producer since migration 656 deleted their history (ruling R2 (b)): the
-# account trigger raises for any source but the three, so every dispatch is an account's own and a
-# reader, a platform admin included, sees and marks its own account's rows only (migration 651).
+# System alerts are no producer since migration 656 deleted their history (ruling R2 (b)): every
+# dispatch names its account (NOT NULL), so it is an account's own and a reader, a platform admin
+# included, sees and marks its own account's rows only (migration 651).
 @pytest.fixture(scope="module")
 def seeded_dispatches(
     svc: Any, tenants: dict[str, uuid.UUID],
 ) -> "Iterator[dict[str, Any]]":
-    """One collection_monitor dispatch of tenant A's and one of tenant B's, each stamped by the
-    dispatch trigger. Seeded as svc; each row goes with its collection."""
+    """One event of tenant A's and one of tenant B's, each caught by its own account's collection.
+    Seeded as svc; each row goes with its account."""
     nonce = uuid.uuid4().hex[:12]
     rows: dict[str, Any] = {}
     colls: list[int] = []
@@ -1192,13 +1192,7 @@ def seeded_dispatches(
             )
             coll = cur.fetchone()[0]
             colls.append(coll)
-            cur.execute(
-                "INSERT INTO notification_dispatches (source_kind, collection_id, change_kind, event_ref) "
-                "VALUES ('collection_monitor', %s, 'inactive', %s) RETURNING id, account_id",
-                (coll, nonce),
-            )
-            rows[side], account = cur.fetchone()
-            assert account == tenants[f"{side}_acc"], "the trigger stamps the collection's account"
+            rows[side] = _alert(cur, tenants[f"{side}_acc"], "inactive", collection=coll, event_ref=nonce)
     try:
         yield {**rows, "event_ref": nonce}
     finally:
@@ -1208,16 +1202,15 @@ def seeded_dispatches(
 
 def test_no_producer_writes_a_system_alert(svc: Any) -> None:
     """Migration 656 removed the SYSTEM else-branch and 787 keeps it gone: a row whose account no producer gave
-    raises, whatever source it names, and is never filed under the system account; the CHECK names nine kinds.
-    RED by: restoring 641's SYSTEM stamp or 274's arm."""
+    is refused (NOT NULL) and is never filed under the system account; the CHECK names nine kinds.
+    RED by: restoring 641's SYSTEM stamp or 274's arm, or a default on account_id."""
     import psycopg
 
     with svc.transaction():
-        with pytest.raises(psycopg.errors.RaiseException, match="a notification needs its account"):
+        with pytest.raises(psycopg.errors.NotNullViolation, match='"account_id"'):
             with svc.transaction():
                 with svc.cursor() as cur:
-                    cur.execute("INSERT INTO notification_dispatches (source_kind, change_kind) "
-                                "VALUES ('system_health', 'new')")
+                    cur.execute("INSERT INTO notification_dispatches (change_kind) VALUES ('new')")
         with pytest.raises(psycopg.errors.CheckViolation, match="notification_dispatches_change_kind_ck"):
             with svc.transaction():
                 with svc.cursor() as cur:

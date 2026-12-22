@@ -823,7 +823,7 @@ def test_a_start_takes_the_slice_and_tells_only_what_was_published_after_it() ->
     assert params["category_type"] == "pronajem"
     assert params["district_codes_obec"] == [554782]
     assert "l.obec_id = ANY(%(district_codes_obec)s)" in sql
-    assert _TELLS_WATCHDOG in sql and f"AND d.duplicate_of IS NULL) {ON_EVENT_CONFLICT} RETURNING id" in sql
+    assert _TELLS_WATCHDOG in sql and f"FROM told t {ON_EVENT_CONFLICT} RETURNING id" in sql
     assert params["entry_ref"].isdigit(), "the pass's own second, one for every watchdog of the pass"
     assert conn.transactions == 2, "the forget, then one transaction per watchdog"
     executed = " ".join(statements)
@@ -2103,9 +2103,7 @@ def test_every_producer_writes_the_event_once_and_its_source_as_a_trigger() -> N
         columns = {c.strip() for c in head.split(",")}
         assert set(nf.EVENT_IDENTITY) - {"actor_account_id"} <= columns, sql
         assert "dedupe_key" not in sql and "trigger_snapshot_id" not in sql, sql
-        # An event an unmarked row already tells is not written again, whatever index knows it.
-        assert "FROM told t WHERE NOT EXISTS (SELECT 1 FROM notification_dispatches d WHERE d.account_id" in sql
-        assert f"AND d.actor_account_id IS NULL AND d.duplicate_of IS NULL) {nf.ON_EVENT_CONFLICT} RETURNING id, " in sql
+        assert f"FROM told t {nf.ON_EVENT_CONFLICT} RETURNING id, " in sql
         assert sql.count("INSERT INTO notification_dispatch_triggers (") == 1
         assert (f"SELECT e.id, e.dispatched_at FROM events e WHERE {same.format(x='e')} UNION ALL "
                 f"SELECT d.id, d.dispatched_at FROM notification_dispatches d WHERE {same.format(x='d')} "
@@ -2115,6 +2113,8 @@ def test_every_producer_writes_the_event_once_and_its_source_as_a_trigger() -> N
         assert sql.endswith("SELECT (SELECT count(*) FROM events)"), "it answers the events it wrote"
     share = " ".join(shares._INSERT_SHARE_DISPATCH_SQL.split())
     assert share.endswith(nf.ON_EVENT_CONFLICT) and "actor_account_id" in share and "event_ref" in share
+    assert nf.ON_EVENT_CONFLICT == ("ON CONFLICT (account_id, change_kind, property_id, event_ref, actor_account_id) "
+                                    "WHERE duplicate_of IS NULL DO NOTHING"), "786's index, named"
     assert "notification_dispatch_triggers" not in share, "a share has an actor, never a trigger"
 
 
@@ -2183,8 +2183,8 @@ def _legacy_source_uses(texts: list[str]) -> list[str]:
 
 def test_no_code_reads_or_writes_the_event_rows_source_columns() -> None:
     """Who caught an event is its trigger rows (migration 785): nothing in api/, toolkit/ or scripts/ reads or
-    writes notification_dispatches.subscription_id, .collection_id or .source_kind (787 lets a row go without them;
-    a later migration drops them). Each file's SQL is read as written and, for a module naming the table, as it
+    writes notification_dispatches.subscription_id, .collection_id or .source_kind (migration 787 dropped
+    them). Each file's SQL is read as written and, for a module naming the table, as it
     renders it (the producers compose theirs from f-strings). Nothing is allowed to remain."""
     import importlib
     from pathlib import Path

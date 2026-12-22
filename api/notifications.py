@@ -11,7 +11,7 @@ Two responsibilities:
    clock (the API runs none since W2b). They write one `notification_dispatches` row per
    event (a watchdog's 'new' each time a property enters its slice, migration 735), a
    watchdog only for the kinds it tells (`notify_kinds`); the one identity index
-   (`EVENT_IDENTITY`, migration 653) makes every re-run idempotent. A watchdog tells a
+   (`EVENT_IDENTITY`, migration 786) makes every re-run idempotent. A watchdog tells a
    property only once it is PUBLISHED — stamped by the maintenance pass, the rule
    Browse serves by (`toolkit/publication.py`, migrations 668/747).
 
@@ -54,8 +54,8 @@ if TYPE_CHECKING:
 
 LOG = logging.getLogger(__name__)
 
-# The three producers (rule 16; CHECK notification_dispatches_source_ck, narrowed by migration 656,
-# which deleted the system_health history: ruling R2 (b)).
+# Where an alert comes from, as the feed filter asks it: the two detecting producers (their trigger
+# rows, migration 785) and the share grant (its change_kind).
 SourceKind = Literal["watchdog", "collection_monitor", "share"]
 
 # The six property events the producers detect, in the order a watchdog or a collection stores the
@@ -94,10 +94,7 @@ CollectionNotifyKinds = Annotated[list[CollectionKind], AfterValidator(normalize
 EVENT_IDENTITY: tuple[str, ...] = (
     "account_id", "change_kind", "property_id", "event_ref", "actor_account_id",
 )
-# Target-less: wave 1 deploys before 786 builds its index, and 653's eight-column index, NULLS NOT
-# DISTINCT over source columns no producer writes any more, absorbs the same repeat until then.
-# Migration 787's wave names 786's index here.
-ON_EVENT_CONFLICT = "ON CONFLICT DO NOTHING"
+ON_EVENT_CONFLICT = f"ON CONFLICT ({', '.join(EVENT_IDENTITY)}) WHERE duplicate_of IS NULL DO NOTHING"
 
 
 # --- filter spec ----------------------------------------------------------
@@ -850,7 +847,7 @@ def mark_all_seen(conn: "psycopg.Connection", feed: FeedFilter = EVERY_ALERT) ->
 # 300 s, each step on its own connection; nothing else calls them (W2b deleted the API's
 # matcher_loop). Price and lifecycle run one detector per kind for both the watchdog and the
 # collection monitor (`_Source`). Every INSERT ends in ON_EVENT_CONFLICT, the one identity
-# (EVENT_IDENTITY, migration 653), so a re-run or a deploy overlap's second worker writes a
+# (EVENT_IDENTITY, migration 786), so a re-run or a deploy overlap's second worker writes a
 # union, never a duplicate. `event_ref` (migration 652) is the discriminator within (source, kind, property);
 # each producer's equals what 652 backfilled from the pre-W3 key on the rows written before it
 # (tests/api/test_notifications.py renders and pins both), so no event already told re-fires.
@@ -925,10 +922,7 @@ def _tell(column: str) -> str:
         "events AS ("
         f"  INSERT INTO notification_dispatches ({_EVENT_COLUMNS}) "
         "  SELECT " + ", ".join(f"t.{c}" for c in _EVENT_COLUMNS.split(", "))
-        # Told already (an unmarked row of the same event, whatever index knows it): not written again.
-        + " FROM told t WHERE NOT EXISTS (SELECT 1 FROM notification_dispatches d "
-        f"WHERE {_SAME_EVENT.format(x='d')} AND d.actor_account_id IS NULL AND d.duplicate_of IS NULL) "
-        f"{ON_EVENT_CONFLICT} "
+        + f" FROM told t {ON_EVENT_CONFLICT} "
         "  RETURNING id, account_id, change_kind, property_id, event_ref, dispatched_at"
         "), "
         "triggers AS ("

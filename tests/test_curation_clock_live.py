@@ -27,7 +27,7 @@ from api import schemas as s
 from scripts.checks import platform as plat
 from scripts.verify_pipeline import THRESHOLDS
 from tests._admin_gate_registry import ADMIN_ONLY_RELATIONS
-from tests._live_property import REQUIRED_DB, _advert, _property, _recompute, db_url, signups
+from tests._live_property import REQUIRED_DB, _advert, _alert, _property, _recompute, db_url, signups
 from tests._tenant_registry import CLOCKED_TABLES
 from tests._tenant_scope import scoped
 from tests.migration_defs import MIGRATIONS
@@ -104,7 +104,8 @@ def world(svc: psycopg.Connection) -> Iterator[_World]:
                             "VALUES (%s, %s, 'read'), (%s, %s, 'edit')", (a, t["b"].acc, a, t["c"].acc))
             watchdog = _one(svc, "INSERT INTO notification_subscriptions (account_id, name, filter_spec) "
                                  "VALUES (%s, %s, '{}') RETURNING id", (a, f"clock-{uuid.uuid4().hex[:10]}"))
-            event = _one(svc, _EVENT + " RETURNING id", (watchdog, a, "new", props[18], None))
+            with svc.cursor() as cur:
+                event = _alert(cur, a, "new", watchdog=watchdog, property_id=props[18])
             yield _World(t["a"], t["b"], t["c"], t["d"], t["e"], props[4:18], entry, coll, tag, note, props[1],
                          watchdog, event)
     finally:
@@ -115,10 +116,6 @@ def world(svc: psycopg.Connection) -> Iterator[_World]:
 _ATTACH = ("INSERT INTO property_attachments (note_id, account_id, property_id, storage_key, filename, mime_type, "
            "byte_size, sha256_hex) VALUES (%s, %s, %s, 'k', 'a.pdf', 'application/pdf', 1, "
            "md5(random()::text) || md5(random()::text))")
-# A watchdog's event, as the producer writes it (rule 16; 610's trigger fills account_id from the watchdog too):
-# (watchdog, account, kind, property, event_ref).
-_EVENT = ("INSERT INTO notification_dispatches (subscription_id, account_id, source_kind, change_kind, property_id, "
-          "event_ref) VALUES (%s, %s, 'watchdog', %s, %s, %s)")
 
 
 def _accounts(w: _World) -> list[uuid.UUID]:
@@ -227,7 +224,9 @@ def test_a_seen_event_a_new_event_and_a_retired_watchdog_each_bump_notifications
     edit share follows none of it (own-only), and a service-role bulk insert bumps the account once."""
     a = world.a
     with _watch(svc, _accounts(world)) as moved:
-        event = _one(svc, _EVENT + " RETURNING id", (world.watchdog, a.acc, "price_drop", world.props[13], "snap-1"))
+        with svc.transaction(), svc.cursor() as cur:  # one transaction, as the producer's one statement
+            event = _alert(cur, a.acc, "price_drop", watchdog=world.watchdog, property_id=world.props[13],
+                           event_ref="snap-1")
     assert moved == {(a.acc, "notifications"): 1}, "a producer's event"
     with _watch(svc, _accounts(world)) as moved:
         assert _as(a.user, "UPDATE notification_dispatches SET seen_at = now() WHERE id = %s "
@@ -235,9 +234,9 @@ def test_a_seen_event_a_new_event_and_a_retired_watchdog_each_bump_notifications
     assert moved == {(a.acc, "notifications"): 1}, "marked seen"
     with _watch(svc, _accounts(world)) as moved:
         with svc.cursor() as cur:
-            cur.execute("INSERT INTO notification_dispatches (subscription_id, account_id, source_kind, change_kind, "
-                        "property_id, event_ref) SELECT %s, %s, 'watchdog', 'price_rise', %s, 'snap-' || (100 + g) "
-                        "FROM generate_series(1, 50) g", (world.watchdog, a.acc, world.props[13]))
+            cur.execute("INSERT INTO notification_dispatches (account_id, change_kind, property_id, event_ref) "
+                        "SELECT %s, 'price_rise', %s, 'snap-' || (100 + g) FROM generate_series(1, 50) g",
+                        (a.acc, world.props[13]))
     assert moved == {(a.acc, "notifications"): 1}, "a bulk insert bumps the account once"
     with _watch(svc, _accounts(world)) as moved:
         assert _as(a.user, "UPDATE notification_subscriptions SET retired_at = now() WHERE id = %s",

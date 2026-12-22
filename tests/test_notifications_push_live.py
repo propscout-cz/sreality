@@ -10,6 +10,7 @@ from __future__ import annotations
 import os
 import uuid
 from collections.abc import Iterator
+from datetime import datetime, timezone
 from typing import Any
 
 import pytest
@@ -18,7 +19,7 @@ from psycopg.types.json import Jsonb
 
 from api import push, push_devices
 from api import push_delivery as pd
-from tests._live_property import REQUIRED_DB, _account, _advert, _caught, _property, db_url
+from tests._live_property import REQUIRED_DB, _account, _advert, _alert, _property, db_url
 
 pytestmark = REQUIRED_DB
 
@@ -41,13 +42,8 @@ def _device(cur: Any, account: uuid.UUID, *, registered: str = "1 hour") -> int:
 
 def _share(cur: Any, recipient: uuid.UUID, actor: uuid.UUID, *, ago: str = "10 minutes",
            seen: bool = False) -> uuid.UUID:
-    cur.execute(
-        "INSERT INTO notification_dispatches (source_kind, change_kind, account_id, actor_account_id, event_ref, "
-        "  dispatched_at, seen_at) "
-        "VALUES ('share', 'shared_pipeline', %s, %s, %s, now() - %s::interval, "
-        "        CASE WHEN %s THEN now() END) RETURNING id",
-        (recipient, actor, uuid.uuid4().hex[:12], ago, seen))
-    return cur.fetchone()[0]
+    return _alert(cur, recipient, "shared_pipeline", actor_account_id=actor, event_ref=uuid.uuid4().hex[:12],
+                  ago=ago, seen_at=datetime.now(timezone.utc) if seen else None)
 
 
 def _watchdog_new(cur: Any, account: uuid.UUID, *, ago: str = "10 minutes") -> tuple[uuid.UUID, int, uuid.UUID]:
@@ -57,14 +53,8 @@ def _watchdog_new(cur: Any, account: uuid.UUID, *, ago: str = "10 minutes") -> t
     sub = cur.fetchone()[0]
     pid = _property(cur)
     lid = _advert(cur, pid, source="idnes")
-    cur.execute(
-        "INSERT INTO notification_dispatches (subscription_id, source_kind, property_id, listing_id, change_kind, "
-        "  trigger_price_czk, dispatched_at) "
-        "VALUES (%s, 'watchdog', %s, %s, 'new', 5000000, now() - %s::interval) RETURNING id",
-        (sub, pid, lid, ago))
-    dispatch = cur.fetchone()[0]
-    _caught(cur)
-    return sub, pid, dispatch
+    return sub, pid, _alert(cur, account, "new", watchdog=sub, property_id=pid, listing_id=lid,
+                            trigger_price_czk=5_000_000, ago=ago)
 
 
 def _ledger(cur: Any, device: int) -> dict[uuid.UUID, tuple[str, str | None]]:
@@ -100,9 +90,8 @@ def test_fan_out_is_visible_unseen_events_of_a_day_to_devices_registered_before_
     _s, dismissed_pid, dismissed = _watchdog_new(cur, me)
     cur.execute("INSERT INTO property_dismissals (account_id, property_id) VALUES (%s, %s)", (me, dismissed_pid))
     _s, _p, live_new = _watchdog_new(cur, me)
-    cur.execute("INSERT INTO notification_dispatches (source_kind, change_kind, account_id, actor_account_id, "
-                "event_ref, dispatched_at, duplicate_of) VALUES ('share', 'shared_pipeline', %s, %s, 'dup', "
-                "now() - interval '5 minutes', %s)", (me, sharer, fresh))  # a marked repeat
+    _alert(cur, me, "shared_pipeline", actor_account_id=sharer, event_ref="dup", ago="5 minutes",
+           duplicate_of=fresh)  # a marked repeat
     ended = _device(cur, me)
     cur.execute("UPDATE push_subscriptions SET ended_at = now(), end_reason = 'switched_off', endpoint = NULL, "
                 "p256dh = NULL, auth = NULL WHERE id = %s", (ended,))

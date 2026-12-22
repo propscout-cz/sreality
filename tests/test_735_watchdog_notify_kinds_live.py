@@ -15,7 +15,7 @@ from typing import Any
 import psycopg
 import pytest
 
-from tests._live_property import REQUIRED_DB, _account, _advert, _caught, _property, _recompute, _snapshot
+from tests._live_property import REQUIRED_DB, _account, _advert, _alert, _property, _recompute, _snapshot
 
 pytestmark = REQUIRED_DB
 
@@ -112,17 +112,16 @@ def test_a_kinds_edit_restarts_the_watchdog_and_the_same_set_does_not(cur: Any) 
 
 
 def test_a_match_reason_rides_only_on_a_new_match(cur: Any) -> None:
-    sid = _watchdog(cur, _account(cur), None)
+    acc = _account(cur)
     pid, lid = _old(cur)
     for kind, reason, ok in (("new", "price", True), ("price_drop", "price", False), ("new", "sold", False)):
         cur.execute("SAVEPOINT reason")
-        insert = ("INSERT INTO notification_dispatches (subscription_id, source_kind, property_id, listing_id, "
-                  "change_kind, event_ref, match_reason) VALUES (%s, 'watchdog', %s, %s, %s, %s, %s)")
+        facts = {"property_id": pid, "listing_id": lid, "event_ref": "1", "match_reason": reason}
         if ok:
-            cur.execute(insert, (sid, pid, lid, kind, "1", reason))
+            _alert(cur, acc, kind, **facts)
         else:
             with pytest.raises(psycopg.errors.CheckViolation):
-                cur.execute(insert, (sid, pid, lid, kind, "2", reason))
+                _alert(cur, acc, kind, **facts)
         cur.execute("ROLLBACK TO SAVEPOINT reason")
 
 
@@ -163,11 +162,8 @@ def test_a_start_takes_the_slice_silently_and_tells_only_what_was_published_afte
     told_before = _property(cur)
     tlid = _advert(cur, told_before, source="bezrealitky")
     _served(cur, told_before, tlid)
-    # The matcher before the slice told it already, with no event_ref; migration 785 gave the row its trigger.
-    cur.execute("INSERT INTO notification_dispatches (subscription_id, source_kind, property_id, listing_id, "
-                "change_kind) VALUES (%s, 'watchdog', %s, %s, 'new') RETURNING id", (sid, told_before, tlid))
-    cur.execute("INSERT INTO notification_dispatch_triggers (dispatch_id, account_id, subscription_id) "
-                "VALUES (%s, %s, %s)", (cur.fetchone()[0], acc, sid))
+    # The matcher before the slice told it already, with no event_ref.
+    _alert(cur, acc, "new", watchdog=sid, property_id=told_before, listing_id=tlid)
 
     stats = nf.match_once(cur.connection)
     assert stats["matches_inserted"] == 1 and stats["subscriptions_failed"] == 0
@@ -432,17 +428,15 @@ def test_two_new_matches_of_one_property_inside_the_day_are_merge_twins_and_the_
     earlier is itself withdrawn (newly listed about a property first seen long before)."""
     from api import notifications as nf
 
-    sid = _watchdog(cur, _account(cur), None)
+    acc = _account(cur)
+    sid = _watchdog(cur, acc, None)
     pid, lid = _old(cur)
     recent, old = _property(cur), _old(cur)[0]
     cur.execute("UPDATE properties SET first_seen_at = now() - interval '3 hours' WHERE id = %s", (recent,))
 
     def told(prop: int, hours_ago: float, reason: str) -> None:
-        cur.execute("INSERT INTO notification_dispatches (subscription_id, source_kind, property_id, listing_id, "
-                    "  change_kind, event_ref, match_reason, dispatched_at) "
-                    "VALUES (%s, 'watchdog', %s, %s, 'new', %s, %s, now() - make_interval(secs => %s))",
-                    (sid, prop, lid, str(hours_ago), reason, hours_ago * 3600))
-        _caught(cur)
+        _alert(cur, acc, "new", watchdog=sid, property_id=prop, listing_id=lid, event_ref=str(hours_ago),
+               match_reason=reason, ago=f"{hours_ago} hours")
 
     def visible(prop: int) -> list[str]:
         cur.execute(f"SELECT d.event_ref FROM notification_dispatches d WHERE d.property_id = %s AND {nf.VISIBLE_SQL} "
