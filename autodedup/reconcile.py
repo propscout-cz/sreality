@@ -152,8 +152,8 @@ class Refresh(NamedTuple):
 # The re-claim's own budget, kept like the rate (E941): `{budget, inflight}`, the count a pass
 # re-claims written AHEAD of it; a pass that finds a count still in flight (the last pass that
 # carried re-claims died: its deadline, a kill, a raise) offers none and halves the budget, and
-# a pass that commits with re-claims restores `STALE_FLOOR` and one the pair budget kept them off
-# halves it (E1005); a pass takes at most the claim cap
+# a pass that commits with re-claims and half the clock's pairs to spare doubles it, up to
+# `STALE_FLOOR`, and one the pair budget kept them off halves it (E1005); a pass takes at most the claim cap
 # of it, which only a seed or a bigger container raises (E948b), so a death's lesson stays.
 BUDGET_SETTING: str = "rt_redecide_budget"
 QUARANTINED = "quarantined"

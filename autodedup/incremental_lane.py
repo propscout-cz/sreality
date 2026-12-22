@@ -1540,6 +1540,8 @@ class SqlWork:
         self.rescore_report: dict[str, Any] | None = None
         self._rescore_ended = False
         self.attempt = 0
+        # E1005: the re-claims the clock's pair budget kept off this pass (`_pass_in_the_clock`).
+        self.reclaims_refused = 0
         # Set by `claim` while the phase is on: the entrant backlog it measured, and whether
         # this pass is the one that empties it (E98).
         self.bootstrap_done = False
@@ -3467,8 +3469,11 @@ def _stale_claims(conn: Any, generation: str, control: Mapping[str, Any],
 def _pass_in_the_clock(store: Any, facts: Any, work: Any, settings: Settings,
                        model: LogisticModel, calibration: Calibration, **bounds: Any
                        ) -> PassResult:
-    """The pass, its re-claims riding only when the whole of it fits the clock (E1005)."""
-    if not work.stale_claims:
+    """The pass, its re-claims riding only when the whole of it fits the clock (E1005). Not in a
+    build: there the re-claims sit INSIDE the claim (E964), so the rate sizes them already, and
+    a refused attempt's seconds would come out of a claim sized for three quarters of the
+    deadline, whose retry the entrant feed then fills whole."""
+    if not work.stale_claims or work.bootstrap:
         return run_pass_bounded(store, facts, work, settings, model, calibration,
                                 limits=PASS_LIMITS, **bounds)
     narrow = replace(PASS_LIMITS, max_pairs=min(PASS_LIMITS.max_pairs, RECLAIM_PAIRS))
@@ -3476,8 +3481,11 @@ def _pass_in_the_clock(store: Any, facts: Any, work: Any, settings: Settings,
                              limits=narrow, attempts=1, **bounds)
     if first.aborted != "pair_budget":
         return first
-    # Refused before a write (E75): the same feeds again, which a second claim makes without
-    # the re-claims (`SqlWork.claim`), under the pass's own budget and the deadline.
+    # Refused before a write (E75). On record at once, so a pass the deadline cuts in its
+    # second claim still says its re-claims were refused. Then the feeds alone, which a second
+    # claim makes without the re-claims (`SqlWork.claim`) at the same limit, under the pass's
+    # own budget and the same deadline.
+    work.reclaims_refused = int((work.claim_bound or {}).get("stale") or 0)
     result = run_pass_bounded(store, facts, work, settings, model, calibration,
                               limits=PASS_LIMITS, **bounds)
     result.attempts += first.attempts
@@ -3971,14 +3979,26 @@ def run_incremental(conn_factory: Callable[[], Any], *,
             # pass the shutdown stopped, whose lease was lost or that the system killed wrote
             # none, so a deploy never locks the head of the queue out (2026-10-20: 134 groups,
             # 616 adverts, for 6 h); its count in flight still pauses and halves the next one.
-            _write_tried(conn, generation, tried)
+            # E1005: an offer the clock's pair budget refused is judged whole, so it names no
+            # group: none is stamped and the next pass offers the head again at half the count,
+            # until an offer fits or is one group alone, and that group is the one stamped.
+            # Stamped whole, the groups that fit beside one that never does would wait 6 h with
+            # it each time its stamp ran out.
+            offered = sum(1 for group in handed if set(group) & set(stale_claims))
+            if not work.reclaims_refused or offered <= 1:
+                _write_tried(conn, generation, tried)
             if survived:
-                # E960: committed WITH them (its first attempt), the budget is whole again.
-                # E1005: refused or retried without them, the next pass offers half as many,
-                # as after a death, so the re-claims find the count that fits the clock.
+                # E960: committed WITH them (its first attempt). E1005: the offer doubles, up
+                # to `STALE_FLOOR`, only when the pass left half the clock's pairs unused, so a
+                # count that fits is kept and not tried at twice its size the next pass; refused
+                # or retried without them, the next pass offers half as many, as after a death.
                 committed = not stopped and result is not None and result.attempts == 1
+                kept = int((control.get(reconcile.budget_key(generation)) or {}).get("budget")
+                           or reconcile.STALE_FLOOR)
+                room = committed and result.pairs_to_decide <= RECLAIM_PAIRS // 2
                 _stale_budget(conn, generation,
-                              {"budget": (reconcile.STALE_FLOOR if committed
+                              {"budget": (min(reconcile.STALE_FLOOR, 2 * kept) if room
+                                          else kept if committed
                                           else max(1, stale_budget // 2))},
                               "redecide_committed" if committed else "redecide_refused")
         summary: dict[str, Any] = (result.to_json() if result is not None
@@ -4037,9 +4057,10 @@ def run_incremental(conn_factory: Callable[[], Any], *,
             # The pass's measurement, reconcile included, blended with the rate it started
             # from (or doubled, E951), replaces the rate put back above; a pass that claimed
             # too little to measure itself (an idle one) leaves that rate. Not once the lane is
-            # not its own: the next holder's rows are not its to write.
-            measured, doubled = _measure_rate(len(result.claimed), elapsed, rate_per_s,
-                                              work.claim_bound, held=ramp_hold > 0)
+            # not its own: the next holder's rows are not its to write. E1005: nor a pass whose
+            # seconds hold a refused attempt, which are not its feeds' (the rate put back stands).
+            measured, doubled = ((None, False) if work.reclaims_refused else _measure_rate(
+                len(result.claimed), elapsed, rate_per_s, work.claim_bound, held=ramp_hold > 0))
             if measured is not None:
                 _write_rate(conn, generation, measured, "rate")
             if ramp_hold:
@@ -4097,8 +4118,7 @@ def run_incremental(conn_factory: Callable[[], Any], *,
         # E1004: the commits still owed before a doubling, as the next pass will read it.
         summary["ramp_hold"] = ramp_hold
         # E1005: the re-claims the clock's pair budget kept off this pass (0: none, or they rode).
-        summary["reclaims_refused"] = (len(stale_claims) if result is not None
-                                       and result.attempts > 1 else 0)
+        summary["reclaims_refused"] = work.reclaims_refused
         summary["bootstrap"] = {
             "active": bool(bootstrap),
             "backlog": work.bootstrap_backlog,
