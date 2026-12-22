@@ -5,8 +5,10 @@
  * used to draw inline (MultiselectChips, CuratedSetFilter), so a choice means
  * what it meant; the bar just no longer grows with the account's collections
  * and tags. The row names every choice that is on, each with its own ×. In the
- * phone frame the panel is the phone's bottom sheet. The words default to the
- * board's Czech; an English page passes its own (`words`). */
+ * phone frame the panel is the phone's bottom sheet, and a lit menu or an
+ * active filter is the phone chip's ink on inset, never copper (colour there
+ * means a stage). The words default to the board's Czech; an English page
+ * passes its own (`words`). */
 
 import { useId, useRef, useState, type ReactNode } from 'react';
 
@@ -23,6 +25,10 @@ export interface FilterWords {
   active: string;
   remove: string;
 }
+
+/* The phone chip's pressed state (components/phone/chips `chipState`), spelled here so the
+ * first-visit bundle, which holds this file, does not take the chip module with it. */
+const PHONE_LIT = 'border border-[var(--color-ink-2)] bg-[var(--color-inset)] font-medium text-[var(--color-ink)]';
 
 const CZECH: FilterWords = {
   failed: 'se nepodařilo načíst',
@@ -61,9 +67,11 @@ export function FilterMenu({
         onClick={() => setOpen((v) => !v)}
         className={[
           'inline-flex items-center gap-1.5 h-8 px-2.5 rounded-[var(--radius-sm)] border text-[0.8rem] whitespace-nowrap transition-colors',
-          on
-            ? 'border-[var(--color-copper)] bg-[var(--color-copper-soft)] text-[var(--color-copper)] font-medium'
-            : 'border-[var(--color-rule)] bg-[var(--color-paper-2)] text-[var(--color-ink-2)] hover:border-[var(--color-rule-strong)] hover:text-[var(--color-ink)]',
+          on && phone
+            ? PHONE_LIT
+            : on
+              ? 'border-[var(--color-copper)] bg-[var(--color-copper-soft)] text-[var(--color-copper)] font-medium'
+              : 'border-[var(--color-rule)] bg-[var(--color-paper-2)] text-[var(--color-ink-2)] hover:border-[var(--color-rule-strong)] hover:text-[var(--color-ink)]',
         ].join(' ')}
       >
         {on ? `${label} · ${count}` : label}
@@ -111,6 +119,7 @@ export function ActiveFilters({
   filters: readonly ActiveFilter[];
   words?: FilterWords;
 }) {
+  const phone = usePhoneShell();
   if (filters.length === 0) return null;
   return (
     <ul aria-label={words.active} className="mt-2.5 flex flex-wrap gap-1.5">
@@ -120,7 +129,9 @@ export function ActiveFilters({
           className={`inline-flex items-center gap-1 rounded-full pl-2.5 pr-1 py-0.5 text-[0.75rem] ${
             f.out
               ? 'bg-[var(--color-brick-soft)] text-[var(--color-brick)]'
-              : 'bg-[var(--color-copper-soft)] text-[var(--color-copper)]'
+              : phone
+                ? PHONE_LIT
+                : 'bg-[var(--color-copper-soft)] text-[var(--color-copper)]'
           }`}
         >
           <span>{f.label}</span>

@@ -137,7 +137,6 @@ export default function Notifications() {
     <div className="px-6 py-8 max-w-5xl mx-auto max-md:px-4 max-md:pt-5 max-md:pb-6">
       <Header
         unread={unread}
-        narrowed={narrowsFeed(filter)}
         onMarkAll={() => markAll.mutate()}
         markAllPending={markAll.isPending}
       />
@@ -191,13 +190,10 @@ export default function Notifications() {
 
 function Header({
   unread,
-  narrowed,
   onMarkAll,
   markAllPending,
 }: {
   unread: number;
-  /* A From or Type filter is on: the button marks what it shows, and says so. */
-  narrowed: boolean;
   onMarkAll: () => void;
   markAllPending: boolean;
 }) {
@@ -227,7 +223,7 @@ function Header({
         disabled={markAllPending || unread === 0}
         className="shrink-0 px-3 py-1.5 text-[0.78rem] rounded-[var(--radius-sm)] border border-[var(--color-rule)] text-[var(--color-ink-2)] hover:border-[var(--color-rule-strong)] hover:text-[var(--color-ink)] disabled:opacity-40 disabled:cursor-not-allowed transition-colors max-md:h-9 max-md:py-0 max-md:text-[13px]"
       >
-        {markAllPending ? 'Marking…' : narrowed ? 'Mark these read' : 'Mark all read'}
+        {markAllPending ? 'Marking…' : 'Mark all read'}
       </button>
     </header>
   );

@@ -1403,6 +1403,8 @@ def test_both_feed_routes_read_the_filter_off_the_same_query_string() -> None:
         assert client.post(f"/notifications/mark-all-seen?{query}").status_code == 200
         assert client.get("/notifications/dispatches?change_kind=shared_collection").status_code == 422
         assert client.post("/notifications/mark-all-seen?source_kind=all").status_code == 422
+        assert client.get(f"/notifications/dispatches?collection_id={2**63}").status_code == 422
+        assert client.get("/notifications/dispatches?collection_id=0").status_code == 422
     assert seen[0] == seen[1] and seen[0].collection_id == (7, 9) and str(seen[0].subscription_id[0]) == sub
     assert seen[0].source_kind == ("share",) and seen[0].change_kind == ("inactive",) and seen[0].seen == "unseen"
 
