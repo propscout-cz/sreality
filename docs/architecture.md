@@ -3288,7 +3288,7 @@ renumber.** Navigate by area:
     up to ~22 min on Large), and a patch a rebuild's swap superseded is re-queued the pass after;
     the publishing health check counts a held property in its expected `unpublished` stage, judged
     at the newest rebuild's start, never as a blocker. **A false 'new' withdraws itself (ruling 5):** `VISIBLE_SQL` (the feed, the badge,
-    push) = `REACHABLE_SQL` (not a repeat, not dismissed, its watchdog not retired) AND NOT
+    push) = `REACHABLE_SQL` (not a repeat, not dismissed, caught by a source that is not a retired watchdog: `caught_by_sql`, over the trigger rows) AND NOT
     retracted: a 'new' told as newly listed (`match_reason` 'listed', or NULL before migration 735) is retracted
     when the property it now names was published more than `NEW_WINDOW` (24 h) before the alert was told, and a
     'new' its watchdog already told about the same property inside `NEW_WINDOW` (twins a merge joined: each entry
@@ -3308,9 +3308,20 @@ renumber.** Navigate by area:
     market; the desktop collection page reads by id and shows a held property its phone twin hides
     for up to 6 h.
     `notification_dispatches` is the **unified notification event table** (migration 206 —
-    physical name kept; conceptually "notifications"): one source-generic event row per
-    `(source_kind ∈ {watchdog, collection_monitor, share}, subject,
-    change_kind)` — **property-grain** for the first two; a `share` row stores no text (its sender is
+    physical name kept; conceptually "notifications"): one row per market event on a property per
+    account, or per share. **Who caught a property event is never part of it** (operator ruling
+    2026-12-21, replacing 2026-11-25's "two watchdogs on one property = two alerts"): each watchdog
+    or watched collection that tells an event is one row of `notification_dispatch_triggers`
+    (migration 785: `dispatch_id` + `subscription_id` or `collection_id`, the event's `account_id`,
+    read-only to `authenticated`, on the notifications curation clock), so a price step a watchdog
+    and two collections catch is one notification, one unread count and one push, naming all three.
+    Every producer statement ends in one tail (`api/notifications._tell`): its `told` rows are
+    written as events once and each source joins the event's row, the earliest one not a marked
+    repeat, written by that statement or long before (a source that catches an event already told
+    adds itself and notifies nothing). A watchdog's New match takes the epoch second its pass
+    began at as `event_ref`, one for every watchdog of the pass, so two that a property enters
+    together tell one. Since 785 the event row names no source (787 drops the three columns): the
+    feed lists them as `triggers`, first catch first. A share (a `shared_*` kind) stores no text (its sender is
     `actor_account_id`, named in the bell through `share_party_emails()` while a share joins the two
     accounts, or while the sharer stands in the reader's own delegated-edit ledger, and the shared thing
     by its live name). The table is **append-only for its producers' events since W3** (migration 653:
@@ -3318,16 +3329,18 @@ renumber.** Navigate by area:
     (twins of re-pointed rows), the pre-W3 merge carrier's twin collapse, and ruling R2 (b)'s
     `system_health` history (the fourth producer until W1, ~900 rows, never read; migration 656,
     2026-10, after the `backup_before_drop.yml` backup labelled `notifications-w6`); account and
-    collection deletion still cascade. Since 656 the account trigger raises and the CHECKs refuse any
-    other source or kind (the `SourceKind` alias in `api/notifications.py` is the list). Rows are
-    deduped by **ONE event identity** (notifications W3, migration 653): the unique index
-    `notification_dispatches_identity_uq` over `EVENT_IDENTITY` (`api/notifications.py`) =
-    `(account_id, source_kind, subscription_id, collection_id, change_kind, property_id, event_ref,
-    actor_account_id)`, NULLS NOT DISTINCT, partial on `duplicate_of IS NULL` — a watchdog's `new`
-    once per entry into its slice (the entry's epoch), a price step **once per snapshot** (`event_ref`), so a property that keeps
+    deletion still cascades (a collection's takes its trigger rows, never the event; 786). Since 785 the account trigger raises on a row with no account
+    and the CHECK refuses any other kind. Rows are
+    deduped by **ONE event identity** (migration 786; 653's eight-column index, which also named the
+    source, stays beside it until 787): the unique index
+    `notification_dispatches_event_uq` over `EVENT_IDENTITY` (`api/notifications.py`) =
+    `(account_id, change_kind, property_id, event_ref, actor_account_id)`, NULLS NOT DISTINCT,
+    partial on `duplicate_of IS NULL` — a `new`
+    once per pass a property enters a slice at (the pass's epoch), a price step **once per snapshot** (`event_ref`), so a property that keeps
     dropping fires once per real cut — and so does the collection-monitor producer. Every producer
-    INSERT and the share grant end in `ON CONFLICT (<EVENT_IDENTITY>) WHERE duplicate_of IS NULL DO
-    NOTHING` (`ON_EVENT_CONFLICT`, a test pins all of them and the index to one tuple); the pre-W3
+    INSERT and the share grant end in `ON_EVENT_CONFLICT` (target-less until 787's wave names 786's index;
+    a test pins every statement and the index to one tuple; a collection share's `event_ref` is its
+    collection id, as a dashboard share's is its dashboard id); the pre-W3
     `dedupe_key` (with its UNIQUE) and `trigger_snapshot_id` were dropped by migration 656, and nothing
     parses a key (F24). **The producers run on ONE
     clock (notifications W2a, migration 652):** the realtime worker's `notifications` lane runs
@@ -3393,7 +3406,9 @@ renumber.** Navigate by area:
     (rule #18, `toolkit/property_carriers.Dispatches`), so they never orphan onto a `merged_away`
     property: ONE UPDATE re-points every alert of the retired property and, where the survivor already
     holds the same identity (`Dispatches.IDENTITY` = `EVENT_IDENTITY` without `property_id`, NULL-safe,
-    the survivor's unmarked rows, the earliest), marks it `duplicate_of` that row. **A merge deletes no
+    the survivor's unmarked rows, the earliest), marks it `duplicate_of` that row; no source is in the
+    identity, so two watchdogs' alerts for one event fold, and a marked repeat's trigger rows then join
+    the row it repeats (two statements, each source once: triggers sit on the row a tap opens). **A merge deletes no
     alert:** W3 retired the collapse on `(subscription_id, collection_id, change_kind,
     trigger_snapshot_id)`, which erased distinct events as "twins" (audit F6: two epochs' Delisted),
     and its `channel_sends` LOCK/RESEND steps (no writer since W1). The re-pointed row is also what
@@ -3449,12 +3464,12 @@ renumber.** Navigate by area:
     `/notifications?d=`), which `POST /push/opened` stamps. The endpoint is a secret: validated before
     SQL, never logged, never in an error. **A SECOND producer is live (Sprint C):
     the collection monitor (its lifecycle kinds in `match_lifecycle_once`, its price half in `match_changes_once`,
-    both on the lane's 300 s clock over a 7-day window, the same detectors a watchdog set to those kinds runs) emits
-    `source_kind='collection_monitor'` dispatches for every property in a `monitoring_enabled`
+    both on the lane's 300 s clock over a 7-day window, the same detectors a watchdog set to those kinds runs) tells
+    the collection (its trigger row) about every property in a `monitoring_enabled`
     collection, of the kinds that collection keeps (`notify_kinds`, migration 735) — `price_drop`/`price_rise` (per-snapshot), `inactive`/`reactivated` (lifecycle;
     `reactivated` reads the property's own return, `back_on_market_at`, migration 754), and `new_source` (a sibling listing on a
     new portal). It is set-based (one `INSERT…SELECT` per kind across all monitored collections),
-    idempotent on the one identity (collection, kind, property, `event_ref`); until W1 it also stamped
+    idempotent on the one identity (account, kind, property, `event_ref`); until W1 it also stamped
     `target_channels` from the collection's `notify_channels` (both dropped by migration 656). Every
     detector is **anchored on `monitor_since`**
     (= `greatest(collection_properties.added_at, collections.monitoring_enabled_at)`, migration 230)
@@ -3673,8 +3688,9 @@ renumber.** Navigate by area:
     with collision-collapse; APPEND tables move every row), then `property_artifact_links` (migration
     599: the operator's one "Artifact link" URL per property, a SET table on `account_id` with no
     `at`, so the survivor's link stands on a collision, nothing is recorded, and a detach leaves
-    it where it is); `notification_dispatches` (`Dispatches`, migration 653: ONE UPDATE re-points
-    every alert and marks the one the survivor already holds `duplicate_of`, deleting none, rule 16);
+    it where it is); `notification_dispatches` (`Dispatches`, migrations 653, 785: ONE UPDATE re-points
+    every alert and marks the one the survivor already holds `duplicate_of`, deleting none, then a
+    repeat's triggers join the row it repeats, rule 16);
     the pipeline (rule #22); then
     dismissals, AFTER the pipeline so a live card lifts its account's dismissal. The private
     `_merge_pair` (one per retired property of a `merge_property_set`) is the only writer that

@@ -417,7 +417,7 @@ def test_a_new_watchdog_alerts_nothing_that_is_already_there(w: World) -> None:
     sub = w.marker(run_id)["effect"]["undo"]["subscription_id"]
     assert w.one("SELECT active_since >= created_at FROM notification_subscriptions WHERE id = %s", sub) is True
     nf.match_once(w.svc)
-    assert w.one("SELECT count(*) FROM notification_dispatches WHERE subscription_id = %s", sub) == 0
+    assert w.one("SELECT count(*) FROM notification_dispatch_triggers WHERE subscription_id = %s", sub) == 0
 
 
 # --- the Undo collision table --------------------------------------------------------------------------------------

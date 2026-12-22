@@ -391,6 +391,13 @@ class _Ledger:
             row["duplicate_of"] = twins[nid] or row["duplicate_of"]
         self.count = len(retired)
 
+    def _dispatch_flatten(self, p: dict[str, Any]) -> None:
+        """`Dispatches.FLATTEN_SQL`: a repeat of a survivor row that is itself marked repeats that row's lead."""
+        for row in list(self.dispatches.values()):
+            lead = self.dispatches.get(row["duplicate_of"])
+            if lead and lead["duplicate_of"] is not None and lead["property_id"] == p["survivor"]:
+                row["duplicate_of"] = lead["duplicate_of"]
+
 
 def _n(sql: str) -> str:
     return " ".join(sql.split())
@@ -438,6 +445,11 @@ _HANDLERS: dict[str, Callable[[_Ledger, Any], Any]] = {
         (brm._DELETE_SQL, _Ledger._browse_delete),
         (brm._INSERT_SQL, _Ledger._nothing),
         (carriers.Dispatches.REPOINT_SQL, _Ledger._dispatch_repoint),
+        # The fake holds no trigger rows: a repeat's triggers joining the row it repeats runs live only.
+        (carriers.Dispatches.FLATTEN_SQL, _Ledger._dispatch_flatten),
+        (carriers.Dispatches.SEEN_SQL, _Ledger._nothing),
+        (carriers.Dispatches.MOVE_TRIGGERS_SQL, _Ledger._nothing),
+        (carriers.Dispatches.LEAVE_TRIGGERS_SQL, _Ledger._nothing),
         (carriers.NOTIFICATION_EVENTS_LOCK_SQL, _Ledger._nothing),
     )
 }

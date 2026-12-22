@@ -90,6 +90,7 @@ describe('deletedTables', () => {
   it('a collection delete writes its memberships and shares, a tag delete its memberships, a note delete its files', () => {
     expect(deletedTables('collections')).toEqual([
       'collections', 'collection_properties', 'collection_shares', 'notification_dispatches',
+      'notification_dispatch_triggers',
     ]);
     expect(deletedTables('tags')).toEqual(['tags', 'property_tags']);
     expect(deletedTables('property_notes')).toEqual(['property_notes', 'property_attachments']);

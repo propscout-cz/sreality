@@ -32,6 +32,7 @@ from __future__ import annotations
 
 import json
 import logging
+import time
 import uuid
 from dataclasses import dataclass
 from datetime import datetime, timedelta
@@ -84,16 +85,19 @@ def normalize_notify_kinds(kinds: list[str]) -> list[str]:
 NotifyKinds = Annotated[list[WatchdogKind], AfterValidator(normalize_notify_kinds)]
 CollectionNotifyKinds = Annotated[list[CollectionKind], AfterValidator(normalize_notify_kinds)]
 
-# ONE event identity (program § 3.2, migration 653): the columns of notification_dispatches_identity_uq
-# in index order, NULLS NOT DISTINCT over the rows that are not a marked repeat. Every producer INSERT
+# ONE event identity (rule 16; ruling 2026-12-21): what happened, to which property, for which account.
+# Who caught it (a watchdog, a collection) is a row of notification_dispatch_triggers (migration 785),
+# never part of it, so two sources catching one market event share one notification. NULLS NOT
+# DISTINCT over the rows that are not a marked repeat (migration 786's unique index). Every producer
 # and the share grant conflict on it; the merge carrier (toolkit/property_carriers.Dispatches) marks a
-# retired property's alert a duplicate on it. The account trigger (migrations 364, 641) stamps
-# account_id BEFORE INSERT, so the conflict check sees it. Tests pin all three to the migration.
+# retired property's alert a duplicate on it.
 EVENT_IDENTITY: tuple[str, ...] = (
-    "account_id", "source_kind", "subscription_id", "collection_id", "change_kind", "property_id",
-    "event_ref", "actor_account_id",
+    "account_id", "change_kind", "property_id", "event_ref", "actor_account_id",
 )
-ON_EVENT_CONFLICT = f"ON CONFLICT ({', '.join(EVENT_IDENTITY)}) WHERE duplicate_of IS NULL DO NOTHING"
+# Target-less: wave 1 deploys before 786 builds its index, and 653's eight-column index, NULLS NOT
+# DISTINCT over source columns no producer writes any more, absorbs the same repeat until then.
+# Migration 787's wave names 786's index here.
+ON_EVENT_CONFLICT = "ON CONFLICT DO NOTHING"
 
 
 # --- filter spec ----------------------------------------------------------
@@ -373,13 +377,25 @@ NEW_WINDOW = "24 hours"
 # merge survives a tap). Detection still writes every row — the `reactivated` detector reads prior
 # ones — so an undo brings it back intact; a share (property_id NULL) is never dismissed nor
 # retracted.
+# A share: the event whose kind says so (`shared_<what>`, the change_kind CHECK). It has no trigger.
+def is_share_sql(alias: str) -> str:
+    return f"starts_with({alias}.change_kind, 'shared_')"
+
+
+# Who caught the event `d`: a trigger row (migration 785) whose watchdog is not retired. `also`
+# narrows it to some sources. A share has no trigger and no property.
+def caught_by_sql(also: str = "") -> str:
+    return ("EXISTS (SELECT 1 FROM notification_dispatch_triggers nt WHERE nt.dispatch_id = d.id "
+            "AND NOT EXISTS (SELECT 1 FROM notification_subscriptions ws "
+            f"WHERE ws.id = nt.subscription_id AND ws.retired_at IS NOT NULL){also})")
+
+
 REACHABLE_SQL = (
     "d.duplicate_of IS NULL "
     "AND NOT EXISTS (SELECT 1 FROM property_dismissals pd "
     "WHERE pd.property_id = d.property_id AND pd.account_id = d.account_id "
     "AND pd.lifted_at IS NULL) "
-    "AND (d.subscription_id IS NULL OR EXISTS (SELECT 1 FROM notification_subscriptions ws "
-    "WHERE ws.id = d.subscription_id AND ws.retired_at IS NULL))"
+    f"AND ({is_share_sql('d')} OR {caught_by_sql()})"
 )
 # A 'new' (`alias`) told as newly listed about a property published before the window.
 def _stale_listed_sql(alias: str) -> str:
@@ -390,11 +406,15 @@ def _stale_listed_sql(alias: str) -> str:
 
 RETRACTED_SQL = (
     f"(d.change_kind = 'new' AND ({_stale_listed_sql('d')}"
-    " OR EXISTS (SELECT 1 FROM notification_dispatches tw WHERE tw.account_id = d.account_id"
-    " AND tw.subscription_id = d.subscription_id AND tw.collection_id IS NULL"
+    # ... or every watchdog that caught it was told an earlier, unretracted 'new' about it inside the window.
+    " OR NOT EXISTS (SELECT 1 FROM notification_dispatch_triggers own WHERE own.dispatch_id = d.id"
+    " AND NOT EXISTS (SELECT 1 FROM notification_dispatches tw"
+    " JOIN notification_dispatch_triggers twt ON twt.dispatch_id = tw.id"
+    " AND twt.subscription_id = own.subscription_id"
+    " WHERE tw.account_id = d.account_id"
     " AND tw.change_kind = 'new' AND tw.property_id = d.property_id AND tw.duplicate_of IS NULL"
     f" AND tw.dispatched_at < d.dispatched_at AND tw.dispatched_at > d.dispatched_at - interval '{NEW_WINDOW}'"
-    f" AND NOT {_stale_listed_sql('tw')})))"
+    f" AND NOT {_stale_listed_sql('tw')}))))"
 )
 VISIBLE_SQL = f"{REACHABLE_SQL} AND NOT {RETRACTED_SQL}"
 
@@ -409,7 +429,7 @@ def list_subscriptions(
     sql = (
         f"SELECT {_SUB_COLS}, "
         "  (SELECT count(*) FROM notification_dispatches d "
-        "     WHERE d.subscription_id = notification_subscriptions.id "
+        f"     WHERE {caught_by_sql(' AND nt.subscription_id = notification_subscriptions.id')} "
         f"    AND {VISIBLE_SQL}) AS dispatch_count "
         "FROM notification_subscriptions "
         f"{where} "
@@ -428,7 +448,7 @@ def get_subscription(
         cur.execute(
             f"SELECT {_SUB_COLS}, "
             "  (SELECT count(*) FROM notification_dispatches d "
-            f"    WHERE d.subscription_id = %s AND {VISIBLE_SQL}) AS dispatch_count "
+            f"    WHERE {caught_by_sql(' AND nt.subscription_id = %s')} AND {VISIBLE_SQL}) AS dispatch_count "
             "FROM notification_subscriptions WHERE id = %s AND retired_at IS NULL",
             (subscription_id, subscription_id),
         )
@@ -543,7 +563,7 @@ def new_subscription_undo_check(
     with conn.cursor() as cur:
         cur.execute(
             "SELECT retired_at, updated_at, "
-            "  (SELECT count(*) FROM notification_dispatches d WHERE d.subscription_id = %s "
+            f"  (SELECT count(*) FROM notification_dispatches d WHERE {caught_by_sql(' AND nt.subscription_id = %s')} "
             f"    AND {VISIBLE_SQL}) "
             "FROM notification_subscriptions WHERE id = %s",
             (subscription_id, subscription_id),
@@ -600,12 +620,10 @@ _LISTING_PROJECTION = (
 )
 
 # The unified feed projection + FROM, shared by list_dispatches + _fetch_dispatch
-# so the two never diverge. LEFT JOINs (not INNER): a collection_monitor row has
-# subscription_id NULL, so an INNER join to subscriptions would silently drop it.
-# Exposes the source discriminator + provenance the watchdog feed never needed.
+# so the two never diverge. `triggers` lists who caught a detector's event (empty on a share).
 # `share_kind` says what a share opens, read off its change_kind (`shared_<collection|pipeline|
-# dashboard>`, migration 652); `share_ref` its id, off the share's own columns (api/shares.py),
-# never a key: the collection id, the pipeline owner (the actor), the dashboard id (event_ref).
+# dashboard>`, migration 652; a share is the event with no property); `share_ref` its id: the
+# pipeline owner (the actor), else event_ref (the collection id, the dashboard id).
 # A share stores no text (F17, R11; `message` dropped by migration 656): the bell's sentence is the
 # SPA's, from `actor_email` (the sharer, through share_party_emails() exactly as
 # api/shares.party_label spells it, so it is NULL once no share joins the two accounts, unless the
@@ -613,18 +631,32 @@ _LISTING_PROJECTION = (
 # owner after a revoke, migration 641; a detector's row has no actor and never calls it),
 # `share_name` (the collection's or dashboard's live name, NULL once the caller cannot read it) and
 # `share_mode` (a pipeline share's mode, its event_ref).
+# Who caught the event, first source first: the row's grey line. A retired watchdog is left out, as
+# caught_by_sql leaves it out; a name is NULL once the caller cannot read its source.
+_TRIGGERS_SQL = (
+    "(SELECT coalesce(jsonb_agg(jsonb_build_object("
+    "'kind', CASE WHEN nt.subscription_id IS NULL THEN 'collection_monitor' ELSE 'watchdog' END, "
+    "'id', coalesce(nt.subscription_id::text, nt.collection_id::text), "
+    "'name', coalesce(ts.name, tc.name)) ORDER BY nt.created_at, nt.subscription_id, nt.collection_id), "
+    "'[]'::jsonb) "
+    "FROM notification_dispatch_triggers nt "
+    "LEFT JOIN notification_subscriptions ts ON ts.id = nt.subscription_id "
+    "LEFT JOIN collections tc ON tc.id = nt.collection_id "
+    "WHERE nt.dispatch_id = d.id AND ts.retired_at IS NULL)"
+)
+
 _DISPATCH_SELECT = (
-    "d.id, d.source_kind, "
-    "d.subscription_id, s.name AS subscription_name, "
-    "d.collection_id, c.name AS collection_name, "
+    "d.id, "
+    f"{_TRIGGERS_SQL} AS triggers, "
     "d.listing_id, d.property_id, d.change_kind, "
-    "CASE WHEN d.source_kind = 'share' THEN split_part(d.change_kind, '_', 2) END AS share_kind, "
-    "CASE d.change_kind WHEN 'shared_collection' THEN d.collection_id::text "
-    "  WHEN 'shared_pipeline' THEN d.actor_account_id::text "
+    f"CASE WHEN {is_share_sql('d')} THEN split_part(d.change_kind, '_', 2) END AS share_kind, "
+    "CASE d.change_kind WHEN 'shared_pipeline' THEN d.actor_account_id::text "
+    "  WHEN 'shared_collection' THEN d.event_ref "
     "  WHEN 'shared_dashboard' THEN d.event_ref END AS share_ref, "
     "CASE WHEN d.actor_account_id IS NOT NULL THEN "
     "  (SELECT e.email FROM share_party_emails() e WHERE e.account_id = d.actor_account_id) END AS actor_email, "
-    "CASE d.change_kind WHEN 'shared_collection' THEN c.name "
+    "CASE d.change_kind "
+    "  WHEN 'shared_collection' THEN (SELECT sc.name FROM collections sc WHERE sc.id::text = d.event_ref) "
     "  WHEN 'shared_dashboard' THEN (SELECT sd.name FROM stats_dashboards sd WHERE sd.id::text = d.event_ref) "
     "  END AS share_name, "
     "CASE WHEN d.change_kind = 'shared_pipeline' THEN d.event_ref END AS share_mode, "
@@ -635,8 +667,6 @@ _DISPATCH_SELECT = (
 
 _DISPATCH_FROM = (
     "FROM notification_dispatches d "
-    "LEFT JOIN notification_subscriptions s ON s.id = d.subscription_id "
-    "LEFT JOIN collections c ON c.id = d.collection_id "
     # Surrogate join (R2): Phase A4's backfill gave every historical dispatch its
     # listing_id before migration 656 dropped the legacy sreality_id, so no row loses
     # its listing fields here. A plain equality keeps this an index lookup.
@@ -645,6 +675,13 @@ _DISPATCH_FROM = (
     "LEFT JOIN listings_public lp ON lp.id = d.listing_id "
     "LEFT JOIN properties_public pp ON pp.property_id = d.property_id "
 )
+
+
+_WHOLE_SOURCE: dict[str, str] = {
+    "watchdog": caught_by_sql(" AND nt.subscription_id IS NOT NULL"),
+    "collection_monitor": caught_by_sql(" AND nt.collection_id IS NOT NULL"),
+    "share": is_share_sql("d"),
+}
 
 
 @dataclass(frozen=True)
@@ -666,15 +703,12 @@ class FeedFilter:
         clauses = [VISIBLE_SQL]
         params: dict[str, Any] = {}
         origin: list[str] = []
-        if self.source_kind:
-            origin.append("d.source_kind = ANY(%(source_kind)s::text[])")
-            params["source_kind"] = list(self.source_kind)
+        origin += [_WHOLE_SOURCE[kind] for kind in self.source_kind]
         if self.subscription_id:
-            origin.append("d.subscription_id = ANY(%(subscription_id)s::uuid[])")
+            origin.append(caught_by_sql(" AND nt.subscription_id = ANY(%(subscription_id)s::uuid[])"))
             params["subscription_id"] = [str(i) for i in self.subscription_id]
         if self.collection_id:
-            origin.append(
-                "(d.source_kind = 'collection_monitor' AND d.collection_id = ANY(%(collection_id)s::bigint[]))")
+            origin.append(caught_by_sql(" AND nt.collection_id = ANY(%(collection_id)s::bigint[])"))
             params["collection_id"] = list(self.collection_id)
         if origin:
             clauses.append(f"({' OR '.join(origin)})")
@@ -729,8 +763,6 @@ def _dispatch_row_to_dict(cols: list[str], row: tuple[Any, ...]) -> dict[str, An
         v = out.get(k)
         if isinstance(v, datetime):
             out[k] = v.isoformat()
-    if "subscription_id" in out and out["subscription_id"] is not None:
-        out["subscription_id"] = str(out["subscription_id"])
     if "id" in out and out["id"] is not None:
         out["id"] = str(out["id"])
     if out.get("area_m2") is not None:
@@ -802,6 +834,8 @@ def mark_all_seen(conn: "psycopg.Connection", feed: FeedFilter = EVERY_ALERT) ->
     its unseen state, so a dismissal undone brings it back unread."""
     where, params = feed.where()
     with conn.cursor() as cur:
+        # Many rows a merge may be re-pointing: behind the merge, never interleaved with it.
+        cur.execute(NOTIFICATION_EVENTS_SHARED_LOCK_SQL)
         cur.execute(
             f"UPDATE notification_dispatches d SET seen_at = now() WHERE d.seen_at IS NULL AND {where}",
             params,
@@ -862,7 +896,59 @@ def _commit_one(conn: "psycopg.Connection", sql: str, params: dict[str, Any]) ->
         cur.execute(f"SET LOCAL statement_timeout = '{PRODUCER_STATEMENT_TIMEOUT}'")
         cur.execute(NOTIFICATION_EVENTS_SHARED_LOCK_SQL)
         cur.execute(sql, params)
-        return cur.rowcount or 0
+        if cur.description is None:
+            return cur.rowcount or 0
+        row = cur.fetchone()
+        return int(row[0]) if row else 0
+
+
+# Every producer statement ends the same way (ruling 2026-12-21): its CTE `told` names who is told
+# what (`source_id`, `account_id`, then _EVENT_COLUMNS), `events` writes each event once
+# (ON_EVENT_CONFLICT: an event another source already told is not written again) and `triggers` adds
+# the source to the event's row, the earliest one not a marked repeat, written by this statement or
+# before it. The statement answers the number of events it wrote.
+_EVENT_COLUMNS = (
+    "account_id, property_id, listing_id, change_kind, trigger_price_czk, prev_price_czk, event_ref, "
+    "match_reason"
+)
+_SAME_EVENT = (
+    "{x}.account_id = t.account_id AND {x}.change_kind = t.change_kind "
+    "AND {x}.property_id = t.property_id AND {x}.event_ref IS NOT DISTINCT FROM t.event_ref"
+)
+_TOLD_COUNT = " SELECT (SELECT count(*) FROM events)"
+
+
+def _tell(column: str) -> str:
+    """The `events` and `triggers` CTEs of a statement whose `told` tells the sources that
+    `column` names on the trigger row."""
+    return (
+        "events AS ("
+        f"  INSERT INTO notification_dispatches ({_EVENT_COLUMNS}) "
+        "  SELECT " + ", ".join(f"t.{c}" for c in _EVENT_COLUMNS.split(", "))
+        # Told already (an unmarked row of the same event, whatever index knows it): not written again.
+        + " FROM told t WHERE NOT EXISTS (SELECT 1 FROM notification_dispatches d "
+        f"WHERE {_SAME_EVENT.format(x='d')} AND d.actor_account_id IS NULL AND d.duplicate_of IS NULL) "
+        f"{ON_EVENT_CONFLICT} "
+        "  RETURNING id, account_id, change_kind, property_id, event_ref, dispatched_at"
+        "), "
+        "triggers AS ("
+        f"  INSERT INTO notification_dispatch_triggers (dispatch_id, account_id, {column}) "
+        "  SELECT lead.id, t.account_id, t.source_id FROM told t CROSS JOIN LATERAL ("
+        "    SELECT x.id FROM ("
+        f"      SELECT e.id, e.dispatched_at FROM events e WHERE {_SAME_EVENT.format(x='e')} "
+        "      UNION ALL "
+        "      SELECT d.id, d.dispatched_at FROM notification_dispatches d "
+        f"      WHERE {_SAME_EVENT.format(x='d')} AND d.actor_account_id IS NULL AND d.duplicate_of IS NULL"
+        "    ) x ORDER BY x.dispatched_at, x.id LIMIT 1) lead "
+        # WHERE true: after a join, the parser would read ON CONFLICT as the join's ON.
+        "  WHERE true ON CONFLICT (dispatch_id, subscription_id, collection_id) DO NOTHING RETURNING 1"
+        ")"
+    )
+
+
+# The account a watchdog's events are its own account's.
+_WATCHDOG_ACCOUNT = "(SELECT ws.account_id FROM notification_subscriptions ws WHERE ws.id = %(subscription_id)s::uuid)"
+_TELL_WATCHDOG = _tell("subscription_id")
 
 
 # The watchdogs a step serves: switched on, not retired (migration 652; deleting a watchdog retires
@@ -965,15 +1051,11 @@ _SLICE_CTE = (
     "  WHERE l.is_active AND {where}"
     ")"
 )
-# A New match's event_ref: the epoch of the pass it entered at, so each entry is its own event.
-_ENTRY_REF = "floor(extract(epoch FROM now()))::bigint::text"
+# A New match's event_ref: the epoch second its pass (`match_once`) began at, one for every watchdog
+# of the pass, so each entry is its own event and two watchdogs a property enters together tell one.
+_ENTRY_REF = "%(entry_ref)s::text"
 # Back on the market's event_ref, for every producer: the epoch of the property's return.
 _RETURN_REF = "floor(extract(epoch FROM {at}))::bigint::text"
-_NEW_COLUMNS = (
-    "(subscription_id, source_kind, property_id, listing_id, change_kind, trigger_price_czk, "
-    " prev_price_czk, event_ref, match_reason)"
-)
-
 # The pass's lock: one row per watchdog, made sure of by its first pass; a pass holds it FOR UPDATE,
 # and a second (a deploy overlap's other worker) skips the watchdog. Each later statement reads a
 # fresh snapshot, so a pass that waited on the row's insert sees the members the first one wrote.
@@ -997,23 +1079,24 @@ _SLICE_SEED_SQL = (
     "  SELECT %(subscription_id)s, s.property_id, now() FROM slice s RETURNING 1"
     "), "
     "told AS ("
-    f"  INSERT INTO notification_dispatches {_NEW_COLUMNS} "
-    "  SELECT %(subscription_id)s, 'watchdog', s.property_id, s.listing_id, 'new', s.price_czk, NULL, "
-    f"         {_ENTRY_REF}, 'listed' "
+    f"  SELECT %(subscription_id)s::uuid AS source_id, {_WATCHDOG_ACCOUNT} AS account_id, s.property_id, "
+    "         s.listing_id, 'new' AS change_kind, s.price_czk AS trigger_price_czk, "
+    f"         NULL::integer AS prev_price_czk, {_ENTRY_REF} AS event_ref, 'listed' AS match_reason "
     "  FROM slice s JOIN properties p ON p.id = s.property_id "
     f"  WHERE {visible_since_sql('p')} > now() - %(new_window)s::interval "
     f"   AND {visible_since_sql('p')} > %(active_since)s::timestamptz "
-    "    AND NOT EXISTS (SELECT 1 FROM notification_dispatches d "
-    "      WHERE d.source_kind = 'watchdog' AND d.subscription_id = %(subscription_id)s::uuid "
+    "    AND NOT EXISTS (SELECT 1 FROM notification_dispatch_triggers nt "
+    "      JOIN notification_dispatches d ON d.id = nt.dispatch_id "
+    "      WHERE nt.subscription_id = %(subscription_id)s::uuid "
     "        AND d.property_id = s.property_id AND d.change_kind = 'new' AND d.duplicate_of IS NULL "
-    "        AND d.dispatched_at >= %(active_since)s::timestamptz) "
-    f"  {ON_EVENT_CONFLICT} RETURNING 1"
+    "        AND nt.created_at >= %(active_since)s::timestamptz)"
     "), "
+    f"{_TELL_WATCHDOG}, "
     "stamped AS ("
     "  UPDATE watchdog_slices SET started_at = %(active_since)s, sliced_at = now() "
     "  WHERE subscription_id = %(subscription_id)s RETURNING 1"
-    ") "
-    "SELECT (SELECT count(*) FROM told)"
+    ")"
+    f"{_TOLD_COUNT}"
 )
 
 # Why an entry entered, of what changed about the property since `since` (the last pass, less
@@ -1078,13 +1161,15 @@ _SLICE_PASS_SQL = (
     "  DO UPDATE SET entered_at = excluded.entered_at, left_at = NULL RETURNING 1"
     "), "
     "told AS ("
-    f"  INSERT INTO notification_dispatches {_NEW_COLUMNS} "
-    "  SELECT %(subscription_id)s, 'watchdog', e.property_id, e.listing_id, "
-    "         CASE WHEN back.told THEN 'reactivated' ELSE 'new' END, "
-    "         CASE WHEN back.told THEN NULL WHEN sig.reason = 'price' THEN st.price_czk ELSE e.price_czk END, "
-    "         CASE WHEN NOT back.told AND sig.reason = 'price' THEN st.prev_price_czk END, "
-    f"         CASE WHEN back.told THEN {_RETURN_REF.format(at='p.back_on_market_at')} ELSE {_ENTRY_REF} END, "
-    "         CASE WHEN NOT back.told THEN coalesce(sig.reason, 'other') END "
+    f"  SELECT %(subscription_id)s::uuid AS source_id, {_WATCHDOG_ACCOUNT} AS account_id, e.property_id, "
+    "         e.listing_id, "
+    "         CASE WHEN back.told THEN 'reactivated' ELSE 'new' END AS change_kind, "
+    "         CASE WHEN back.told THEN NULL WHEN sig.reason = 'price' THEN st.price_czk ELSE e.price_czk END "
+    "           AS trigger_price_czk, "
+    "         CASE WHEN NOT back.told AND sig.reason = 'price' THEN st.prev_price_czk END AS prev_price_czk, "
+    f"         CASE WHEN back.told THEN {_RETURN_REF.format(at='p.back_on_market_at')} ELSE {_ENTRY_REF} END "
+    "           AS event_ref, "
+    "         CASE WHEN NOT back.told THEN coalesce(sig.reason, 'other') END AS match_reason "
     "  FROM entering e "
     "  JOIN properties p ON p.id = e.property_id "
     "  LEFT JOIN LATERAL (SELECT ps.price_czk, ps.prev_price_czk FROM listing_price_steps ps "
@@ -1111,14 +1196,14 @@ _SLICE_PASS_SQL = (
     # itself (the revived ad, the re-list's new ad or portal) is no reason of its own.
     "    AND CASE WHEN back.told THEN true "
     "             WHEN back.returned THEN coalesce(sig.reason = 'price', false) "
-    "             ELSE sig.reason IS NOT NULL OR %(always_told)s END "
-    f"  {ON_EVENT_CONFLICT} RETURNING 1"
+    "             ELSE sig.reason IS NOT NULL OR %(always_told)s END"
     "), "
+    f"{_TELL_WATCHDOG}, "
     "stamped AS ("
     "  UPDATE watchdog_slices SET sliced_at = now() "
     "  WHERE subscription_id = %(subscription_id)s RETURNING 1"
-    ") "
-    "SELECT (SELECT count(*) FROM told)"
+    ")"
+    f"{_TOLD_COUNT}"
 )
 
 # The slices no live watchdog telling 'new' keeps (switched off, retired, 'new' turned off): their
@@ -1132,7 +1217,7 @@ _SLICE_FORGET_SQL = (
 
 def _slice_pass(
     conn: "psycopg.Connection", tally: _Tally, sub_id: Any, raw_spec: Any, active_since: datetime,
-    kinds: list[str],
+    kinds: list[str], entry_ref: str,
 ) -> None:
     """One watchdog's pass in ONE transaction under the bound, so its members and its alerts land
     together and a failing watchdog rolls back alone; the events lock, SHARED, just before the one
@@ -1147,7 +1232,7 @@ def _slice_pass(
         return
     params = {**spec_params, "subscription_id": str(sub_id), "active_since": active_since,
               "new_window": NEW_WINDOW, "blink": SLICE_BLINK, "always_told": _always_told(spec),
-              "tells_return": "reactivated" in kinds}
+              "tells_return": "reactivated" in kinds, "entry_ref": entry_ref}
     try:
         with conn.transaction(), conn.cursor() as cur:
             cur.execute(f"SET LOCAL statement_timeout = '{PRODUCER_STATEMENT_TIMEOUT}'")
@@ -1176,14 +1261,15 @@ def _slice_pass(
 def match_once(conn: "psycopg.Connection") -> dict[str, int]:
     """Step watchdog_new: each live watchdog telling 'new' takes its slice and tells a New match for
     every property that entered it since its last pass (`_slice_pass`), after the slices no such
-    watchdog keeps are dropped. The identity (watchdog, 'new', property, the entry's epoch) and the
-    pass lock are the idempotence; a re-run after a pass finds no entry.
+    watchdog keeps are dropped. The identity ('new', property, the pass's epoch) and the pass lock
+    are the idempotence; a re-run after a pass finds no entry.
     """
     _commit_one(conn, _SLICE_FORGET_SQL, {})
     subs = _live_watchdogs(conn, ("new",))
+    entry_ref = str(int(time.time()))
     tally = _Tally(evaluated=len(subs))
     for sub_id, raw_spec, active_since, kinds in subs:
-        _slice_pass(conn, tally, sub_id, raw_spec, active_since, kinds)
+        _slice_pass(conn, tally, sub_id, raw_spec, active_since, kinds, entry_ref)
     return tally.stats("matches_inserted")
 
 
@@ -1194,8 +1280,8 @@ def match_once(conn: "psycopg.Connection") -> dict[str, int]:
 # the recent delistings, the ads that brought a new portal) off the market for a watchdog's spec; a
 # source with members reads its members' delistings and new portals only (`within`: the same rows,
 # as every window and group there is one property's, #2504),
-# and a `_Source` says who is told: `join` gives each event row `e` its `m` (source_id, listing_id
-# — the canonical advert —, since and kinds), so a detector fires only for a change after `since`,
+# and a `_Source` says who is told: `join` gives each event row `e` its `m` (source_id, account_id,
+# listing_id — the canonical advert —, since and kinds), so a detector fires only for a change after `since`,
 # of a kind in `kinds` (migration 735: what that watchdog or collection is set to tell), and a
 # change that predates the watching never notifies. Detection never consults dismissals;
 # VISIBLE_SQL hides a dismissed property's alerts at read time.
@@ -1203,11 +1289,9 @@ def match_once(conn: "psycopg.Connection") -> dict[str, int]:
 
 @dataclass(frozen=True)
 class _Source:
-    kind: str    # source_kind
-    column: str  # the dispatch column naming the source (source_ck)
+    column: str  # the column naming the source, on the event and on its trigger
     ctes: str    # what `join` reads, each CTE followed by ", "
     join: str    # the event row `e` -> its `m`, one per source told about it
-    scope: str   # this statement's own dispatches, on notification_dispatches
     within: str  # narrows the lifecycle reads to the source's members ({pid}); "" reads the market
     held: str = ""  # who of `m` is told a return `e`: only a source that held the property then
 
@@ -1240,11 +1324,10 @@ _HELD_AT_THE_RETURN = (
 # and 735). status='active' skips merged-away properties. Set-based: one statement serves every
 # monitored collection.
 _MONITOR = _Source(
-    kind="collection_monitor",
     column="collection_id",
     ctes=(
         "members AS ("
-        "  SELECT cp.collection_id AS source_id, p.id AS property_id, "
+        "  SELECT cp.collection_id AS source_id, c.account_id, p.id AS property_id, "
         "         p.repr_listing_ref_id AS listing_id, "
         "         greatest(cp.added_at, coalesce(c.monitoring_enabled_at, cp.added_at)) AS since, "
         "         c.notify_kinds AS kinds "
@@ -1259,7 +1342,6 @@ _MONITOR = _Source(
         "), "
     ),
     join="JOIN members m ON m.property_id = e.property_id",
-    scope="source_kind = 'collection_monitor'",
     within=_MEMBERS_ONLY,
     held=_HELD_AT_THE_RETURN,
 )
@@ -1270,15 +1352,14 @@ _MONITOR = _Source(
 # the event's own index; behind a CTE of matching properties it scanned the whole cohort once per
 # price step instead (a broad watchdog timed out, 2026-11-03).
 _WATCHDOG = _Source(
-    kind="watchdog",
     column="subscription_id",
     ctes="",
     join=(
         "JOIN properties_public l ON l.property_id = e.property_id AND {where} "
-        "CROSS JOIN LATERAL (SELECT %(subscription_id)s::uuid AS source_id, l.listing_id, "
+        f"CROSS JOIN LATERAL (SELECT %(subscription_id)s::uuid AS source_id, {_WATCHDOG_ACCOUNT} AS account_id, "
+        "                           l.listing_id, "
         "                           %(active_since)s::timestamptz AS since, %(kinds)s::text[] AS kinds) m"
     ),
-    scope="source_kind = 'watchdog' AND subscription_id = %(subscription_id)s::uuid",
     within="",
 )
 # A watchdog telling 'new' tells its Price drop / Price rise and New portal only about a member of its
@@ -1288,11 +1369,11 @@ _WATCHDOG = _Source(
 # property entered (merged in later) is no New portal: the detector's own limit (§ 3.3), keyed on
 # when the ad was first seen.
 _WATCHDOG_SLICE = _Source(
-    kind="watchdog",
     column="subscription_id",
     ctes=(
         "members AS ("
-        "  SELECT w.subscription_id AS source_id, w.property_id, p.repr_listing_ref_id AS listing_id, "
+        f"  SELECT w.subscription_id AS source_id, {_WATCHDOG_ACCOUNT} AS account_id, w.property_id, "
+        "         p.repr_listing_ref_id AS listing_id, "
         "         w.entered_at AS since, %(kinds)s::text[] AS kinds "
         "  FROM watchdog_slice_members w "
         "  JOIN watchdog_slices ws ON ws.subscription_id = w.subscription_id "
@@ -1302,7 +1383,6 @@ _WATCHDOG_SLICE = _Source(
         "), "
     ),
     join="JOIN members m ON m.property_id = e.property_id",
-    scope="source_kind = 'watchdog' AND subscription_id = %(subscription_id)s::uuid",
     within=_MEMBERS_ONLY,
 )
 
@@ -1324,20 +1404,28 @@ _CANONICAL_PRICE_STEPS = (
 _STEP_KIND = "CASE WHEN e.price_czk < e.prev_price_czk THEN 'price_drop' ELSE 'price_rise' END"
 
 
+def _told(src: _Source, events: str, listing: str, kind: str, event_ref: str, where: str, *,
+          prices: str = "NULL::integer AS trigger_price_czk, NULL::integer AS prev_price_czk") -> str:
+    """A detector's end: who of `src` is told which of its `events` rows `e`, then `_tell`."""
+    return (
+        "told AS ("
+        f"  SELECT m.source_id, m.account_id, e.property_id, {listing} AS listing_id, {kind} AS change_kind, "
+        f"         {prices}, {event_ref} AS event_ref, NULL::text AS match_reason "
+        f"  FROM {events} e {src.join} WHERE {where}"
+        "), "
+        f"{_tell(src.column)}{_TOLD_COUNT}"
+    )
+
+
 def _price_sql(src: _Source) -> str:
     """'Price drop' / 'Price rise': a canonical-ad step after `since`, of a kind the source tells.
     event_ref = the step's snapshot id, so a property that keeps dropping fires once per real cut
     and a re-scan of the window is idempotent."""
     return (
-        f"WITH {src.ctes}{_CANONICAL_PRICE_STEPS} "
-        "INSERT INTO notification_dispatches "
-        f"  ({src.column}, source_kind, property_id, listing_id, change_kind, "
-        "   trigger_price_czk, prev_price_czk, event_ref) "
-        f"SELECT m.source_id, '{src.kind}', e.property_id, e.listing_id, {_STEP_KIND}, "
-        "       e.price_czk, e.prev_price_czk, e.snapshot_id::text "
-        f"FROM canonical_steps e {src.join} "
-        f"WHERE e.scraped_at > m.since AND {_STEP_KIND} = ANY(m.kinds) "
-        f"{ON_EVENT_CONFLICT}"
+        f"WITH {src.ctes}{_CANONICAL_PRICE_STEPS}, "
+        + _told(src, "canonical_steps", "e.listing_id", _STEP_KIND, "e.snapshot_id::text",
+                f"e.scraped_at > m.since AND {_STEP_KIND} = ANY(m.kinds)",
+                prices="e.price_czk AS trigger_price_czk, e.prev_price_czk AS prev_price_czk")
     )
 
 
@@ -1356,14 +1444,10 @@ def _inactive_sql(src: _Source) -> str:
         f"{src.within.format(pid='g.property_id')} "
         "  GROUP BY g.property_id "
         "  HAVING max(g.inactive_at) < now() - %(inactive_dwell)s::interval"
-        ") "
-        "INSERT INTO notification_dispatches "
-        f"  ({src.column}, source_kind, property_id, listing_id, change_kind, event_ref) "
-        f"SELECT m.source_id, '{src.kind}', e.property_id, m.listing_id, 'inactive', "
-        "       floor(extract(epoch FROM e.inactive_at))::bigint::text "
-        f"FROM gone e {src.join} "
-        "WHERE e.inactive_at > m.since AND 'inactive' = ANY(m.kinds) "
-        f"{ON_EVENT_CONFLICT}"
+        "), "
+        + _told(src, "gone", "m.listing_id", "'inactive'",
+                "floor(extract(epoch FROM e.inactive_at))::bigint::text",
+                "e.inactive_at > m.since AND 'inactive' = ANY(m.kinds)")
     )
 
 
@@ -1382,14 +1466,9 @@ def _reactivated_sql(src: _Source) -> str:
         "  WHERE b.back_on_market_at > now() - %(monitor_window)s::interval "
         "    AND b.status = 'active' AND b.is_active"
         f"{src.within.format(pid='b.id')}"
-        ") "
-        "INSERT INTO notification_dispatches "
-        f"  ({src.column}, source_kind, property_id, listing_id, change_kind, event_ref) "
-        f"SELECT m.source_id, '{src.kind}', e.property_id, m.listing_id, 'reactivated', "
-        f"       {_RETURN_REF.format(at='e.back_on_market_at')} "
-        f"FROM back e {src.join} "
-        f"WHERE e.back_on_market_at > m.since AND 'reactivated' = ANY(m.kinds){src.held} "
-        f"{ON_EVENT_CONFLICT}"
+        "), "
+        + _told(src, "back", "m.listing_id", "'reactivated'", _RETURN_REF.format(at="e.back_on_market_at"),
+                f"e.back_on_market_at > m.since AND 'reactivated' = ANY(m.kinds){src.held}")
     )
 
 
@@ -1416,14 +1495,9 @@ def _new_source_sql(src: _Source) -> str:
         "  ) x "
         "  WHERE x.rn = 1 AND x.first_seen_at > x.prop_first "
         "    AND x.first_seen_at > now() - %(monitor_window)s::interval"
-        ") "
-        "INSERT INTO notification_dispatches "
-        f"  ({src.column}, source_kind, property_id, listing_id, change_kind, event_ref) "
-        f"SELECT m.source_id, '{src.kind}', e.property_id, e.listing_id, 'new_source', "
-        "       e.listing_id::text "
-        f"FROM intro e {src.join} "
-        "WHERE e.first_seen_at > m.since AND 'new_source' = ANY(m.kinds) "
-        f"{ON_EVENT_CONFLICT}"
+        "), "
+        + _told(src, "intro", "e.listing_id", "'new_source'", "e.listing_id::text",
+                "e.first_seen_at > m.since AND 'new_source' = ANY(m.kinds)")
     )
 
 
