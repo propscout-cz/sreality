@@ -85,6 +85,13 @@ alter table public.notification_dispatches drop constraint if exists notificatio
 alter table public.notification_dispatches alter column source_kind drop not null;
 alter table public.notification_dispatches alter column source_kind drop default;
 
+-- The event row's two source foreign keys go: ON DELETE CASCADE, so deleting the first collection that caught an
+-- event deleted it for every other source. The trigger rows carry that link, with their own keys.
+-- Every ALTER of the event table stands before the first write to it: a write queues its deferred clock trigger,
+-- and Postgres refuses to alter a table with trigger events pending.
+alter table public.notification_dispatches drop constraint if exists notification_dispatches_subscription_id_fkey;
+alter table public.notification_dispatches drop constraint if exists notification_dispatches_collection_id_fkey;
+
 create or replace function public.sync_notification_dispatches_account_id()
 returns trigger language plpgsql as $$
 begin
@@ -122,11 +129,6 @@ update public.notification_dispatches d
                     where o.id <> d.id and o.duplicate_of is null and o.change_kind = 'shared_collection'
                       and o.account_id = d.account_id and o.collection_id = d.collection_id
                       and o.actor_account_id is not distinct from d.actor_account_id);
-
--- The event row's two source foreign keys go: ON DELETE CASCADE, so deleting the first collection that caught an
--- event deleted it for every other source. The trigger rows above carry that link now, with their own keys.
-alter table public.notification_dispatches drop constraint if exists notification_dispatches_subscription_id_fkey;
-alter table public.notification_dispatches drop constraint if exists notification_dispatches_collection_id_fkey;
 
 commit;
 

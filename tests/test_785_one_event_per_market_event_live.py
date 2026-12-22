@@ -318,3 +318,23 @@ def test_an_event_told_before_the_wave_is_not_written_again(cur: Any) -> None:
     cur.execute("SELECT count(*) FROM notification_dispatches WHERE account_id = %s "
                 "AND change_kind = 'shared_collection'", (acc,))
     assert cur.fetchone()[0] == 1
+
+
+def test_785_runs_over_a_collection_share_told_before_it(cur: Any) -> None:
+    """785's transaction, run over rows as production holds them: its event_ref fill queues the event table's
+    deferred clock trigger, and an ALTER of that table after it is refused ('pending trigger events', the
+    2026-12-22 apply), so every ALTER comes before the first write."""
+    acc, sharer = _account(cur), _account(cur)
+    pid, _ = _old(cur)
+    coll = _watched(cur, acc, pid, None)
+    cur.execute("INSERT INTO notification_dispatches (collection_id, change_kind, account_id, actor_account_id) "
+                "VALUES (%s, 'shared_collection', %s, %s) RETURNING id", (coll, sharer, acc))
+    share = cur.fetchone()[0]
+    cur.execute("SET CONSTRAINTS ALL IMMEDIATE")
+    cur.execute("SET CONSTRAINTS ALL DEFERRED")
+
+    sql = (MIGRATIONS / "785_notification_dispatch_triggers.sql").read_text()
+    cur.execute(sql.split("\nbegin;\n", 1)[1].split("\ncommit;\n", 1)[0])
+
+    cur.execute("SELECT event_ref FROM notification_dispatches WHERE id = %s", (share,))
+    assert cur.fetchone()[0] == str(coll)
