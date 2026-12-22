@@ -94,6 +94,7 @@ from autodedup.incremental import (
     Limits,
     PairRow,
     PassDeadline,
+    PassResult,
     PassStopped,
     SET_CAP,
     WorkItem,
@@ -454,6 +455,14 @@ PASS_RATE_ALPHA: float = 0.5
 # database is no slower (2 s to spare at the threshold); the margin is E71's neighbourhood
 # saturating (2026-10-10: 62/125/250 adverts in 331/395/450 s, x1.14-1.19 a doubling).
 RAMP_HEADROOM: float = 0.5
+# E1005: the pairs a pass that carries re-claims (E960) may have to decide. The re-claims ride on
+# top of the claim, so the rate does not size them, and every pair of theirs is decided again:
+# 25 of them took a pass past its deadline seven times in the night of 2026-12-21, each abort
+# 1,050 s lost, the rate halved and held (E913, E1004) for a size it did not set. The deadline
+# holds about 36,000 decisions (score ~21 ms each beside 180 to 300 s of everything else;
+# 40,383 committed at 1,050.6 s); 30,000 leaves a pass about 200 s. Over it, the pair budget
+# refuses the claim before a write (E75) and the pass runs its feeds without them.
+RECLAIM_PAIRS: int = 30_000
 # E1004: the rate a deadline cut is not tried again at once. A claim the deadline cut is claimed
 # again at half its size, and the salvage (E997) has already paid for part of what the next
 # passes owe, so their seconds say nothing about a claim of the size that was cut. For
@@ -3455,6 +3464,31 @@ def _stale_claims(conn: Any, generation: str, control: Mapping[str, Any],
     return taken, sum(1 for row in ages.values() if row.stale), budget, stamps
 
 
+def _pass_in_the_clock(store: Any, facts: Any, work: Any, settings: Settings,
+                       model: LogisticModel, calibration: Calibration, **bounds: Any
+                       ) -> PassResult:
+    """The pass, its re-claims riding only when the whole of it fits the clock (E1005)."""
+    if not work.stale_claims:
+        return run_pass_bounded(store, facts, work, settings, model, calibration,
+                                limits=PASS_LIMITS, **bounds)
+    narrow = replace(PASS_LIMITS, max_pairs=min(PASS_LIMITS.max_pairs, RECLAIM_PAIRS))
+    first = run_pass_bounded(store, facts, work, settings, model, calibration,
+                             limits=narrow, attempts=1, **bounds)
+    if first.aborted != "pair_budget":
+        return first
+    # Refused before a write (E75): the same feeds again, which a second claim makes without
+    # the re-claims (`SqlWork.claim`), under the pass's own budget and the deadline.
+    result = run_pass_bounded(store, facts, work, settings, model, calibration,
+                              limits=PASS_LIMITS, **bounds)
+    result.attempts += first.attempts
+    result.wanted_by_attempt = [*first.wanted_by_attempt, *result.wanted_by_attempt]
+    result.pairs_to_decide_by_attempt = [*first.pairs_to_decide_by_attempt,
+                                         *result.pairs_to_decide_by_attempt]
+    result.reads = {reason: first.reads.get(reason, 0) + result.reads.get(reason, 0)
+                    for reason in {*first.reads, *result.reads}}
+    return result
+
+
 def _write_tried(conn: Any, generation: str, stamps: Mapping[str, str]) -> None:
     _exec(conn, RT_SETTING_WRITE_SQL, {
         "key": reconcile.tried_key(generation), "value": json.dumps(dict(stamps)),
@@ -3843,8 +3877,8 @@ def run_incremental(conn_factory: Callable[[], Any], *,
                 _exec(conn, RT_LOCK_GUARD_SQL, {"lock_timeout_ms": LOCK_TIMEOUT_MS})
                 _exec(conn, RT_IDLE_GUARD_SQL, {"idle_timeout_ms": IDLE_TIMEOUT_MS})
                 pass_now = time.time()
-                result = run_pass_bounded(
-                    store, facts, work, settings, model, calibration, limits=PASS_LIMITS,
+                result = _pass_in_the_clock(
+                    store, facts, work, settings, model, calibration,
                     generation=generation, now=pass_now,
                     hold=EvidenceHold(pass_now, EVIDENCE_HORIZON_HOURS * 3600.0),
                     deadline=deadline, stopping=stopping)
@@ -3939,11 +3973,13 @@ def run_incremental(conn_factory: Callable[[], Any], *,
             # 616 adverts, for 6 h); its count in flight still pauses and halves the next one.
             _write_tried(conn, generation, tried)
             if survived:
-                # E960: committed WITH them (its first attempt), the budget is whole again;
-                # refused or retried without them, it stands.
+                # E960: committed WITH them (its first attempt), the budget is whole again.
+                # E1005: refused or retried without them, the next pass offers half as many,
+                # as after a death, so the re-claims find the count that fits the clock.
                 committed = not stopped and result is not None and result.attempts == 1
                 _stale_budget(conn, generation,
-                              {"budget": reconcile.STALE_FLOOR if committed else stale_budget},
+                              {"budget": (reconcile.STALE_FLOOR if committed
+                                          else max(1, stale_budget // 2))},
                               "redecide_committed" if committed else "redecide_refused")
         summary: dict[str, Any] = (result.to_json() if result is not None
                                    else {"counts": {}, "aborted": stopped})
@@ -4060,6 +4096,9 @@ def run_incremental(conn_factory: Callable[[], Any], *,
         summary["rate_doubled"] = doubled
         # E1004: the commits still owed before a doubling, as the next pass will read it.
         summary["ramp_hold"] = ramp_hold
+        # E1005: the re-claims the clock's pair budget kept off this pass (0: none, or they rode).
+        summary["reclaims_refused"] = (len(stale_claims) if result is not None
+                                       and result.attempts > 1 else 0)
         summary["bootstrap"] = {
             "active": bool(bootstrap),
             "backlog": work.bootstrap_backlog,
