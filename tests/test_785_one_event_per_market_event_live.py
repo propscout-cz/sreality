@@ -287,17 +287,16 @@ def test_deleting_a_collection_never_deletes_an_event_another_source_caught(cur:
     assert [(t["kind"], t["id"]) for t in row["triggers"]] == [("watchdog", str(sid))]
 
 
-def test_an_event_told_before_the_wave_is_not_written_again(cur: Any) -> None:
-    """Before 786 only 653's index stands, and it tells a pre-wave row (it names its source) from a new one
-    (it names none). The producers' own check does not: a watchdog that catches a drop a collection told before
-    the wave joins that row and writes no second one; a re-share of a collection shared before it writes none."""
+def test_an_event_already_told_is_not_written_again(cur: Any) -> None:
+    """786's index knows a row whatever source columns it names: a watchdog that catches a drop a collection told
+    before the wave joins that row and writes no second one; a re-share of a collection shared before it writes
+    none, though a share names no property (the identity is NULLS NOT DISTINCT)."""
     from api import notifications as nf
     from api import shares
 
     acc, sharer = _account(cur), _account(cur)
     pid, step = _dropped(cur)
     coll = _watched(cur, acc, pid, None)
-    cur.execute("DROP INDEX notification_dispatches_event_uq")
     cur.execute("INSERT INTO notification_dispatches (collection_id, source_kind, property_id, change_kind, "
                 "event_ref) VALUES (%s, 'collection_monitor', %s, 'price_drop', %s) RETURNING id",
                 (coll, pid, str(step)))

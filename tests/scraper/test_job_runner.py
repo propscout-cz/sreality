@@ -174,6 +174,12 @@ class FakeLedger:
         self._record("retire", list(names))
         return []
 
+    drifted: list[str] = field(default_factory=list)  # rows another image's register and retire moved
+
+    def drift(self, entries: Sequence[Job]) -> list[str] | None:
+        self._record("drift", [j.name for j in entries])
+        return list(self.drifted)
+
     def reap_lost(self, names: Sequence[str], on_hour: Sequence[str]) -> list[str] | None:
         self._record("reap_lost", (list(names), list(on_hour)))
         return []
@@ -1506,6 +1512,72 @@ def test_registration_is_retried_every_tick_and_nothing_is_claimed_before_it_lan
     assert rig.ledger.named("due")[0][1] == ["a"], "a row the boot skipped is never claimed"
     assert [e[1] for e in rig.ledger.named("claim")] == ["a"]
     assert rig.ledger.named("retire")[0][1] == ["a", "b"], "a skipped name is still the registry's: never retired"
+
+
+def test_a_live_replica_registers_again_when_another_image_moved_its_registry(
+        caplog: pytest.LogCaptureFixture) -> None:
+    """#2778: a merge group's older deployment boots after the newest and retires the job only the newest declares.
+    The live replica sees it at its next beat and registers again, so the row is claimed without a deploy."""
+    rig = _rig([_job("a"), _job("b")], beats=True)
+    rig.runner.tick()
+    assert rig.runner.registered and len(rig.ledger.named("register")) == 1
+    assert [e[1] for e in rig.ledger.named("drift")] == [["a", "b"]], "asked with every beat"
+    rig.ledger.drifted = ["b"]
+    rig.clock.advance(job_runner.BEAT_EVERY_S + 1)
+    with caplog.at_level("WARNING", logger=job_runner.LOG.name):
+        rig.runner.tick()
+    assert not rig.runner.registered and "JOBS registry moved by another image jobs=['b']" in caplog.text
+    rig.ledger.drifted = []
+    rig.clock.advance(job_runner.CLAIM_EVERY_S + 1)
+    rig.runner.tick()
+    assert rig.runner.registered and len(rig.ledger.named("register")) == 2
+    assert [e[1] for e in rig.ledger.named("retire")][-1] == ["a", "b"]
+
+
+def test_a_row_the_database_refused_is_not_compared() -> None:
+    rig = _rig([_job("a"), _job("b")], beats=True)
+    rig.ledger.skipped = {"b": "CheckViolation: declarations_positive"}
+    rig.runner.tick()
+    assert [e[1] for e in rig.ledger.named("drift")] == [["a"]], "else it would register again with every beat"
+
+
+def test_a_refused_row_an_older_image_left_live_moves_nothing(caplog: pytest.LogCaptureFixture) -> None:
+    rig = _rig([_job("a"), _job("b")], beats=True)
+    rig.ledger.skipped = {"b": "CheckViolation: declarations_positive"}
+    rig.runner.tick()
+    rig.ledger.drifted = ["b"]
+    rig.clock.advance(job_runner.BEAT_EVERY_S + 1)
+    with caplog.at_level("WARNING", logger=job_runner.LOG.name):
+        rig.runner.tick()
+    assert len(rig.ledger.named("drift")) == 2 and rig.runner.registered
+    assert "JOBS registry moved" not in caplog.text
+
+
+def test_a_stop_that_lands_inside_the_register_writes_no_retire() -> None:
+    """The tick snapshots `stopping` once; a SIGTERM after it must not let the replaced replica finish its write."""
+    rig = _rig([_job("a")], beats=True)
+    rig.ledger.on["register"] = lambda: setattr(rig.guard, "stop_at", rig.clock())
+    rig.runner.tick()
+    assert len(rig.ledger.named("register")) == 1 and rig.ledger.named("retire") == []
+    assert not rig.runner.registered
+    rig.clock.advance(job_runner.BEAT_EVERY_S + 1)
+    rig.runner.tick()
+    assert len(rig.ledger.named("register")) == 1, "and a stopping replica never asks"
+
+
+def test_a_replica_told_to_stop_leaves_the_registry_to_the_image_that_replaces_it() -> None:
+    """The replaced image sees the new image's registry as moved; once its SIGTERM lands it never writes its own back."""
+    rig = _rig([_job("a")], beats=True)
+    rig.runner.tick()
+    rig.ledger.drifted = ["a"]
+    rig.clock.advance(job_runner.BEAT_EVERY_S + 1)
+    rig.runner.tick()
+    assert not rig.runner.registered, "the comparison ran while it was live"
+    rig.guard.stop_at = rig.clock()
+    for _ in range(3):
+        rig.clock.advance(job_runner.BEAT_EVERY_S + 1)
+        rig.runner.tick()
+    assert len(rig.ledger.named("register")) == 1 and len(rig.ledger.named("drift")) == 2
 
 
 def test_only_pid_1_reaps_orphans_and_never_a_tracked_child(monkeypatch: pytest.MonkeyPatch) -> None:

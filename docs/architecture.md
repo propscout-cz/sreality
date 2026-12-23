@@ -133,13 +133,13 @@ them; `tests/scraper/test_portal_category_coverage.py` now fails CI whenever a p
 ("Nové projekty" — developer marketing that also appears under byt/dum, and no other portal
 in the fleet carries such a category) and the rent-only `podnajem`/`ubytovani` (roommate
 search and short-term lodging classifieds, not the sale or rental of a property). So — like
-sreality/idnes (rule #19) — it is **cadence-split**: `bazos_index_walk.yml` (every 6h, full
-walk + presence nomination + enqueue) feeds the realtime worker's drain lane (bazos's only
+sreality/idnes (rule #19) — it is **cadence-split**: the job runner's `walk_bazos` (every 6 h since #2031;
+`bazos_index_walk.yml` before; full walk + presence nomination + enqueue) feeds the realtime worker's drain lane (bazos's only
 drain since Actions-exit W0, #2010). A combined run can't do both inside one job (the full 22-scope walk is
-~2600 index pages ≈ 80 min inside bazos's one 0.7 req/s budget, which the drain shares (migration 676;
-before #1852's fix the walk and drain each paced themselves at 0.5 and 0.6) — a 130-minute job timeout with a 110-minute budget — which eats
-the window, starving the drain); narrow ad-hoc runs go through the split
-workflows' dispatch inputs (`-f sale_type=… -f category=…`, or locality + radius) or
+~1,300 index pages ≈ 51 min in the 7 days to 2026-11-26 inside bazos's one 0.7 req/s budget, which the drain shares (migration 676;
+before #1852's fix the walk and drain each paced themselves at 0.5 and 0.6) — a 130-minute timeout, the runner's SIGTERM its one
+budget — which eats the window, starving the drain); narrow ad-hoc runs are runner requests with
+args (`--sale-type … --category …`, or `--locality` + `--radius-km`) or
 `scraper.bazos_main` locally. **A REMOVED ad answers HTTP 200 with the CATEGORY INDEX page** —
 bazos lands `/inzerat/<id>/…` on `/inzeraty/<slug>/`, titled `… inzerce - Reality | Bazoš.cz`,
 carrying an "Inzerát byl vymazán" banner — so, like mmreality/ceskereality/remax,
@@ -1710,9 +1710,9 @@ on 2026-12-01, and until then a file of that name would override the applied set
   daily `property_sweep` (03:00 UTC) and `broker_sweep` (06:00 UTC) since #2027, which never run beside each other
   or any other DB-heavy job (`job_lease`'s heavy turn), of the hourly claim intake `location_intake` since #2028
   and the RÚIAN registry load `ruian_load` since #2033, daily (§ Location data), and of the walks whose
-  `walk_timeout_s` fits `jobs.RUNNER_WALK_TIMEOUT_S` (60 min: web, maxima and bezrealitky since #2029, remax and
-  mmreality since #2030, each `walk_<source>` every 6 h (mmreality 12 h), and sreality hourly since #2030, with no `--max-seconds`,
-  the runner's SIGTERM at the timeout its one budget; the longer walks wait on their workflows):
+  `walk_timeout_s` fits `jobs.RUNNER_WALK_TIMEOUT_S` (130 min: web, maxima and bezrealitky since #2029, remax and
+  mmreality since #2030, bazos since #2031, each `walk_<source>` every 6 h (mmreality 12 h), and sreality hourly since #2030, with no
+  `--max-seconds`, the runner's SIGTERM at the timeout its one budget; the longer walks wait on their workflows):
   - two replicas in the worker's region, each 4 vCPU and 12 GB (8 GB until #2031), restart policy ALWAYS, `checkSuites: false`.
     Railway counts decimal bytes, so 12e9 B is 11,444 MiB in the cgroup, `jobs.REPLICA_MEMORY_MB` (a test ties them); the BOOT
     line and every beat carry `memory_limit_mb` and `cpus` as the replica's cgroup reads them;
@@ -3347,7 +3347,7 @@ renumber.** Navigate by area:
     partial on `duplicate_of IS NULL` — a `new`
     once per pass a property enters a slice at (the pass's epoch), a price step **once per snapshot** (`event_ref`), so a property that keeps
     dropping fires once per real cut — and so does the collection-monitor producer. Every producer
-    INSERT and the share grant end in `ON_EVENT_CONFLICT` (target-less until 787's wave names 786's index;
+    INSERT and the share grant end in `ON_EVENT_CONFLICT`, which names that index (
     a test pins every statement and the index to one tuple; a collection share's `event_ref` is its
     collection id, as a dashboard share's is its dashboard id); the pre-W3
     `dedupe_key` (with its UNIQUE) and `trigger_snapshot_id` were dropped by migration 656, and nothing
@@ -6161,8 +6161,11 @@ městská část → quarter pairs (`momc_cast_obce`, at that version; own place
 leaves both refreshes undone, a failed drop the pairs too); a re-dispatch heals them all.
 **Levels loaded = levels bound, served or used as match keys** (W7, `docs/design/location-quality/w7-registry.md`):
 stát, region soudržnosti, kraj, okres, obec, MOMC, část obce, KÚ. Správní obvod, ZSJ, ORP and POU were closed by
-SCD-2 (migration 718), never deleted; the loader never closes a unit it stops staging, so retiring a level is a
-migration. **An obec's okres is the one the state pack publishes on it** (`OBCE_P.OKRES_KOD`, a blocking
+SCD-2 (migration 718), never deleted; the loader never closes a unit of a LEVEL it stops staging, so retiring a level is a
+migration. Inside a loaded level it closes a unit the CSVs no longer list (#2772: ČÚZK abolished it) AFTER the
+pointer swap (`close_units_gone`, in `finish`), and aborts in the units phase, before any write, when a level would
+lose more than 3 units and more than 0.5 % of its open ones (`unit_retire_fraction`: a partial CSV) or when a dropped
+unit is still a block of a dedup scope (`unit_in_dedup_scope`: correct the scope, the next load closes it). **An obec's okres is the one the state pack publishes on it** (`OBCE_P.OKRES_KOD`, a blocking
 `okres_partition` assertion), never the CSV chain's, which alone omits Praha: Praha's okres is ČÚZK's technical
 okres 9999, "území Hlavního města Prahy", read from the pack with no constant.
 Křovák S-JTSK → WGS84 is ONE audited 1 m PROJ conversion (`location_data/krovak.py`, golden-point

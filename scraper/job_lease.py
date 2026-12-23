@@ -21,7 +21,8 @@ Three shapes over one row:
   already due when it started (`due_at` then moves on, never earlier). A cancelled, interrupted or
   skipped run is not a failure.
   The runner's boot `register`s its registry (adopting a lane-era row, skipping one the database
-  refuses) and `retire`s only rows it registered; `due` lists free rows with no open run, oldest
+  refuses) and `retire`s only rows it registered, and a live replica does both again when `drift`
+  finds that another image's boot moved the rows (#2778); `due` lists free rows with no open run, oldest
   first; `reap_lost` closes a run whose lease lapsed as `lost` (a failure), re-run at once, then
   backed off on a second loss in a row (a pure request's loss: as above). Every runner-facing call is
   one transaction under `STATEMENT_TIMEOUT_S` (`_bounded`).
@@ -36,6 +37,7 @@ Three shapes over one row:
 """
 from __future__ import annotations
 
+import json
 import logging
 import os
 import socket
@@ -604,6 +606,41 @@ def retire(conn: psycopg.Connection, names: Sequence[str], *, runner: str = RUNN
     """Retires the rows this runner registered that its registry no longer names; a lane's row is never touched."""
     with _bounded(conn) as cur:
         cur.execute(_RETIRE_SQL, {"names": list(names), "runner": runner})
+        return [row[0] for row in cur.fetchall()]
+
+
+# A row of the registry that is missing, retired, another runner's or differently declared, and a live row of this
+# runner the registry does not name: what a register and retire by another image leaves behind.
+_DRIFT_SQL = """
+WITH e AS (
+    SELECT * FROM jsonb_to_recordset(%(entries)s::jsonb)
+        AS e(job text, argv jsonb, every_s integer, offset_s integer, timeout_s integer, memory_mb integer,
+             cpus integer, resource text))
+SELECT e.job
+  FROM e LEFT JOIN scheduled_jobs s ON s.job_name = e.job
+ WHERE s.job_name IS NULL OR s.retired_at IS NOT NULL OR s.registry_at IS NULL OR s.runner <> %(runner)s
+    OR to_jsonb(s.argv) <> e.argv OR s.cadence <> make_interval(secs => e.every_s)
+    OR s.offset_s IS DISTINCT FROM e.offset_s OR s.timeout_s IS DISTINCT FROM e.timeout_s
+    OR s.memory_mb IS DISTINCT FROM e.memory_mb OR s.cpus IS DISTINCT FROM e.cpus
+    OR s.resource IS DISTINCT FROM e.resource
+UNION ALL
+SELECT s.job_name
+  FROM scheduled_jobs s
+ WHERE s.runner = %(runner)s AND s.registry_at IS NOT NULL AND s.retired_at IS NULL
+   AND s.job_name NOT IN (SELECT job FROM e)
+ ORDER BY 1
+"""
+
+
+def drift(conn: psycopg.Connection, entries: Sequence[Job], *, runner: str = RUNNER) -> list[str]:
+    """Where `scheduled_jobs` no longer says what a register and retire of `entries` would write (#2778): a merge
+    group makes one deployment per commit and Railway may boot an older one last, or beside this one; the runner
+    registers at boot, so only a live replica can put its registry back."""
+    declared = [{"job": j.name, "argv": list(j.argv), "every_s": j.every_s, "offset_s": j.offset_s,
+                 "timeout_s": j.timeout_s, "memory_mb": j.memory_mb, "cpus": j.cpus, "resource": j.resource}
+                for j in entries]
+    with _bounded(conn) as cur:
+        cur.execute(_DRIFT_SQL, {"entries": json.dumps(declared), "runner": runner})
         return [row[0] for row in cur.fetchall()]
 
 
