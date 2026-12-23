@@ -6152,8 +6152,11 @@ městská část → quarter pairs (`momc_cast_obce`, at that version; own place
 leaves both refreshes undone, a failed drop the pairs too); a re-dispatch heals them all.
 **Levels loaded = levels bound, served or used as match keys** (W7, `docs/design/location-quality/w7-registry.md`):
 stát, region soudržnosti, kraj, okres, obec, MOMC, část obce, KÚ. Správní obvod, ZSJ, ORP and POU were closed by
-SCD-2 (migration 718), never deleted; the loader never closes a unit it stops staging, so retiring a level is a
-migration. **An obec's okres is the one the state pack publishes on it** (`OBCE_P.OKRES_KOD`, a blocking
+SCD-2 (migration 718), never deleted; the loader never closes a unit of a LEVEL it stops staging, so retiring a level is a
+migration. Inside a loaded level it closes a unit the CSVs no longer list (#2772: ČÚZK abolished it) AFTER the
+pointer swap (`close_units_gone`, in `finish`), and aborts in the units phase, before any write, when a level would
+lose more than 3 units and more than 0.5 % of its open ones (`unit_retire_fraction`: a partial CSV) or when a dropped
+unit is still a block of a dedup scope (`unit_in_dedup_scope`: correct the scope, the next load closes it). **An obec's okres is the one the state pack publishes on it** (`OBCE_P.OKRES_KOD`, a blocking
 `okres_partition` assertion), never the CSV chain's, which alone omits Praha: Praha's okres is ČÚZK's technical
 okres 9999, "území Hlavního města Prahy", read from the pack with no constant.
 Křovák S-JTSK → WGS84 is ONE audited 1 m PROJ conversion (`location_data/krovak.py`, golden-point

@@ -124,8 +124,8 @@ def _utc_now() -> datetime.datetime:
 def pending_obce(conn: psycopg.Connection, version: Version) -> list[tuple[int, int]]:
     """(unit id, code) of every obec the served version holds and this load has no clean receipt for.
 
-    `last_version_id = version` and not only `valid_to is null`: the registry load never closes a unit missing
-    from a new vintage, and an abolished obec has no file.
+    `last_version_id = version` and not only `valid_to is null`: an obec the registry load did not see in this
+    vintage has no file.
     """
     with conn.cursor() as cur:
         cur.execute(
