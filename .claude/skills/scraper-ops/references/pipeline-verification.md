@@ -24,10 +24,10 @@ comes a few minutes short of a full cadence after the last one does not skip a w
 rows written since the key's `declared_at` count, as for the page and the ladder, so a newly
 registered or re-declared key is due in the run that projects it. Since wave 3 the platform alarms `jobs`, `capacity` and
 `llm`, since wave 4 the portal checks `scraping`, `publishing`, `delisting` and `coverage`, since Health dashboard
-sprint wave 5 the engine check `dedup`, and since wave 6 the `parsing` alarm and the quality gauges `data_quality`,
-`location_town_coverage` and `text_extraction` are hosted on the worker and measured by its health lane (below); the
-two keys left, `migration_drift` and `outbound_url_conformance`, are `github-actions`-hosted and measured by the middle
-step of the one hourly canary, `verify_pipeline.yml` (it also takes a manual `dry_run`; its
+sprint wave 5 the engine check `dedup`, since wave 6 the `parsing` alarm and the quality gauges `data_quality`,
+`location_town_coverage` and `text_extraction`, and since #2727 `migration_drift` are hosted on the worker and measured
+by its health lane (below); the one key left, `outbound_url_conformance`, is `github-actions`-hosted and measured by the
+middle step of the one hourly canary, `verify_pipeline.yml` (it also takes a manual `dry_run`; its
 concurrency group, `pipeline-verification`, keeps two runs from measuring a check twice); the
 weekly `outbound_url_conformance` probe rides whichever run finds it due. No result reds a run
 (`--exit-nonzero-on-fail` is gone since wave 2): the canary's
@@ -148,10 +148,11 @@ the pass locks and the watchdog in the skill's worker section. `worker_lane_stal
 the newest 25 migrations declare or drop, so a migration merged but never applied is caught in one tick
 instead of the 29 h it took on 2026-08-25 (see the `database` skill). It cannot see a
 merged-but-unapplied migration that only redefines existing objects (the migration-438 class,
-issue #1855). Only the GitHub checkout has the files, so it stays on the canary for good, hourly
-(cadence 3,600 s since wave 3, 21,600 s before); a run that finds none (the worker image has no
-`migrations/` folder) is `unknown` with `details.skipped` "no migration files on this host", never
-`ok`. Since wave 3 it lives in `scripts/checks/platform.py`, and its probe SQL
+issue #1855). Hourly (cadence 3,600 s since wave 3, 21,600 s before), on the worker since #2727: it reads the
+`migrations/` folder beside `scripts/`, which the image ships since then (after every RUN, so a migration-only change
+invalidates one cached layer; the merge redeploys the job runner too, whose watch list names every tree copied; the
+`CI: runner image` check proves the finished worker image holds the window). A run that finds no files is `unknown`
+with `details.skipped` "no migration files on this host", never `ok`. Since wave 3 it lives in `scripts/checks/platform.py`, and its probe SQL
 (`MIGRATION_OBJECT_PROBE_SQL`, `SAFE_IDENT`) in `scripts/migration_objects.py`, shared with
 `scripts/apply_migration_receipt.py`. Since Health dashboard sprint wave 6 it emits a cell per migration file
 in its window (the newest 25), named by its filename: OK applied, Problem when the file's objects are wholly
@@ -614,16 +615,15 @@ runtime the health system depends on an observer that does not run inside it. A 
 (`Check.host`, mirrored into `health_checks.host`) is where it is measured, and each host projects
 and deletes only its own registry rows:
 
-- **`github-actions`**: 2 keys since Health dashboard sprint wave 6 (12 in wave 5, 13 in wave 4, 20 in
-  wave 3, all 28 in wave 2), measured by the canary's middle step at their cadences, and they stay for
-  good: `migration_drift` needs the repository checkout, and the weekly URL probe needs an address
-  other than the scrapers'.
+- **`github-actions`**: 1 key since #2727 (2 in wave 6, 12 in wave 5, 13 in wave 4, 20 in
+  wave 3, all 28 in wave 2), measured by the canary's middle step at its cadence, and it stays for
+  good: the weekly URL probe needs an address other than the scrapers'.
 - **`pg_cron`**: `liveness`, the one watcher — a SQL function, not a `Check`, that upserts its own
   registry row.
 - **`realtime-worker`**: `jobs`, `capacity` and `llm` since wave 3, `scraping`, `publishing`,
-  `delisting` and the `coverage` gauge since wave 4, `dedup` since Health dashboard sprint wave 5, and
+  `delisting` and the `coverage` gauge since wave 4, `dedup` since Health dashboard sprint wave 5,
   `parsing` with the `data_quality`, `location_town_coverage` and `text_extraction` gauges since wave 6,
-  measured by the worker's health lane (below).
+  and `migration_drift` since #2727, measured by the worker's health lane (below).
 
 **`run_due`.** `verify_pipeline.run_due(conn, thresholds, host, *, now, on_result=insert_result, lane_budget_s=None)`
 reads which of the host's checks are due from the database (`due_checks`, so a restart re-runs
@@ -672,8 +672,8 @@ any key; it never fired), which 620 unscheduled and 643 dropped.
 **The canary: `verify_pipeline.yml`**, "Monitoring: health canary (hourly)": cron `15 * * * *`
 plus a manual dispatch whose `dry_run` input reaches the harness step only. GitHub delivers about
 five of its runs a day (median gap ~4.9 h). One job — 19 minutes since Health dashboard sprint wave 6 (the poller step 5, the harness step 6 for
-its budgets plus 180 s headroom, 8 for setup and the assertions; 2 budgets summing to 165 s since wave 6,
-12 and 615 s in wave 5 under 35 and 21 minutes, 13 and 660 s in wave 4, 20 and 1,050 s in wave 3, 28 and
+its budgets plus 180 s headroom, 8 for setup and the assertions; 1 budget of 120 s since #2727, 2 summing to 165 s
+in wave 6, 12 and 615 s in wave 5 under 35 and 21 minutes, 13 and 660 s in wave 4, 20 and 1,050 s in wave 3, 28 and
 1,410 s before),
 concurrency group `pipeline-verification` (never cancelled in progress), permissions
 `contents: read` and `actions: read`, env `SUPABASE_DB_URL` and `GITHUB_TOKEN` — in three steps:
@@ -718,8 +718,8 @@ check measured elsewhere — the watcher's, or the worker's.
 **Who watches whom.**
 - **pg_cron** (the watcher) watches the worker (its heartbeat), the ladder (`unalerted`) and every
   alarm's freshness (its `api` cell, the matcher's lease, went with the matcher in W2b, migration
-  655), the canary's GitHub-hosted keys included: a
-  canary that stops running opens a `stale:<key>` incident on Health once its hourly keys pass cadence + 18 h.
+  655), the canary's GitHub-hosted key included; since #2727 that is the weekly URL probe alone (stale at
+  7 d + 18 h), so a canary that stops running shows first as `jobs` → `gh/poller` (its cursor past 18 h).
 - **The API** (the ladder) turns what the watcher and the checks find into incidents and rungs, and
   keeps doing so for a dead worker because it does not run in the worker.
 - **GitHub** (the canary) watches pg_cron (`liveness_fresh`), the ladder
@@ -763,8 +763,8 @@ at a time under `_HEALTH_PASS_LOCK`. Each pass, `_health_sync()` runs in a threa
   host's rows;
 - every pass, `verify_pipeline.run_due(conn, THRESHOLDS, "realtime-worker", now=now,
   lane_budget_s=HEALTH_PASS_BUDGET_SECONDS)` (500 s since Health dashboard sprint wave 6; every worker alarm due at
-  once owes `scripts.verify_pipeline.WORKER_ALARMS_DUE_AT_ONCE_S`, 730 s since #2512 (670 s from the Large-compute budgets, 505 s from
-  `curation_sync`), so all but the last alarm (`parsing`, 300 s) fit even at their whole budgets (430 s) and it is deferred one tick, like a gauge
+  once owes `scripts.verify_pipeline.WORKER_ALARMS_DUE_AT_ONCE_S`, 775 s since #2727 (730 s from #2512, 670 s from the Large-compute budgets, 505 s from
+  `curation_sync`), so all but the last alarm (`parsing`, 300 s) fit even at their whole budgets (475 s) and it is deferred one tick, like a gauge
   whose budget no longer fits what is left; `tests/scraper/test_realtime_worker.py` pins both; a further alarm needs
   the pass or a budget reworked; 360 s in waves 4-5, 300 s in wave 3), which measures the due worker-hosted checks,
   each on its own clock (self-rule 3);
@@ -773,13 +773,13 @@ at a time under `_HEALTH_PASS_LOCK`. Each pass, `_health_sync()` runs in a threa
   `ctid`, until none is left.
 
 Its heartbeat `last` is `{"measured": [keys], "pruned": n}`. The worker imports
-`scripts.verify_pipeline` inside the pass (the image carries `scripts/`; `migrations/` is
-dockerignored, which only `migration_drift` reads, and that check stays on GitHub);
+`scripts.verify_pipeline` inside the pass (the image carries `scripts/`, and since #2727 the `migrations/` that only
+`migration_drift` reads);
 `verify_pipeline.main()` takes `--host github-actions` only, and the worker never calls it. The
 worker's keys carry the 45 s per-check budget (300 s `parsing`, 150 s `coverage`, 120 s `location_town_coverage` and
 `text_extraction`, 90 s `scraping`, 75 s `publishing` and `delisting`) and a staleness budget of 3 × cadence
 (30 min for `jobs`, `llm`, `scraping` and `dedup`, 90 min for `capacity`, `publishing` and `delisting`, 3 h for
-`curation_sync` and the `coverage` gauge, 18 h for `parsing` and the `data_quality`, `location_town_coverage` and
+`curation_sync`, `migration_drift` (19 h on GitHub) and the `coverage` gauge, 18 h for `parsing` and the `data_quality`, `location_town_coverage` and
 `text_extraction` gauges), so the watcher's `stale:<key>` tells a stopped worker check, alarm or gauge (since
 migration 745), within 5 min of that, its `health_lane` cell (no completed
 pass, a pass in flight or a failing spell for 10 min; a 500 s pass stays under the in-flight line, its row
@@ -1815,7 +1815,7 @@ stock read as a flow), whose wedge arm is the `jobs` lane cell and whose abort a
 
 ### `migration_drift` and `outbound_url_conformance` — explicit cells (wave 6)
 
-Both stay on GitHub. `migration_drift` emits a cell per migration file in its window (under "Walks, queues,
+The URL probe stays on GitHub; `migration_drift` runs on the worker since #2727. It emits a cell per migration file in its window (under "Walks, queues,
 lanes and migrations", above). `outbound_url_conformance` (`scripts/verify_outbound_urls.py`; domain
 `data_quality` since this wave, `scraping` before) emits a cell per portal of `claims_common.SOURCES`: Problem
 when one of its strata with at least `outbound_url_conformance_cell_min` samples is more than
