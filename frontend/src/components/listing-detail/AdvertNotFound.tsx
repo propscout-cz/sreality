@@ -1,13 +1,14 @@
 /* A portal advert we hold no row for — most often a pasted link to an ad the
  * scrapers have not reached yet. ONE state for both shells (pages/PropertyDetail
  * frames it): it says so in Czech, offers "Přidat do databáze" (the new-property
- * dialog prefilled with the pasted URL; admins only, components/NewPropertyProvider)
+ * dialog prefilled with the pasted URL; admins only, as the link route is)
  * and, when the paste carried the URL, the portal's own page (a new tab on the
  * desktop; the same window in the phone shell, where an installed iOS app opens
  * it in its in-app Safari sheet). Its own chunk: a rare
  * page, kept out of the first visit. */
 
 import { useNewPropertyDialog } from '@/components/NewPropertyProvider';
+import { useAuth } from '@/lib/auth';
 import { portalBadge } from '@/lib/portals';
 import { useNewTabProps } from '@/lib/linkGestures';
 
@@ -22,7 +23,8 @@ export default function AdvertNotFound({
   pastedUrl: string | null;
   heading: 'h1' | 'h2';
 }) {
-  const newProperty = useNewPropertyDialog();
+  const dialog = useNewPropertyDialog();
+  const newProperty = useAuth().isAdmin ? dialog : null;
   const portal = portalBadge(source, pastedUrl, 'long');
   const portalTab = useNewTabProps({ external: true });
   return (

@@ -13,7 +13,8 @@ the split is measured, not assumed:
 
   * `portal_raw_pages.html` (page_kind='detail') for the seven HTML portals — bazos,
     ceskereality, idnes, maxima, mmreality, realitymix, remax — and `web`, the tenth
-    portal (any pasted site, since 2026-10-21), staged the same way. UNIQUE(source,
+    portal (any pasted site, since 2026-10-21), staged the same way; `file`, the eleventh (an
+    uploaded document), stages the text its parser read in place of a page. UNIQUE(source,
     source_id_native, page_kind), upserted latest-wins in the SAME `write_details`
     transaction that writes the listings row, so it cannot lag the row it produced: the
     stored page IS the page the current columns were parsed from, which is why replaying it
@@ -169,6 +170,9 @@ SUBSTRATE: dict[str, PortalSubstrate] = {
     # The tenth portal: its drain stages every page it parses, and the parse is
     # deterministic over that page, so a re-derive is idempotent.
     "web": PortalSubstrate(PAGE, "scraper.web_parser", "parse_detail", False),
+    # The eleventh portal: its drain stages the document's text as the parser read it (JSON,
+    # file_parser.ParsedDocument.staged), so a re-derive needs neither R2 nor the PDF.
+    "file": PortalSubstrate(PAGE, "scraper.file_parser", "parse_staged", False),
 }
 
 # Derived from the two definitions that already exist, never restated (rule 21): a column

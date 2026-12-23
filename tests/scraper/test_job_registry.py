@@ -162,6 +162,12 @@ def test_the_walk_set_is_the_portal_list() -> None:
     assert walk_problems(jobs.declared(), _portal_classes()) == []
 
 
+def test_only_a_walk_waits_for_its_slot_after_a_timeout() -> None:
+    """#2766: a cut walk's retry is a second full walk inside the portal's cadence; every other job keeps its retry."""
+    assert {j.name for j in jobs.declared() if j.slot_after_timeout} == {
+        j.name for j in jobs.declared() if j.name.startswith(jobs.WALK_PREFIX)}
+
+
 def test_the_walk_census_fires() -> None:
     entries, portals = jobs.declared(), _portal_classes()
     assert walk_problems([j for j in entries if j.name != "walk_web"], portals)

@@ -653,6 +653,18 @@ export interface PipelineShares {
 
 /* A board card = the property_pipeline row joined to its property's display
  * fields (from properties_public) for rendering on the kanban. */
+/* A tip (migration 783, #2722): the account's private note of a property coming
+ * to market before any ad exists. What the board's `tip` column carries. */
+export interface PipelineTip {
+  id: number;
+  category_main: string;
+  category_type: string | null;
+  price_czk: number | null;
+  broker_id: number | null;
+  broker_name: string | null;
+  place_text: string | null;
+}
+
 export interface PipelineBoardCard {
   property_id: number;
   stage_id: number;
@@ -726,6 +738,9 @@ export interface PipelineBoardCard {
    * when none, or when the owner changed it since. */
   edited_by_account_id?: string | null;
   edited_at?: string | null;
+  /* A tip (migration 783): set only while the card's property has no ad yet,
+   * so the card shows the tip in place of the ad it does not have. */
+  tip?: PipelineTip | null;
   /* No image_url and no broker here on purpose. Both are DECORATIONS: they are
    * fetched by lib/hydration keyed on `listing_id` and reach the card through
    * CardHydrationProvider, so nothing on the board's critical path waits for
@@ -873,24 +888,6 @@ export interface BuildingRun {
   contextual_text: string | null;
   /* Only present on GET /buildings/{id}, not on the list endpoint. */
   children?: BuildingChildRun[];
-  /* Migration 042 — operator-uploaded images (photos / floor plans /
-   * technical drawings). Only present on the detail endpoint. */
-  attachments?: BuildingAttachment[];
-}
-
-/* Migration 042 — one operator-uploaded image attached to a building_run. */
-export interface BuildingAttachment {
-  id: number;
-  building_run_id: number;
-  filename: string;
-  mime_type: 'image/png' | 'image/jpeg' | 'image/webp';
-  byte_size: number;
-  width_px: number | null;
-  height_px: number | null;
-  storage_key: string;
-  sha256_hex: string;
-  uploaded_by: EstimationSource | null;
-  created_at: string;
 }
 
 export interface CreateBuildingIn {
@@ -1143,13 +1140,22 @@ export interface SavedDashboard {
   show_small?: boolean;
 }
 
+/* Where an alert comes FROM, as the feed filter asks it (`source_kind`). */
 export type NotificationSourceKind =
   | 'watchdog'
   | 'collection_monitor'
-  /* Something was shared with the caller (migrations 610, 641, 647): a collection
-   * (collection_id set), a pipeline or a dashboard (collection_id null); change_kind
-   * names which (migration 652), no listing subject — the sharer and the thing's name. */
+  /* Something was shared with the caller (migrations 610, 641, 647): a collection,
+   * a pipeline or a dashboard; change_kind names which (migration 652), no listing
+   * subject — the sharer and the thing's name. */
   | 'share';
+
+/* Who caught an event (migration 785): one per watchdog or watched collection,
+ * first catch first; `name` is null once the caller cannot read the source. */
+export interface DispatchTrigger {
+  kind: Exclude<NotificationSourceKind, 'share'>;
+  id: string;
+  name: string | null;
+}
 
 /* Why a dispatch fired: a detector's event, or what a share opens (the change_kind
  * CHECK of migration 652, minus the kinds no feed row carries). */
@@ -1186,13 +1192,9 @@ export type MatchReason = 'listed' | 'back' | 'price' | 'portal' | 'changed' | '
 
 export interface WatchdogDispatch {
   id: string;
-  /* Unified event model (migration 206). `source_kind` says which producer
-   * fired this row; exactly one of subscription_id / collection_id is set. */
-  source_kind: NotificationSourceKind;
-  subscription_id: string | null;
-  subscription_name: string | null;
-  collection_id: number | null;
-  collection_name: string | null;
+  /* One row per market event (rule 16): the watchdogs and collections that
+   * caught it, in wire order. Empty on a share. */
+  triggers: DispatchTrigger[];
   /* Property grain (Slice 2b). `property_id` is the property the event is
    * about — set on every watchdog / collection_monitor row, null on a share;
    * the row opens it (lib/dispatchTarget). `change_kind` is why this dispatch
@@ -1203,10 +1205,10 @@ export interface WatchdogDispatch {
    * null on a share. */
   listing_id: number | null;
   change_kind: DispatchChangeKind;
-  /* What a `share` row shares: the kind (the API reads it off change_kind,
-   * migration 652), and its id off the row's own columns — the collection id, the
-   * owner's account uuid for a pipeline (the actor), the dashboard uuid (the
-   * event_ref). Null on every other producer. */
+  /* What a share shares (a share is the row with no property): the kind (the API
+   * reads it off change_kind, migration 652), and its id off the row's own columns —
+   * the owner's account uuid for a pipeline (the actor), else the collection id or
+   * dashboard uuid (the event_ref). Null on every other producer. */
   share_kind: 'collection' | 'pipeline' | 'dashboard' | null;
   share_ref: string | null;
   /* A share stores no text (migration 656): the bell composes its sentence from
@@ -1256,10 +1258,6 @@ export interface WatchdogDispatch {
 
 export interface WatchdogDispatchesResponse {
   data: WatchdogDispatch[];
-  /* Cohort total — present on the first page only (null on cursor'd pages). */
-  total: number | null;
-  limit: number;
-  offset: number;
   next_cursor: string | null;
 }
 
@@ -1268,8 +1266,6 @@ export interface WatchdogDispatchesResponse {
 export interface NotificationUnreadCount {
   unread_count: number;
 }
-
-export type WatchdogSeenFilter = 'all' | 'seen' | 'unseen';
 
 /* One row of property_sources_public — one advert of a property: a row of the
  * property page's merged-adverts section. */

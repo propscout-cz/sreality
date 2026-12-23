@@ -7,11 +7,12 @@
  * matching the band as soon as a filter was set. The dot is decorative now;
  * the state rides on aria-describedby instead. */
 
-import { useState } from 'react';
+import { useState, type ComponentProps } from 'react';
 import { describe, expect, it, vi } from 'vitest';
 import { fireEvent, render, screen } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
 
-import { CollapsibleGroup, DecimalField, NumberCell, Segmented, SegmentedBar, TextBox } from './controls';
+import { CollapsibleGroup, DecimalField, Segmented, SegmentedBar, TextBox } from './controls';
 
 describe('<CollapsibleGroup>', () => {
   it('is named by its band title alone, with or without active filters', () => {
@@ -275,9 +276,9 @@ describe('<Segmented>', () => {
   });
 });
 
-/* The one decimal input (RunPanel's estimate inputs; the Valuo editor). */
+/* The one typed-number input (every filter box, RunPanel's estimate inputs, the Valuo editor, the map's knobs). */
 describe('<DecimalField>', () => {
-  const type = (text: string, props: { readOnly?: boolean; integer?: boolean } = {}) => {
+  const type = (text: string, props: Partial<ComponentProps<typeof DecimalField>> = {}) => {
     const onChange = vi.fn();
     const { unmount } = render(
       <DecimalField label="Plocha" value={40} onChange={onChange} suffix="m²" {...props} />,
@@ -287,19 +288,88 @@ describe('<DecimalField>', () => {
     return onChange.mock.calls;
   };
 
-  it('reads a comma as the decimal point and an empty box as null', () => {
+  it('reads a comma or a point as the decimal mark, any space as a thousands gap, an empty box as null', () => {
     expect(type(' 52,5 ')).toEqual([[52.5]]);
+    expect(type('52.5')).toEqual([[52.5]]);
+    expect(type('20 000')).toEqual([[20_000]]);
+    expect(type('1 250,5')).toEqual([[1250.5]]);
     expect(type('')).toEqual([[null]]);
   });
 
-  it('ignores text that is not a number, and every edit when read-only', () => {
+  it('ignores text that is not a number, the value it already holds, and every edit when read-only', () => {
     expect(type('52 m')).toEqual([]);
+    expect(type('-')).toEqual([]);
+    expect(type('1e3')).toEqual([]);
+    expect(type('0x10')).toEqual([]);
+    expect(type('40,0')).toEqual([]);
     expect(type('52', { readOnly: true })).toEqual([]);
   });
 
-  it('in integer mode emits a whole number, a fraction truncated like the filters always did', () => {
+  it('in integer mode emits a whole number, never a cut fraction', () => {
     expect(type('-2', { integer: true })).toEqual([[-2]]);
-    expect(type('2,5', { integer: true })).toEqual([[2]]);
+    expect(type('2,0', { integer: true })).toEqual([[2]]);
+    expect(type('2,5', { integer: true })).toEqual([]);
+  });
+
+  it('reads a point before each three digits as thousands, any other point as the decimal mark', () => {
+    expect(type('20.000')).toEqual([[20_000]]);
+    expect(type('20.000.000')).toEqual([[20_000_000]]);
+    expect(type('-1.234,5')).toEqual([[-1234.5]]);
+    expect(type('7.5')).toEqual([[7.5]]);
+    expect(type('0.125')).toEqual([[0.125]]);
+    expect(type('20.0000')).toEqual([[20]]);
+    expect(type('1.2.3')).toEqual([]);
+  });
+
+  function Held({ init, spy, onSubmit, ...box }: { init: number | null; spy?: (n: number | null) => void; onSubmit?: () => void } & Partial<Parameters<typeof DecimalField>[0]>) {
+    const [v, setV] = useState(init);
+    return (
+      <form onSubmit={(e) => { e.preventDefault(); onSubmit?.(); }}>
+        <DecimalField label="Plocha" value={v} onChange={(n) => { spy?.(n); setV(n); }} {...box} />
+        <button type="submit">Save</button>
+        <button type="button" onClick={() => setV(null)}>clear</button>
+      </form>
+    );
+  }
+
+  it.each([['1e3', false], ['1.2.3', false], ['12 m', false], ['2,7', true]] as const)(
+    'gives the old value back for %j, whatever its readable start, and refuses the next submit once', async (text, integer) => {
+      const user = userEvent.setup();
+      const [onSubmit, spy] = [vi.fn(), vi.fn()];
+      render(<Held init={50} integer={integer} spy={spy} onSubmit={onSubmit} />);
+      const box = screen.getByRole<HTMLInputElement>('textbox', { name: 'Plocha' });
+      await user.clear(box);
+      await user.type(box, `${text}{Enter}`);
+      expect(box).toHaveValue('50');
+      expect(spy).toHaveBeenLastCalledWith(50);
+      expect(box.validationMessage).toBe(`“${text}” is not a ${integer ? 'whole ' : ''}number, so the old value is back.`);
+      expect(onSubmit).not.toHaveBeenCalled();
+      await user.clear(box);
+      await user.type(box, text);
+      await user.click(screen.getByRole('button', { name: 'Save' }));
+      expect(box).toHaveValue('50');
+      expect(onSubmit).not.toHaveBeenCalled();
+      await user.type(box, '{Enter}');
+      expect(onSubmit).toHaveBeenCalledTimes(1);
+    });
+
+  it('follows Back while it is being typed in, and leaving it brings nothing back', () => {
+    const spy = vi.fn();
+    render(<Held init={null} spy={spy} />);
+    const box = screen.getByRole('textbox', { name: 'Plocha' });
+    fireEvent.change(box, { target: { value: '20000' } });
+    fireEvent.click(screen.getByRole('button', { name: 'clear' }));
+    fireEvent(window, new PopStateEvent('popstate'));
+    expect(box).toHaveValue('');
+    fireEvent.blur(box);
+    expect(spy.mock.calls).toEqual([[20_000]]);
+  });
+
+  it('emits nothing outside [min, max] while typing', () => {
+    expect(type('5000', { min: 10_000 })).toEqual([]);
+    expect(type('120', { max: 100 })).toEqual([]);
+    expect(type('10 000', { min: 10_000 })).toEqual([[10_000]]);
+    expect(type('', { min: 10_000 })).toEqual([[null]]);
   });
 
   /* Typed key by key into a host that keeps the value: the box once showed
@@ -316,47 +386,99 @@ describe('<DecimalField>', () => {
     }
     render(<Host />);
     const box = screen.getByRole('textbox', { name: 'Plocha' });
-    for (const text of ['5', '52', '52,', '52,5', '-', '-1', '50.', '50.0']) {
+    for (const text of ['5', '52', '52,', '52,5', '-', '-1', '50.', '50.0', '20 00', '20 000']) {
       fireEvent.change(box, { target: { value: text } });
       expect(box).toHaveValue(text);
     }
-    expect(seen).toEqual([5, 52, 52, 52.5, -1, 50, 50]);
+    expect(seen).toEqual([5, 52, 52.5, -1, 50, 2000, 20_000]);
   });
 
-  it('shows the value with a decimal comma again on blur and on an outside change', () => {
+  /* A host that rewrites what it is handed (a floor, a bound read as "none")
+   * never rewrites the text under the typist; the box shows it once left. */
+  it('keeps the typed text while the value changes outside, and shows the value once left', () => {
     const { rerender } = render(<DecimalField label="Plocha" value={52.5} onChange={() => {}} />);
     const box = screen.getByRole('textbox', { name: 'Plocha' });
     expect(box).toHaveValue('52,5');
     fireEvent.change(box, { target: { value: '52 m' } });
+    rerender(<DecimalField label="Plocha" value={60} onChange={() => {}} />);
     expect(box).toHaveValue('52 m');
     fireEvent.blur(box);
-    expect(box).toHaveValue('52,5');
-    rerender(<DecimalField label="Plocha" value={60} onChange={() => {}} />);
     expect(box).toHaveValue('60');
+    rerender(<DecimalField label="Plocha" value={70.25} onChange={() => {}} />);
+    expect(box).toHaveValue('70,25');
   });
 
-  /* The filter forms' box (Browse, Brokers): NumberCell's look, whole numbers. */
-  it('truncates when `integer`, and draws the NumberCell box when `cell`', () => {
+  it('settles a number outside [min, max] at its bound on blur, and a finished one goes to onCommit when given', () => {
+    const blur = (text: string, range: { min?: number; max?: number }, commit = false) => {
+      const onChange = vi.fn();
+      const onCommit = vi.fn();
+      const { unmount } = render(
+        <DecimalField label="Počet" value={null} onChange={onChange} onCommit={commit ? onCommit : undefined} {...range} />,
+      );
+      const box = screen.getByRole('textbox', { name: 'Počet' });
+      fireEvent.change(box, { target: { value: text } });
+      fireEvent.blur(box);
+      unmount();
+      return [onChange.mock.calls, onCommit.mock.calls];
+    };
+    expect(blur('5000', { min: 10_000 })).toEqual([[[10_000]], []]);
+    expect(blur('5000', { min: 10_000 }, true)).toEqual([[], [[10_000]]]);
+    expect(blur('25', { max: 12 }, true)).toEqual([[], [[12]]]);
+    expect(blur('7,5', {}, true)).toEqual([[[7.5]], [[7.5]]]);
+    expect(blur('x', {}, true)).toEqual([[], [[null]]]);
+  });
+
+  /* Enter in a form once submitted the last number a key passed on the way (the 2 of 25 under a max of 12). */
+  it('settles on Enter before a form submits, and the blur after it commits nothing twice', async () => {
+    const submitted: Array<number | null> = [];
+    const onCommit = vi.fn();
+    function Host() {
+      const [v, setV] = useState<number | null>(null);
+      return (
+        <>
+          <form onSubmit={(e) => { e.preventDefault(); submitted.push(v); }}>
+            <DecimalField label="Počet" value={v} onChange={setV} max={12} />
+          </form>
+          <DecimalField label="Plocha" value={null} onCommit={onCommit} />
+        </>
+      );
+    }
+    render(<Host />);
+    const user = userEvent.setup();
+    await user.type(screen.getByRole('textbox', { name: 'Počet' }), '25{Enter}');
+    expect(submitted).toEqual([12]);
+    expect(screen.getByRole('textbox', { name: 'Počet' })).toHaveValue('12');
+    await user.type(screen.getByRole('textbox', { name: 'Plocha' }), '7,5{Enter}');
+    await user.tab();
+    expect(onCommit.mock.calls).toEqual([[7.5]]);
+  });
+
+  /* The filter forms' box (Browse, Brokers): the inset box, whole numbers on a numeric keypad. */
+  it('emits no cut fraction when `integer`, and draws the inset box when `cell`', () => {
     const onChange = vi.fn();
     render(<DecimalField cell integer label="Cena" value={null} onChange={onChange} placeholder="Kč" />);
     const box = screen.getByRole('textbox', { name: 'Cena' });
     fireEvent.change(box, { target: { value: '1500,9' } });
-    expect(onChange.mock.calls).toEqual([[1500]]);
+    expect(onChange).not.toHaveBeenCalled();
     expect(box).toHaveAttribute('inputmode', 'numeric');
     expect(box).toHaveAttribute('placeholder', 'Kč');
     expect(box).toHaveClass('w-full', 'px-2', 'py-1.5');
   });
 
-  /* A filter box shows a value as it always did ("7.5"); only typed text gains the comma. */
-  it('shows a `cell` value as String(v), and a blur leaves the typed text alone', () => {
+  /* A `className` replaces the inset box's classes. */
+  it('shows a `cell` fraction with a comma, the typed text until left, and takes a caller look whole', () => {
     const { rerender } = render(<DecimalField cell label="Sleva" value={7.5} onChange={() => {}} />);
     const box = screen.getByRole('textbox', { name: 'Sleva' });
-    expect(box).toHaveValue('7.5');
-    fireEvent.change(box, { target: { value: '-' } });
+    expect(box).toHaveValue('7,5');
+    expect(box).toHaveAttribute('inputmode', 'decimal');
+    fireEvent.change(box, { target: { value: '7,25' } });
+    expect(box).toHaveValue('7,25');
     fireEvent.blur(box);
-    expect(box).toHaveValue('-');
-    rerender(<DecimalField cell label="Sleva" value={2.25} onChange={() => {}} />);
-    expect(box).toHaveValue('2.25');
+    expect(box).toHaveValue('7,5');
+    rerender(<DecimalField cell label="Sleva" value={2.25} placeholder={0.5} onChange={() => {}} className="w-16 px-1" />);
+    expect(box).toHaveValue('2,25');
+    expect(box).toHaveAttribute('placeholder', '0,5');
+    expect(box).toHaveAttribute('class', 'w-16 px-1');
   });
 });
 
@@ -372,7 +494,7 @@ describe('the form box', () => {
       <>
         <Segmented label="Druh" options={[{ value: 'a', label: 'A' }]} value="b" onChange={() => {}} />
         <DecimalField label="Nájem" value={1} onChange={() => {}} suffix="Kč" className="mt-1.5" />
-        <NumberCell value={null} placeholder="" onChange={() => {}} ariaLabel="Cena" />
+        <DecimalField cell label="Cena" value={null} onChange={() => {}} />
       </>,
     );
     expect(screen.getByRole('group', { name: 'Druh' }).firstElementChild).toHaveAttribute('class',

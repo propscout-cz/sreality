@@ -14,12 +14,17 @@
  * the quick path, a portal link straight to `/listing/:source/:nativeId` with the
  * URL in the navigation state, and any other link gets the server's own W1
  * sentence without a request. The last five links stay on this device as a
- * roll under the field. */
+ * roll under the field.
+ *
+ * An admin may pick a PDF instead (spec #2491): the same flow, from the file. A
+ * file is no link, so it joins no roll. */
 
 import { useId, useMemo, useRef, useState, type FormEvent } from 'react';
 import { useNavigate } from 'react-router-dom';
 
-import { NewPropertyProgress } from '@/components/NewPropertyDialog';
+import { PickFile } from '@/components/listing-detail/NoteAttachments';
+import { FileIcon } from '@/components/icons';
+import { NewPropertyProgress, PDF_ACCEPT } from '@/components/NewPropertyDialog';
 import { CheckIcon, ChevronIcon, PasteIcon } from '@/components/phone/phoneIcons';
 import { useAuth } from '@/lib/auth';
 import { fmtShortDate, fmtTime24 } from '@/lib/format';
@@ -66,7 +71,7 @@ export default function LinkPage() {
   const flow = useNewPropertyFlow({
     stay: false,
     onDone: (s) => {
-      if (s.source && s.source_id_native) {
+      if (pastedUrl.current && s.source && s.source_id_native) {
         setRecent(rememberLink({ url: pastedUrl.current, source: s.source, nativeId: s.source_id_native }));
       }
     },
@@ -98,6 +103,13 @@ export default function LinkPage() {
     pastedUrl.current = link.url;
     fieldRef.current?.blur();
     void flow.start(value);
+  };
+
+  const pickFile = (files: File[]) => {
+    if (busy) return;
+    setProblem(null);
+    pastedUrl.current = '';
+    void flow.startFile(files);
   };
 
   const onSubmit = (e: FormEvent) => {
@@ -191,11 +203,23 @@ export default function LinkPage() {
             {isAdmin ? 'Přidat' : 'Otevřít'}
           </button>
         </div>
+        {isAdmin && (
+          <PickFile
+            accept={PDF_ACCEPT}
+            onFiles={pickFile}
+            label="PDF s inzerátem"
+            disabled={busy}
+            className="mt-2 inline-flex h-11 w-full items-center justify-center gap-2 rounded-[var(--radius-sm)] border border-dashed border-[var(--color-rule-strong)] bg-[var(--color-inset)] px-3 text-[14px] text-[var(--color-ink-2)] active:bg-[var(--color-paper-2)] disabled:opacity-40"
+          >
+            <FileIcon className="h-[18px] w-[18px]" />
+            …nebo vyberte PDF
+          </PickFile>
+        )}
       </form>
 
       <p className="mt-4 text-[12px] leading-relaxed text-[var(--color-ink-3)]">
         {isAdmin
-          ? 'Inzerát přidáme do pipeline a otevřeme jeho nemovitost. Inzerát, který ještě nemáme, nejdřív stáhneme z portálu — obvykle do minuty.'
+          ? 'Inzerát přidáme do pipeline a otevřeme jeho nemovitost. Inzerát, který ještě nemáme, nejdřív stáhneme z portálu nebo přečteme z PDF — obvykle do minuty.'
           : 'Inzerát, který máme, otevře nemovitost se všemi jejími inzeráty.'}
       </p>
 

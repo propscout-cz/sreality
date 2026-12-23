@@ -376,6 +376,11 @@ def remove_card(
             "VALUES (%s, %s, 'operator', %s)",
             (property_id, from_stage_id, account_id),
         )
+        # A tip is reached only through its card, so it goes with the card (the property stays, rule 3).
+        cur.execute(
+            "DELETE FROM property_tips WHERE property_id = %s AND account_id = %s",
+            (property_id, account_id),
+        )
     return {"removed": True}
 
 

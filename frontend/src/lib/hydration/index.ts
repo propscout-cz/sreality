@@ -10,18 +10,14 @@
  * comparables joined in W7a. Anything new that renders property cards should
  * start here rather than hand-rolling another loader.
  *
- * The image lane after W7a — three fetchers, deliberately not one, and the shape
- * of each is load-bearing:
+ * The image lane — two fetchers, and the shape of each is load-bearing (the
+ * third, a one-cover-per-listing read, left when every row began paging its
+ * photos in place: components/RowPhoto, phone/RowPhotoStrip):
  *   - `useListingPhotos` (images_public, keyed on the surrogate listing_id) is
  *     THE multi-image read. Browse cards, the comparables modal and its map
  *     preview, and the listing-detail gallery all reach images through it.
  *     The phone card's strip (`useCardPhotos`, cardPhotos.ts) is a projection
  *     of this read — cover first, at most eight — never a read of its own.
- *   - `useListingCovers` (listing_cover_public, W4) stays separate because it is
- *     a different QUERY, not a different caller: a server-side DISTINCT ON that
- *     returns one row per listing. The board renders one 48px thumbnail, and
- *     asking the multi-image read for `perId: 1` is exactly the fetch-everything-
- *     then-discard W4 measured at 901 rows and 3,995 buffers for 44 cards.
  *   - `fetchImagesByListingIds` (keyed on sreality_id) survives in lib/queries
  *     for the callers whose upstream read model carries no surrogate id — the
  *     frozen pre-#879 estimation runs.
@@ -32,7 +28,6 @@
 export { CardHydrationProvider, useCardHydration, makeHydration } from './CardHydration';
 export type { CardHydration } from './CardHydration';
 export {
-  useListingCovers,
   useListingBrokers,
   useListingPhotos,
   taggedImageUrls,
@@ -41,7 +36,6 @@ export {
 export { PHOTOS_PER_CARD, cardPhotos, useCardPhotos } from './cardPhotos';
 export type { CardPhotos } from './cardPhotos';
 export type {
-  CoverByListingId,
   BrokerByListingId,
   FloorsByListingId,
   PhotosByListingId,

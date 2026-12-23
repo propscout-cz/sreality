@@ -148,7 +148,7 @@ production.
 - **Retries**: an interrupted run (deploy, kill) is due again at once and is claimed by the new deployment
   within seconds; exit 75 ("more remains") re-dues after 60 s and replaces every self-chain and PAT; failed
   runs back off exponentially from 60 s, capped at the cadence and the next slot; a timeout retries on that
-  backoff floored at the job's own `timeout_s`; a lost run (lease expired) is re-run once, then backs off. A
+  backoff floored at the job's own `timeout_s` (a walk waits for its next slot instead, #2766); a lost run (lease expired) is re-run once, then backs off. A
   DB-heavy job's failure, timeout and lost retries wait for its own hour (the next day at most); its interrupted
   run is due at once like any other (#2024 R-a), and no DB-heavy job starts while another's run is open (#2027). A SIGKILL the runner did not send (likely the OOM killer) is
   `failed`, with the peak in its error. A pure request run never moves the schedule (its exit 75 only pulls it to
@@ -374,8 +374,8 @@ from about 2,800 to 5,200 a day beside the drain's 4,200, all inside bazos's one
 Its 51 min walk then spans about 3.4 h a day, so a deploy cuts one most days and the resumed walk re-reads the cut scope.
 **The runner image, before batch 3 (#2031):** the runner's `EXTRAS` gain `browser` (`api,browser,clip,geo`), so its
 image bakes chromium as the worker's does, and `CI: runner image` launches it through `scraper/browser_fetch.py` in the
-finished image with no network; no walk moves. The ceskereality walk still needs `SCRAPER_PROXY_URL` by reference (a
-datacenter IP is refused before the interstitial) and a memory value that fits it: one exit IP's 250-page browser
+finished image with no network; no walk moves. The ceskereality walk needs `SCRAPER_PROXY_URL` (on job-runner by reference
+since #2030; a datacenter IP is refused before the interstitial) and a memory value that fits it: one exit IP's 250-page browser
 session of a full-size page held ~1,260 MB PSS (Python 231, Playwright's driver 252, chromium 780; 360 after one page;
 the image's Playwright 1.65.2 and chromium 159, 2026-11-26) against `WALK_MEMORY_MB` 512 and 35 MB of co-tenancy
 headroom (the operator chose option A on 2026-11-27: every walk declares 1,536 MB and each replica gets 12 GB, billed

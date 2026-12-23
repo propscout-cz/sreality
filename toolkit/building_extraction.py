@@ -25,7 +25,6 @@ apartment estimations.
 
 from __future__ import annotations
 
-import base64
 from typing import TYPE_CHECKING, Any
 
 from scraper import image_storage
@@ -171,7 +170,6 @@ def extract_building_units(
     force_refresh: bool = False,
     special_instructions: str | None = None,
     contextual_text: str | None = None,
-    attachments: list[dict[str, Any]] | None = None,
 ) -> dict[str, Any]:
     from toolkit import _now_iso
 
@@ -192,7 +190,6 @@ def extract_building_units(
     has_operator_inputs = bool(
         (special_instructions and special_instructions.strip())
         or (contextual_text and contextual_text.strip())
-        or attachments
     )
 
     cache_hit = False
@@ -206,14 +203,12 @@ def extract_building_units(
                 conn, llm_client, sreality_id, snapshot, resolved_max_images,
                 special_instructions=special_instructions,
                 contextual_text=contextual_text,
-                attachments=attachments,
             )
     else:
         data = _produce_extraction(
             conn, llm_client, sreality_id, snapshot, resolved_max_images,
             special_instructions=special_instructions,
             contextual_text=contextual_text,
-            attachments=attachments,
         )
 
     return {
@@ -253,7 +248,6 @@ def _produce_extraction(
     *,
     special_instructions: str | None = None,
     contextual_text: str | None = None,
-    attachments: list[dict[str, Any]] | None = None,
 ) -> dict[str, Any]:
     listing = _fetch_listing(conn, sreality_id)
     image_blocks, n_images, fallback_warning = _build_image_blocks(
@@ -286,19 +280,6 @@ def _produce_extraction(
             "text": f"Photos and floor plans from the listing ({n_images}):",
         })
         content.extend(image_blocks)
-    custom_blocks, n_custom = _build_custom_attachment_blocks(
-        conn, attachments,
-    )
-    if custom_blocks:
-        content.append({
-            "type": "text",
-            "text": (
-                f"Operator-supplied attachments ({n_custom}). Treat these "
-                "as authoritative for the layout when they conflict with "
-                "the listing photos."
-            ),
-        })
-        content.extend(custom_blocks)
     content.append({
         "type": "text",
         "text": (
@@ -331,7 +312,6 @@ def _produce_extraction(
     has_operator_inputs = bool(
         (special_instructions and special_instructions.strip())
         or (contextual_text and contextual_text.strip())
-        or attachments
     )
 
     if not has_operator_inputs:
@@ -458,41 +438,6 @@ def _build_image_blocks(
     # high because listing galleries here include floor/site plans with fine text.
     blocks = [image_block(r2, key, DOCUMENT_MAX_EDGE) for key in keys]
     return blocks, len(blocks), None
-
-
-def _build_custom_attachment_blocks(
-    conn: "psycopg.Connection",
-    attachments: list[dict[str, Any]] | None,
-) -> tuple[list[dict[str, Any]], int]:
-    """Download operator-supplied attachments from R2 and encode them as
-    Anthropic vision blocks. Returns ([], 0) when there are no attachments
-    or R2 isn't configured; callers must keep the message valid without them.
-    """
-    if not attachments:
-        return [], 0
-    if not image_storage.is_configured():
-        return [], 0
-    r2 = image_storage.R2Client.from_env()
-    blocks: list[dict[str, Any]] = []
-    for att in attachments:
-        key = att.get("storage_key")
-        mime = att.get("mime_type") or "image/jpeg"
-        if not key:
-            continue
-        try:
-            data = r2.download_bytes(key)
-        except Exception:  # noqa: BLE001
-            continue
-        encoded = base64.standard_b64encode(data).decode("ascii")
-        blocks.append({
-            "type": "image",
-            "source": {
-                "type": "base64",
-                "media_type": mime,
-                "data": encoded,
-            },
-        })
-    return blocks, len(blocks)
 
 
 def _build_text_payload(

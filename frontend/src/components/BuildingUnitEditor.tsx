@@ -18,6 +18,7 @@ import {
 } from '@/lib/api';
 import type { BuildingRun, BuildingUnit } from '@/lib/types';
 import Panel from '@/components/Panel';
+import { DecimalField } from '@/components/controls';
 
 interface Props {
   building: BuildingRun;
@@ -128,10 +129,13 @@ export default function BuildingUnitEditor({ building, onConfirmed }: Props) {
                   />
                 </td>
                 <td className="px-3 py-2 text-right">
-                  <NumberCell
+                  <DecimalField
+                    cell
+                    min={0}
                     label={`Area m² — ${r.unit_id}`}
                     value={r.area_m2}
                     onChange={(v) => patch(i, { area_m2: v })}
+                    className="w-24 bg-transparent border border-[var(--color-rule)] rounded-[var(--radius-sm)] px-2 py-1 text-right text-[0.83rem]"
                   />
                 </td>
                 <td className="px-3 py-2">
@@ -242,29 +246,6 @@ function TextCell({
       value={value ?? ''}
       onChange={(e) => onChange(e.target.value === '' ? null : e.target.value)}
       className="w-full bg-transparent border border-[var(--color-rule)] rounded-[var(--radius-sm)] px-2 py-1 text-[0.83rem]"
-    />
-  );
-}
-
-function NumberCell({
-  label, value, onChange,
-}: {
-  label: string;
-  value: number | null;
-  onChange: (v: number | null) => void;
-}) {
-  return (
-    <input
-      type="number"
-      aria-label={label}
-      min={0}
-      step="0.1"
-      value={value ?? ''}
-      onChange={(e) => {
-        const v = e.target.value;
-        onChange(v === '' ? null : Number(v));
-      }}
-      className="w-24 bg-transparent border border-[var(--color-rule)] rounded-[var(--radius-sm)] px-2 py-1 text-right text-[0.83rem]"
     />
   );
 }
