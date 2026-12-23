@@ -620,7 +620,8 @@ HELD_CHUNK: int = 50_000
 # with the store (~3,300 listings and ~40,000 images with a ~kB CLIP vector each by the eighth
 # pass of a dense scope), so unsliced the galleries' reads were the statements that grew towards
 # STATEMENT_TIMEOUT_MS. Every cohort statement is a plain `= any(ids)` filter ordered within a
-# listing, so slices of whole listings read exactly what the whole array would.
+# listing, so slices of whole listings read exactly what the whole array would. The stored
+# pairs of that neighbourhood are read in the same slices (`SqlStore.pairs_touching`, E1007).
 FACT_CHUNK: int = 500
 # How many pairs one reject-ledger statement carries (E943): a lookup or a write of a full
 # 150k-pair pass is eight statements of ~1 MB of bound arrays each, not one that grows with it.
@@ -951,11 +952,16 @@ class SqlStore:
         wanted = sorted({int(i) for i in ids})
         if not wanted:
             return {}
+        # E1007: in slices. Whole, this was the one statement of a pass that grew with its
+        # neighbourhood: 61 s for 16,230 listings (222,139 pairs) on 2026-12-23, half of
+        # STATEMENT_TIMEOUT_MS, and cancelled three times in the loaded hour before it.
         out: dict[tuple[int, int], PairRow] = {}
-        for row in self._query(RT_PAIRS_TOUCHING_SQL,
-                               {"generation": self.generation, "ids": wanted}):
-            pair = self._pair_row(row)
-            out[(pair.lo, pair.hi)] = pair
+        for start in range(0, len(wanted), FACT_CHUNK):
+            for row in self._query(RT_PAIRS_TOUCHING_SQL, {
+                    "generation": self.generation, "ids": wanted,
+                    "chunk": wanted[start:start + FACT_CHUNK]}):
+                pair = self._pair_row(row)
+                out[(pair.lo, pair.hi)] = pair
         return out
 
     def pairs_within(self, members: Iterable[int]) -> list[PairRow]:

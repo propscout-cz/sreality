@@ -267,6 +267,45 @@ def test_a_pair_round_trips_its_certificate_and_its_families(families, certifica
     assert conn.pairs[(GEN, 10, 20)]["families"] == families_bitmask(families)
 
 
+def test_the_stored_pairs_of_a_neighbourhood_are_read_in_slices_each_pair_once(
+        monkeypatch: pytest.MonkeyPatch) -> None:
+    """E1007: `pairs_touching` reads `FACT_CHUNK` listings a statement, so none grows with the
+    pass's neighbourhood. A pair is in exactly one slice (its `lo`'s when `lo` is asked for,
+    else its `hi`'s): one whose two sides fall in two slices is read once, and the slices
+    together read what the whole array did."""
+    from autodedup import incremental_lane, incremental_sql
+
+    conn = FakePg()
+    store = SqlStore(conn, GEN, **LEDGER_KEY)
+
+    def row(lo: int, hi: int) -> PairRow:
+        return PairRow(lo=lo, hi=hi, probes=["img"], from_lo=True, from_hi=False, zone="merge",
+                       score=0.9, families=["IMG"], certificate=None, veto=None,
+                       reason="model", evidence={}, context={"block": "o1"},
+                       fp_lo="d1", fp_hi="d2")
+
+    # asked for: 10, 20, 30, 40. Both sides in one slice, in two slices, only `lo` asked for,
+    # only `hi` asked for, and a pair that touches none of them.
+    store.upsert_pairs([row(10, 20), row(10, 40), row(30, 99), row(5, 40), row(7, 99)])
+    monkeypatch.setattr(incremental_lane, "FACT_CHUNK", 2)
+    read: list[list[tuple[int, int]]] = []
+    real = store._query
+
+    def query(sql: str, params: dict | None = None) -> list[tuple]:
+        rows = real(sql, params)
+        if sql == incremental_sql.RT_PAIRS_TOUCHING_SQL:
+            assert len(params["chunk"]) <= 2 and params["ids"] == [10, 20, 30, 40]
+            read.append([(int(r[0]), int(r[1])) for r in rows])
+        return rows
+
+    monkeypatch.setattr(store, "_query", query)
+    back = store.pairs_touching([40, 10, 30, 20])
+
+    assert set(back) == {(10, 20), (10, 40), (30, 99), (5, 40)}
+    assert read == [[(10, 20), (10, 40)], [(5, 40), (30, 99)]], "two slices, no pair twice"
+    assert store.sql["RT_PAIRS_TOUCHING_SQL"][0] == 2, "the heartbeat counts both statements"
+
+
 def test_the_families_column_is_a_bitmask_not_a_count() -> None:
     assert families_bitmask(["IMG"]) == FAMILY_BITS["IMG"] == 32
     assert families_bitmask(["IMG", "TXT"]) == 36
