@@ -79,10 +79,6 @@ _INSERT_SHARE_DISPATCH_SQL = (
     "INSERT INTO notification_dispatches "
     "  (change_kind, account_id, actor_account_id, event_ref) "
     "SELECT %(change_kind)s::text, %(recipient)s::uuid, %(actor)s::uuid, %(event_ref)s::text "
-    # Told already (an unmarked row of this identity, whatever index knows it): not written again.
-    "WHERE NOT EXISTS (SELECT 1 FROM notification_dispatches d WHERE d.duplicate_of IS NULL "
-    "  AND d.change_kind = %(change_kind)s::text AND d.account_id = %(recipient)s::uuid "
-    "  AND d.actor_account_id = %(actor)s::uuid AND d.event_ref IS NOT DISTINCT FROM %(event_ref)s::text) "
     f"{ON_EVENT_CONFLICT}"
 )
 

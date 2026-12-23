@@ -4,8 +4,8 @@
 
 * the **process phase** does no database I/O and sends no signal: it reaps exited leaders, waits for each job's process
   tree to empty, and settles each run into an outcome and a due kind (`settle`);
-* the **ledger phase** releases settled runs, renews leases, then (not stopping) registers the registry at boot,
-  reaps lost runs, lists due jobs oldest first and claims them up to `MAX_CHILDREN`, beats and prunes.
+* the **ledger phase** releases settled runs, renews leases, then (not stopping) registers the registry at boot (and
+  again whenever a beat finds that another image's boot moved it, #2778), reaps lost runs, lists due jobs oldest first and claims them up to `MAX_CHILDREN`, beats and prunes.
 
 The guard thread (`scraper.job_process.Guard`) sends every signal. A stop stops the claims; the loop keeps renewing
 and releasing until nothing runs. All SQL is `scraper.job_lease`'s; a scheduler reads `jobs.runner_jobs()` only.
@@ -173,6 +173,7 @@ class Ledger(Protocol):
     def begin(self, *, stopping: bool) -> None: ...
     def register(self, entries: Sequence[Job]) -> job_lease.Registered | None: ...
     def retire(self, names: Sequence[str]) -> list[str] | None: ...
+    def drift(self, entries: Sequence[Job]) -> list[str] | None: ...
     def reap_lost(self, names: Sequence[str], on_hour: Sequence[str]) -> list[str] | None: ...
     def due(self, names: Sequence[str]) -> list[str] | None: ...
     def claim(self, name: str) -> job_lease.Lease | None: ...
@@ -311,13 +312,17 @@ class Runner:
             self._next_beat_at, self._passes_at_beat = now + BEAT_EVERY_S, self.claim_passes
             self._ask(self.ledger.beat, self._details(now))
             self._ask(self.ledger.forget_replaced)
+            self._take_back()
         if self.service and now >= self._next_prune_at and self.ledger.up:
             self._next_prune_at = now + PRUNE_EVERY_S
             self._ask(self.ledger.prune)
 
     def _register(self) -> None:
+        # Read live: a stop that lands after the tick's snapshot must not let a replaced replica write its registry.
+        if self.stopping:
+            return
         result = self._ask(self.ledger.register, self.registry)
-        if not isinstance(result, job_lease.Registered):
+        if not isinstance(result, job_lease.Registered) or self.stopping:
             return
         retired = self._ask(self.ledger.retire, [j.name for j in self.registry])
         if retired is None:
@@ -328,6 +333,17 @@ class Runner:
                  retired, sorted(result.skipped))
         for name, why in sorted(result.skipped.items()):
             LOG.error("JOBS skip job=%s why=%s", name, why)
+
+    def _take_back(self) -> None:
+        """#2778: this replica registered at boot only, and another image's boot (an older commit of one merge group
+        may boot last) registers and retires by ITS registry. With each beat a live replica compares the table with
+        its own and registers again at the next tick, so the image the deploy keeps has the last word; a stopping
+        replica never does."""
+        moved = self._ask(self.ledger.drift, [j for j in self.registry if j.name not in self.skipped])
+        moved = [name for name in moved or () if name not in self.skipped]  # a refused row an older image left live
+        if moved:
+            LOG.warning("JOBS registry moved by another image jobs=%s: registering again", moved)
+            self.registered = False
 
     def _release(self) -> None:
         for done in list(self.finished):
@@ -473,6 +489,9 @@ class PgLedger:
 
     def retire(self, names: Sequence[str]) -> list[str] | None:
         return self._list(self._ask("retire", lambda c: job_lease.retire(c, names)))
+
+    def drift(self, entries: Sequence[Job]) -> list[str] | None:
+        return self._list(self._ask("drift", lambda c: job_lease.drift(c, entries)))
 
     def reap_lost(self, names: Sequence[str], on_hour: Sequence[str]) -> list[str] | None:
         return self._list(self._ask("reap_lost", lambda c: job_lease.reap_lost(c, names=names, on_hour=on_hour)))
