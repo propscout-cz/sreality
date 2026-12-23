@@ -4,8 +4,8 @@
 
 * the **process phase** does no database I/O and sends no signal: it reaps exited leaders, waits for each job's process
   tree to empty, and settles each run into an outcome and a due kind (`settle`);
-* the **ledger phase** releases settled runs, renews leases, then (not stopping) registers the registry at boot,
-  reaps lost runs, lists due jobs oldest first and claims them up to `MAX_CHILDREN`, beats and prunes.
+* the **ledger phase** releases settled runs, renews leases, then (not stopping) registers the registry at boot (and
+  again whenever a beat finds that another image's boot moved it, #2778), reaps lost runs, lists due jobs oldest first and claims them up to `MAX_CHILDREN`, beats and prunes.
 
 The guard thread (`scraper.job_process.Guard`) sends every signal. A stop stops the claims; the loop keeps renewing
 and releasing until nothing runs. All SQL is `scraper.job_lease`'s; a scheduler reads `jobs.runner_jobs()` only.
@@ -318,8 +318,11 @@ class Runner:
             self._ask(self.ledger.prune)
 
     def _register(self) -> None:
+        # Read live: a stop that lands after the tick's snapshot must not let a replaced replica write its registry.
+        if self.stopping:
+            return
         result = self._ask(self.ledger.register, self.registry)
-        if not isinstance(result, job_lease.Registered):
+        if not isinstance(result, job_lease.Registered) or self.stopping:
             return
         retired = self._ask(self.ledger.retire, [j.name for j in self.registry])
         if retired is None:

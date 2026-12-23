@@ -21,7 +21,8 @@ Three shapes over one row:
   already due when it started (`due_at` then moves on, never earlier). A cancelled, interrupted or
   skipped run is not a failure.
   The runner's boot `register`s its registry (adopting a lane-era row, skipping one the database
-  refuses) and `retire`s only rows it registered; `due` lists free rows with no open run, oldest
+  refuses) and `retire`s only rows it registered, and a live replica does both again when `drift`
+  finds that another image's boot moved the rows (#2778); `due` lists free rows with no open run, oldest
   first; `reap_lost` closes a run whose lease lapsed as `lost` (a failure), re-run at once, then
   backed off on a second loss in a row (a pure request's loss: as above). Every runner-facing call is
   one transaction under `STATEMENT_TIMEOUT_S` (`_bounded`).

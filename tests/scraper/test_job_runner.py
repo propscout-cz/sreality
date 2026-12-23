@@ -1541,6 +1541,30 @@ def test_a_row_the_database_refused_is_not_compared() -> None:
     assert [e[1] for e in rig.ledger.named("drift")] == [["a"]], "else it would register again with every beat"
 
 
+def test_a_refused_row_an_older_image_left_live_moves_nothing(caplog: pytest.LogCaptureFixture) -> None:
+    rig = _rig([_job("a"), _job("b")], beats=True)
+    rig.ledger.skipped = {"b": "CheckViolation: declarations_positive"}
+    rig.runner.tick()
+    rig.ledger.drifted = ["b"]
+    rig.clock.advance(job_runner.BEAT_EVERY_S + 1)
+    with caplog.at_level("WARNING", logger=job_runner.LOG.name):
+        rig.runner.tick()
+    assert len(rig.ledger.named("drift")) == 2 and rig.runner.registered
+    assert "JOBS registry moved" not in caplog.text
+
+
+def test_a_stop_that_lands_inside_the_register_writes_no_retire() -> None:
+    """The tick snapshots `stopping` once; a SIGTERM after it must not let the replaced replica finish its write."""
+    rig = _rig([_job("a")], beats=True)
+    rig.ledger.on["register"] = lambda: setattr(rig.guard, "stop_at", rig.clock())
+    rig.runner.tick()
+    assert len(rig.ledger.named("register")) == 1 and rig.ledger.named("retire") == []
+    assert not rig.runner.registered
+    rig.clock.advance(job_runner.BEAT_EVERY_S + 1)
+    rig.runner.tick()
+    assert len(rig.ledger.named("register")) == 1, "and a stopping replica never asks"
+
+
 def test_a_replica_told_to_stop_leaves_the_registry_to_the_image_that_replaces_it() -> None:
     """The replaced image sees the new image's registry as moved; once its SIGTERM lands it never writes its own back."""
     rig = _rig([_job("a")], beats=True)

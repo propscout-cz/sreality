@@ -547,8 +547,9 @@ def test_drift_names_what_another_images_boot_moved_and_a_second_register_puts_i
     names = [kept.name, new.name, dropped.name]
     newest, older = [kept, new], [replace(kept, timeout_s=kept.timeout_s + 60), dropped]
     job_lease.register(cur.connection, newest)
-    cur.execute("SELECT due_at, registry_at FROM scheduled_jobs WHERE job_name = %s", (new.name,))
-    before = cur.fetchone()
+    cur.execute("UPDATE scheduled_jobs SET due_at = now() - interval '5 minutes' WHERE job_name = %s"
+                " RETURNING due_at, registry_at", (new.name,))
+    before = cur.fetchone()  # a slot already due: a re-slot would move it ahead of now()
     assert _ours(cur, newest, names) == []
     job_lease.register(cur.connection, older)
     assert job_lease.retire(cur.connection, [j.name for j in older]) == [new.name]
