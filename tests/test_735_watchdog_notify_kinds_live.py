@@ -15,7 +15,7 @@ from typing import Any
 import psycopg
 import pytest
 
-from tests._live_property import REQUIRED_DB, _account, _advert, _property, _recompute, _snapshot
+from tests._live_property import REQUIRED_DB, _account, _advert, _caught, _property, _recompute, _snapshot
 
 pytestmark = REQUIRED_DB
 
@@ -72,15 +72,18 @@ def _members(cur: Any, sid: Any, *pids: int) -> dict[int, bool]:
 
 
 def _told(cur: Any, pid: int) -> list[tuple[Any, str, str | None]]:
-    cur.execute("SELECT subscription_id, change_kind, event_ref FROM notification_dispatches "
-                "WHERE property_id = %s ORDER BY dispatched_at, change_kind", (pid,))
+    """Each alert on `pid` once per source that caught it: the watchdog (NULL for a collection), kind, event_ref."""
+    cur.execute("SELECT t.subscription_id, d.change_kind, d.event_ref FROM notification_dispatches d "
+                "LEFT JOIN notification_dispatch_triggers t ON t.dispatch_id = d.id "
+                "WHERE d.property_id = %s ORDER BY d.dispatched_at, d.change_kind, t.created_at", (pid,))
     return cur.fetchall()
 
 
 def _new_matches(cur: Any, sid: Any, *pids: int) -> list[tuple[int, str | None, int | None, int | None]]:
-    cur.execute("SELECT property_id, match_reason, trigger_price_czk, prev_price_czk FROM notification_dispatches "
-                "WHERE subscription_id = %s AND change_kind = 'new' AND property_id = ANY(%s) ORDER BY property_id",
-                (sid, list(pids)))
+    cur.execute("SELECT d.property_id, d.match_reason, d.trigger_price_czk, d.prev_price_czk "
+                "FROM notification_dispatches d JOIN notification_dispatch_triggers t ON t.dispatch_id = d.id "
+                "WHERE t.subscription_id = %s AND d.change_kind = 'new' AND d.property_id = ANY(%s) "
+                "ORDER BY d.property_id", (sid, list(pids)))
     return cur.fetchall()
 
 
@@ -160,9 +163,11 @@ def test_a_start_takes_the_slice_silently_and_tells_only_what_was_published_afte
     told_before = _property(cur)
     tlid = _advert(cur, told_before, source="bezrealitky")
     _served(cur, told_before, tlid)
-    # The matcher before the slice told it already, with no event_ref.
+    # The matcher before the slice told it already, with no event_ref; migration 785 gave the row its trigger.
     cur.execute("INSERT INTO notification_dispatches (subscription_id, source_kind, property_id, listing_id, "
-                "change_kind) VALUES (%s, 'watchdog', %s, %s, 'new')", (sid, told_before, tlid))
+                "change_kind) VALUES (%s, 'watchdog', %s, %s, 'new') RETURNING id", (sid, told_before, tlid))
+    cur.execute("INSERT INTO notification_dispatch_triggers (dispatch_id, account_id, subscription_id) "
+                "VALUES (%s, %s, %s)", (cur.fetchone()[0], acc, sid))
 
     stats = nf.match_once(cur.connection)
     assert stats["matches_inserted"] == 1 and stats["subscriptions_failed"] == 0
@@ -437,6 +442,7 @@ def test_two_new_matches_of_one_property_inside_the_day_are_merge_twins_and_the_
                     "  change_kind, event_ref, match_reason, dispatched_at) "
                     "VALUES (%s, 'watchdog', %s, %s, 'new', %s, %s, now() - make_interval(secs => %s))",
                     (sid, prop, lid, str(hours_ago), reason, hours_ago * 3600))
+        _caught(cur)
 
     def visible(prop: int) -> list[str]:
         cur.execute(f"SELECT d.event_ref FROM notification_dispatches d WHERE d.property_id = %s AND {nf.VISIBLE_SQL} "
@@ -580,8 +586,9 @@ def test_a_collection_is_told_a_return_with_or_without_left_the_market(cur: Any,
     cur.execute("SELECT floor(extract(epoch FROM back_on_market_at))::bigint::text FROM properties WHERE id = %s",
                 (pid,))
     back = cur.fetchone()[0]
-    cur.execute("SELECT change_kind, event_ref FROM notification_dispatches WHERE collection_id = %s "
-                "ORDER BY change_kind", (cid,))
+    cur.execute("SELECT d.change_kind, d.event_ref FROM notification_dispatches d "
+                "JOIN notification_dispatch_triggers t ON t.dispatch_id = d.id WHERE t.collection_id = %s "
+                "ORDER BY d.change_kind", (cid,))
     left = [("inactive", str(int(gone_at.timestamp())))] if "inactive" in kinds else []
     assert cur.fetchall() == [*left, ("reactivated", back)]
 
@@ -600,10 +607,12 @@ def test_a_collection_set_to_price_rises_is_told_a_rise_and_not_a_drop(cur: Any)
     down = _snapshot(cur, lid, 5_100_000, hours_ago=1)
 
     nf.match_changes_once(cur.connection)
-    cur.execute("SELECT collection_id, change_kind, event_ref FROM notification_dispatches "
-                "WHERE property_id = %s ORDER BY collection_id, event_ref", (pid,))
+    cur.execute("SELECT t.collection_id, d.change_kind, d.event_ref FROM notification_dispatches d "
+                "JOIN notification_dispatch_triggers t ON t.dispatch_id = d.id WHERE d.property_id = %s", (pid,))
     assert sorted(cur.fetchall()) == sorted([(rises, "price_rise", str(up)), (every, "price_rise", str(up)),
                                              (every, "price_drop", str(down))])
+    cur.execute("SELECT change_kind, count(*) FROM notification_dispatches WHERE property_id = %s GROUP BY 1", (pid,))
+    assert dict(cur.fetchall()) == {"price_rise": 1, "price_drop": 1}, "one event for both collections"
 
 
 def test_a_collection_that_left_out_new_portal_is_not_told_one(cur: Any) -> None:
@@ -619,8 +628,8 @@ def test_a_collection_that_left_out_new_portal_is_not_told_one(cur: Any) -> None
 
     stats = nf.match_lifecycle_once(cur.connection)
     assert stats["monitored_collections"] >= 2
-    cur.execute("SELECT collection_id, change_kind, event_ref FROM notification_dispatches WHERE property_id = %s",
-                (pid,))
+    cur.execute("SELECT t.collection_id, d.change_kind, d.event_ref FROM notification_dispatches d "
+                "JOIN notification_dispatch_triggers t ON t.dispatch_id = d.id WHERE d.property_id = %s", (pid,))
     assert cur.fetchall() == [(every, "new_source", str(joined))], f"collection {quiet} tells price drops only"
 
 
@@ -628,7 +637,7 @@ def test_a_source_with_members_reads_only_theirs_and_writes_what_the_market_read
     """#2504: the monitor and a slice read only their members' delistings and new portals. Rendered over the market
     (`within` cleared, the shape before), each statement writes the very same rows: every window and group there is
     one property's, so a member's row cannot change, and a stranger's event never had anyone to tell. A property in
-    two collections is told once per collection (the narrowing is a semi-join)."""
+    two collections is one event both collections caught (the narrowing is a semi-join)."""
     from dataclasses import replace
 
     from api import notifications as nf
@@ -666,10 +675,17 @@ def test_a_source_with_members_reads_only_theirs_and_writes_what_the_market_read
     sliced_params = {**monitor, "subscription_id": str(sid), "active_since": cur.fetchone()[0],
                      "kinds": ["new", "new_source"]}
 
+    caught = ("SELECT t.collection_id, t.subscription_id, d.property_id, d.change_kind, d.event_ref "
+              "FROM notification_dispatch_triggers t JOIN notification_dispatches d ON d.id = t.dispatch_id")
+
     def written(sql: str, params: dict[str, Any]) -> list[tuple[Any, ...]]:
+        """Who the statement told what: the trigger rows it added, each with its event."""
+        cur.execute(caught)
+        before = set(cur.fetchall())
         cur.execute("SAVEPOINT shape")
-        cur.execute(sql + " RETURNING collection_id, subscription_id, property_id, change_kind, event_ref", params)
-        rows = sorted(cur.fetchall(), key=str)
+        cur.execute(sql, params)
+        cur.execute(caught)
+        rows = sorted(set(cur.fetchall()) - before, key=str)
         cur.execute("ROLLBACK TO SAVEPOINT shape")
         return rows
 

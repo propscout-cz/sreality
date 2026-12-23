@@ -1,6 +1,7 @@
 /* The one Notifications feed: watchdog matches, collection-monitor change
  * events and things shared with me, from one endpoint. A read/triage surface —
- * filter by source / seen, mark one or all read, open what a row is about
+ * filter by where a row comes from, its event and unread (the URL holds the filter,
+ * lib/feedFilter; "Mark read" marks what it shows), mark one read, open what a row is about
  * (lib/dispatchTarget; on the desktop in a new tab, so the feed stays where it
  * was — lib/linkGestures `useNewTabProps`). The deal pipeline, the watchdog list and this feed stay
  * distinct; this is where "what changed about things I care about" lives, and
@@ -15,14 +16,15 @@
  * roll's do, and a row turns into two lines beside its photo — kind and time,
  * then what it is about — whose prices never split.
  *
- * A listing row leads with the cover of the ad it fired on (lib/hydration: one
- * cover read per loaded page, never a gate on the row). The photo's box is fixed
- * before the photo lands, so a row never reflows; a share has no ad and no box.
+ * A listing row leads with the photos of the ad it fired on (components/RowPhoto
+ * over lib/hydration's photo read, never a gate on the row), paged in place and
+ * drawn small or large by the page's own switch. The photo's box is fixed before
+ * the photo lands, so a row never reflows; a share has no ad and no box.
  *
  * A coalesced push opens this page as `/notifications?d={delivery}`: the open is
  * reported once and the parameter dropped (lib/push). */
 
-import { useId, useMemo, useState, type MouseEvent } from 'react';
+import { Suspense, useId, useMemo, useRef, type MouseEvent } from 'react';
 import { Link } from 'react-router-dom';
 import { useMutation, useQueryClient, type InfiniteData } from '@tanstack/react-query';
 import {
@@ -31,6 +33,7 @@ import {
   markWatchdogDispatchSeen,
 } from '@/lib/api';
 import { revalidateTables, tableReads } from '@/lib/curationSync';
+import { narrowsFeed, useFeedFilter, type FeedFilter } from '@/lib/feedFilter';
 import { notificationKeys } from '@/lib/queries';
 import { cachePatch } from '@/lib/revalidate';
 import { useListHold } from '@/lib/useListHold';
@@ -38,6 +41,7 @@ import { useOptimisticWrite } from '@/lib/useOptimisticWrite';
 import { dispatchTarget } from '@/lib/dispatchTarget';
 import { useNewTabProps } from '@/lib/linkGestures';
 import { ROUTES } from '@/lib/routes';
+import { lazyChunk } from '@/lib/lazyChunk';
 import { usePageTitle } from '@/lib/pageTitle';
 import { usePhoneShell } from '@/lib/phoneShell';
 import { usePushOpenedParam } from '@/lib/push';
@@ -46,54 +50,42 @@ import { useInfiniteList, type InfiniteListPage } from '@/lib/useInfiniteList';
 import { fmtAbsolute, fmtCount, fmtCzk, fmtRelative } from '@/lib/format';
 import { listingKindLabel } from '@/lib/enums';
 import { CHANGE_META, matchReasonLabel } from '@/lib/changeKinds';
-import { CardHydrationProvider, useCardHydration } from '@/lib/hydration';
+import { CardHydrationProvider } from '@/lib/hydration';
+import { PHOTOS_PER_CARD } from '@/lib/hydration/cardPhotos';
 import ErrorBanner from '@/components/ErrorBanner';
+import FeedFilterBar from '@/components/FeedFilterBar';
+import { pagePhotosOnArrows, type ImageCarouselHandle } from '@/components/ImageCarousel';
 import InfiniteSentinel from '@/components/InfiniteSentinel';
-import { PHOTO_DARK } from '@/components/phone/CardPhotoStrip';
-import { SegmentedBar, type SegmentOption } from '@/components/controls';
-import type {
-  NotificationSourceKind,
-  WatchdogDispatch,
-  WatchdogSeenFilter,
-} from '@/lib/types';
-
-type SourceFilter = NotificationSourceKind | 'all';
+import {
+  ListingRowPhoto,
+  ROW_PHOTO_WIDTH,
+  RowPhotoSizeToggle,
+  useRowPhotoSize,
+  type RowPhotoSize,
+} from '@/components/RowPhoto';
+import type { DispatchTrigger, WatchdogDispatch } from '@/lib/types';
 
 const PAGE_SIZE = 50;
 const noop = () => {};
 /* The one decoration a row renders; every other is off (lib/hydration). */
-const COVERS = { covers: true } as const;
+const PHOTOS = { photos: PHOTOS_PER_CARD } as const;
+/* The phone's strip stays out of the first-visit bundle, as the phone rolls do. */
+const RowPhotoStrip = lazyChunk(() => import('@/components/phone/RowPhotoStrip'));
+const PHOTO_SIZE_KEY = 'sreality.notifications.photoSize';
 
 /* dispatchTarget's answer for a row with nothing to open: the feed itself. */
 const FEED = ROUTES.notifications.build();
 
-/* The two filters each pick one: the one joined bar (SegmentedBar), in the phone
- * tone inside the phone frame (chosen = ink on the inset well, never copper). */
-const SOURCE_OPTS: ReadonlyArray<SegmentOption<SourceFilter>> = [
-  { value: 'all', label: 'All' },
-  { value: 'collection_monitor', label: 'Collections' },
-  { value: 'watchdog', label: 'Watchdogs' },
-  { value: 'share', label: 'Shared' },
-];
-
-const SEEN_OPTS: ReadonlyArray<SegmentOption<WatchdogSeenFilter>> = [
-  { value: 'all', label: 'All' },
-  { value: 'unseen', label: 'Unread' },
-];
-
 export default function Notifications() {
   const qc = useQueryClient();
-  const [source, setSource] = useState<SourceFilter>('all');
-  const [seen, setSeen] = useState<WatchdogSeenFilter>('all');
+  const [filter, setFilter] = useFeedFilter();
   usePushOpenedParam();
 
-  const feedKey = notificationKeys.feed({ source, seen });
+  const feedKey = notificationKeys.feed(filter);
   const feed = useInfiniteList<WatchdogDispatch>({
     queryKey: feedKey,
     queryFn: async (cursor) => {
-      const resp = await listNotifications({
-        source_kind: source === 'all' ? undefined : source,
-        seen,
+      const resp = await listNotifications(filter, {
         limit: PAGE_SIZE,
         cursor: (cursor as string | null) ?? undefined,
       });
@@ -109,7 +101,7 @@ export default function Notifications() {
   const hand = useListHold([feedKey]);
 
   const markAll = useMutation({
-    mutationFn: () => markAllNotificationsSeen(),
+    mutationFn: () => markAllNotificationsSeen(filter),
     onSuccess: () => revalidateTables(qc, ['notification_dispatches']),
   });
 
@@ -139,6 +131,7 @@ export default function Notifications() {
   const phone = usePhoneShell();
   usePageTitle(!phone && unread > 0 ? `Notifications (${unread > 99 ? '99+' : unread})` : null);
   const tone = phone ? 'phone' : 'desktop';
+  const photoSize = useRowPhotoSize(PHOTO_SIZE_KEY);
 
   return (
     <div className="px-6 py-8 max-w-5xl mx-auto max-md:px-4 max-md:pt-5 max-md:pb-6">
@@ -148,10 +141,19 @@ export default function Notifications() {
         markAllPending={markAll.isPending}
       />
 
-      <div className="mt-6 flex flex-wrap items-center gap-x-6 gap-y-3 max-md:mt-4 max-md:gap-y-2">
-        <SegmentedBar hug tone={tone} label="Source" options={SOURCE_OPTS} value={source} onChange={setSource} />
-        <SegmentedBar hug tone={tone} label="Read state" options={SEEN_OPTS} value={seen} onChange={setSeen} />
-      </div>
+      <FeedFilterBar
+        filter={filter}
+        onChange={setFilter}
+        tone={tone}
+        /* The phone's row photo is its own strip, at its own size. */
+        trailing={
+          phone ? null : (
+            <div className="ml-auto">
+              <RowPhotoSizeToggle size={photoSize} />
+            </div>
+          )
+        }
+      />
 
       <div {...hand} className="mt-7 max-md:mt-4">
         {feed.isLoading ? (
@@ -159,12 +161,12 @@ export default function Notifications() {
         ) : failed && rows.length === 0 ? (
           failed
         ) : rows.length === 0 ? (
-          <EmptyState seen={seen} />
+          <EmptyState filter={filter} />
         ) : (
           <>
             <ul className="divide-y divide-[var(--color-rule-soft)] border-t border-b border-[var(--color-rule-soft)] max-md:-mx-4">
               {pages.map((page, i) => (
-                <RowsPage key={i} rows={page} />
+                <RowsPage key={i} rows={page} photoSize={photoSize.value} />
               ))}
             </ul>
             {/* Only while there is more: the list ends silently, as it did under the button. */}
@@ -227,21 +229,21 @@ function Header({
   );
 }
 
-/* A page of rows under its own cover read: the read is keyed on its cohort, so one
- * cohort that grew with every page would re-read all earlier covers as each next
+/* A page of rows under its own photo read: the read is keyed on its cohort, so one
+ * cohort that grew with every page would re-read all earlier photos as each next
  * page lands (Browse buckets its photos the same way, lib/hydration). The page is
  * the key's index, never its first row: a new event at the top would otherwise
  * remount every page. */
-function RowsPage({ rows }: { rows: WatchdogDispatch[] }) {
+function RowsPage({ rows, photoSize }: { rows: WatchdogDispatch[]; photoSize: RowPhotoSize }) {
   const listingIds = useMemo(
     () => rows.flatMap((d) => (d.listing_id == null ? [] : [d.listing_id])),
     [rows],
   );
   return (
-    <CardHydrationProvider listingIds={listingIds} renders={COVERS}>
+    <CardHydrationProvider listingIds={listingIds} renders={PHOTOS}>
       {rows.map((d) => (
         <li key={d.id}>
-          <NotificationRow dispatch={d} />
+          <NotificationRow dispatch={d} photoSize={photoSize} />
         </li>
       ))}
     </CardHydrationProvider>
@@ -249,12 +251,12 @@ function RowsPage({ rows }: { rows: WatchdogDispatch[] }) {
 }
 
 /* One feed row. A share has no listing subject, so it renders as a text row;
- * watchdog + collection_monitor rows render the listing card. One component per
- * shape so each calls its hooks unconditionally (rules-of-hooks) — the
- * dispatcher itself uses none. */
-function NotificationRow({ dispatch: d }: { dispatch: WatchdogDispatch }) {
-  if (d.source_kind === 'share') return <ShareNotificationRow dispatch={d} />;
-  return <StandardNotificationRow dispatch={d} />;
+ * an event a watchdog or collection caught renders the listing card. One
+ * component per shape so each calls its hooks unconditionally (rules-of-hooks) —
+ * the dispatcher itself uses none. */
+function NotificationRow({ dispatch: d, photoSize }: { dispatch: WatchdogDispatch; photoSize: RowPhotoSize }) {
+  if (d.share_kind != null) return <ShareNotificationRow dispatch={d} />;
+  return <StandardNotificationRow dispatch={d} photoSize={photoSize} />;
 }
 
 type FeedPages = InfiniteData<InfiniteListPage<WatchdogDispatch>>;
@@ -308,76 +310,116 @@ function UnreadDot({ unread, id, color }: { unread: boolean; id: string; color: 
   );
 }
 
-/* The ad's cover in a fixed 4:3 box that is there before the photo is (nothing
- * reflows when it lands), and stays there, empty, for an ad with no photo or one
- * that will not load (dashed, as the Valuo card's comparables show it). It names
- * nothing: the row's own text is its name. A delisted ad's photo is muted, as
- * Browse and the board mute it. */
-function RowThumb({ listingId, inactive }: { listingId: number | null; inactive: boolean }) {
-  const { coverFor } = useCardHydration();
-  const src = coverFor(listingId);
-  const [broken, setBroken] = useState<string | null>(null);
-  const failed = src != null && broken === src;
-  return (
-    <span
-      className={`relative isolate block aspect-[4/3] w-[4.5rem] overflow-hidden rounded-[var(--radius-sm)] border bg-[var(--color-inset)] max-md:row-span-2 ${
-        failed ? 'border-dashed border-[var(--color-rule-strong)]' : 'border-[var(--color-rule)]'
-      }`}
-    >
-      {src && !failed && (
-        <img
-          src={src}
-          alt=""
-          loading="lazy"
-          decoding="async"
-          onError={() => setBroken(src)}
-          className={`block h-full w-full object-cover ${PHOTO_DARK} ${inactive ? 'saturate-[0.4] brightness-[0.97]' : ''}`}
-        />
-      )}
-    </span>
-  );
-}
-
 /* A wrapped line ends on " ·", never starts on one. */
 const NBSP = '\u00a0';
+/* A source that caught the event, its kind first, so a watchdog's name never
+ * reads as the ad's title. */
+const triggerLabel = (t: DispatchTrigger) => {
+  const kind = t.kind === 'collection_monitor' ? 'Collection' : 'Watchdog';
+  return t.name ? `${kind} · ${t.name}` : kind;
+};
 /* A row line on the phone: text and figures as items that wrap whole. */
 const PHONE_FIGURES = 'max-md:flex max-md:flex-wrap max-md:items-baseline max-md:gap-x-2 max-md:whitespace-normal';
 
-function StandardNotificationRow({ dispatch: d }: { dispatch: WatchdogDispatch }) {
+function StandardNotificationRow({ dispatch: d, photoSize }: { dispatch: WatchdogDispatch; photoSize: RowPhotoSize }) {
   const markSeen = useMarkSeen(d);
   const unread = d.seen_at == null;
   const unreadId = useId();
+  const chipId = useId();
+  const textId = useId();
+  const photo = useRef<ImageCarouselHandle | null>(null);
+  const phone = usePhoneShell();
   const meta = CHANGE_META[d.change_kind] ?? {
     label: d.change_kind,
     dot: 'var(--color-ink-3)',
   };
   const place = d.display_label ?? '—';
-  /* The kind of source first, so a watchdog's name never reads as the ad's title. */
-  const [sourceKind, sourceName] =
-    d.source_kind === 'collection_monitor'
-      ? ['Collection', d.collection_name]
-      : ['Watchdog', d.subscription_name];
-  const sourceLabel = sourceName ? `${sourceKind} · ${sourceName}` : sourceKind;
   const to = dispatchTarget(d);
   const newTab = useNewTabProps();
+  /* The row's one control: the text, stretched over the whole row (globals.css
+   * `.stretched-link`), named by the kind chip and itself. The photo's chevrons
+   * are its siblings above it, never inside a link. */
   const control = {
+    id: textId,
     onClick: markSeen,
+    'aria-labelledby': `${chipId} ${textId}`,
     'aria-describedby': unread ? unreadId : undefined,
+    className:
+      'stretched-link block min-w-0 text-left max-md:col-span-2 max-md:col-start-3 max-md:row-start-2',
+  };
+  const text = (
+    <>
+      <p className={`text-sm text-[var(--color-ink)] group-hover:text-[var(--color-copper)] transition-colors truncate ${PHONE_FIGURES}`}>
+        <span>
+          <span className="font-medium">{place}</span>
+          {listingKindLabel(d) && (
+            <span className="text-[var(--color-ink-3)]">{NBSP}· {listingKindLabel(d)}</span>
+          )}
+        </span>
+        {d.price_czk != null && (
+          <span className="text-[var(--color-ink-2)] font-mono tabular-nums whitespace-nowrap">
+            <span className="max-md:hidden">{' '}· </span>
+            {fmtCzk(d.price_czk)}
+          </span>
+        )}
+      </p>
+      <p className={`mt-0.5 text-[0.78rem] text-[var(--color-ink-3)] truncate ${PHONE_FIGURES}`}>
+        {/* Every source that caught the event, in the order it caught it (rule 16). */}
+        {(d.triggers ?? []).map((t, i) => (
+          <span key={`${t.kind}:${t.id}`}>
+            {i > 0 && <span className="max-md:hidden">{' '}· </span>}
+            {triggerLabel(t)}
+          </span>
+        ))}
+        {/* A New match names why it entered the watchdog's slice (migration 735). */}
+        {d.change_kind === 'new' && (
+          <span className="whitespace-nowrap">
+            <span className="max-md:hidden">{' '}· </span>
+            {matchReasonLabel(d)}
+          </span>
+        )}
+        {d.prev_price_czk != null && d.trigger_price_czk != null && (
+          <span className="font-mono tabular-nums text-[var(--color-ink-4)] whitespace-nowrap">
+            <span className="max-md:hidden">{' '}· </span>
+            {fmtCzk(d.prev_price_czk)} → {fmtCzk(d.trigger_price_czk)}
+          </span>
+        )}
+      </p>
+    </>
+  );
+
+  return (
     /* A grid so the photo can lead on both frames: one line of dot, photo, kind,
      * what it is about, time on the desktop; below 768 px the photo spans two
-     * lines, kind and time on the first, what it is about on the second. */
-    className:
-      'grid grid-cols-[0.375rem_4.5rem_auto_minmax(0,1fr)_auto] items-start gap-x-3 py-3.5 group w-full text-left max-md:grid-cols-[0.375rem_4.5rem_minmax(0,1fr)_auto] max-md:gap-x-2.5 max-md:gap-y-1.5 max-md:px-4',
-  };
-
-  const body = (
-    <>
+     * lines, kind and time on the first, what it is about on the second. On the
+     * phone the figures are flex items: one that does not fit starts the next
+     * line whole, without the " · " (a dot opening a line reads as noise). */
+    <div
+      onKeyDown={pagePhotosOnArrows(photo)}
+      className="group relative grid grid-cols-[0.375rem_auto_auto_minmax(0,1fr)_auto] items-start gap-x-3 py-3.5 max-md:grid-cols-[0.375rem_auto_minmax(0,1fr)_auto] max-md:gap-x-2.5 max-md:gap-y-1.5 max-md:px-4"
+    >
       <UnreadDot unread={unread} id={unreadId} color="var(--color-copper)" />
 
-      <RowThumb listingId={d.listing_id} inactive={d.is_active === false} />
+      {/* A finger swipes where a pointer hovers: the phone's own row strip. */}
+      {phone ? (
+        <Suspense fallback={<span className="block aspect-[4/3] max-md:row-span-2 w-[4.5rem] rounded-[var(--radius-sm)] bg-[var(--color-inset)]" />}>
+          <RowPhotoStrip listingId={d.listing_id} to={to} onOpen={markSeen}
+            className={`max-md:row-span-2 w-[4.5rem] ${d.is_active === false ? 'saturate-[0.4] brightness-[0.97]' : ''}`}
+          />
+        </Suspense>
+      ) : (
+        <ListingRowPhoto
+          ref={photo}
+          listingId={d.listing_id}
+          inactive={d.is_active === false}
+          className={`${ROW_PHOTO_WIDTH[photoSize]} max-md:row-span-2`}
+        />
+      )}
 
-      {/* change-kind chip */}
-      <span className="mt-0.5 inline-flex items-center gap-1.5 justify-self-start px-2 py-0.5 text-[0.7rem] rounded-[var(--radius-sm)] border border-[var(--color-rule)] bg-[var(--color-paper-2)] text-[var(--color-ink-2)]">
+      <span
+        id={chipId}
+        className="mt-0.5 inline-flex items-center gap-1.5 justify-self-start px-2 py-0.5 text-[0.7rem] rounded-[var(--radius-sm)] border border-[var(--color-rule)] bg-[var(--color-paper-2)] text-[var(--color-ink-2)]"
+      >
         <span
           aria-hidden
           className="w-1.5 h-1.5 rounded-full"
@@ -386,49 +428,14 @@ function StandardNotificationRow({ dispatch: d }: { dispatch: WatchdogDispatch }
         {meta.label}
       </span>
 
-      {/* On the phone this is the row's second line, under the chip. Its
-        * figures are flex items there: one that does not fit starts the next
-        * line whole, without the " · " (a dot opening a line reads as noise). */}
-      <div className="min-w-0 max-md:col-span-2 max-md:col-start-3 max-md:row-start-2">
-        <p className={`text-sm text-[var(--color-ink)] group-hover:text-[var(--color-copper)] transition-colors truncate ${PHONE_FIGURES}`}>
-          <span>
-            <span className="font-medium">{place}</span>
-            {listingKindLabel(d) && (
-              <span className="text-[var(--color-ink-3)]">{NBSP}· {listingKindLabel(d)}</span>
-            )}
-          </span>
-          {d.price_czk != null && (
-            <span className="text-[var(--color-ink-2)] font-mono tabular-nums whitespace-nowrap">
-              <span className="max-md:hidden">{' '}· </span>
-              {fmtCzk(d.price_czk)}
-            </span>
-          )}
-        </p>
-        <p className={`mt-0.5 text-[0.78rem] text-[var(--color-ink-3)] truncate ${PHONE_FIGURES}`}>
-          {sourceLabel}
-          {/* A New match names why it entered the watchdog's slice (migration 735). */}
-          {d.change_kind === 'new' && (
-            <span className="whitespace-nowrap">
-              <span className="max-md:hidden">{' '}· </span>
-              {matchReasonLabel(d)}
-            </span>
-          )}
-          {d.prev_price_czk != null && d.trigger_price_czk != null && (
-            <span className="font-mono tabular-nums text-[var(--color-ink-4)] whitespace-nowrap">
-              <span className="max-md:hidden">{' '}· </span>
-              {fmtCzk(d.prev_price_czk)} → {fmtCzk(d.trigger_price_czk)}
-            </span>
-          )}
-        </p>
-      </div>
+      {to === FEED ? (
+        <button type="button" {...control}>{text}</button>
+      ) : (
+        <Link to={to} {...newTab} {...control} onAuxClick={onMiddleClick(markSeen)}>{text}</Link>
+      )}
 
       <RowTime iso={d.dispatched_at} />
-    </>
-  );
-  return to === FEED ? (
-    <button type="button" {...control}>{body}</button>
-  ) : (
-    <Link to={to} {...newTab} {...control} onAuxClick={onMiddleClick(markSeen)}>{body}</Link>
+    </div>
   );
 }
 
@@ -522,11 +529,15 @@ function ShareNotificationRow({ dispatch: d }: { dispatch: WatchdogDispatch }) {
   );
 }
 
-function EmptyState({ seen }: { seen: WatchdogSeenFilter }) {
+function EmptyState({ filter }: { filter: FeedFilter }) {
   return (
     <div className="px-6 py-12 text-center border border-dashed border-[var(--color-rule)] rounded-[var(--radius-md)] max-md:px-4 max-md:py-8">
       <p className="text-[0.7rem] tracking-[0.18em] uppercase text-[var(--color-ink-3)]">
-        {seen === 'unseen' ? 'Nothing unread' : 'No notifications yet'}
+        {narrowsFeed(filter)
+          ? 'Nothing matches these filters'
+          : filter.unread
+            ? 'Nothing unread'
+            : 'No notifications yet'}
       </p>
       <p className="mt-2 text-sm text-[var(--color-ink-2)]">
         Turn on monitoring for a collection, or save a watchdog, and changes show

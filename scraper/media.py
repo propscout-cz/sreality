@@ -26,6 +26,10 @@ _VIDEO_PATH_TOKENS: tuple[str, ...] = ("/video/",)
 # were 24-119 MB. Anything larger is treated as not-an-image.
 MAX_IMAGE_BYTES: int = 15 * 1024 * 1024
 
+# The shorter side, in pixels, below which an image embedded in a document (the `file`
+# portal's PDFs) is a logo, an icon or a QR code rather than a photo of the property.
+MIN_PHOTO_SIDE_PX: int = 200
+
 
 def is_image_url(url: str) -> bool:
     """True unless the URL is recognisably a video (or other non-image media)."""

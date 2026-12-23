@@ -14,7 +14,7 @@ Read-only — no toolkit write exception (rule #5) is added.
 from __future__ import annotations
 
 import re
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from typing import Any
 
 from psycopg.rows import dict_row
@@ -232,18 +232,20 @@ def get_broker(conn: Any, broker_id: int) -> dict[str, Any] | None:
 # label, type and area, and the broker's own spell there: whether an ad of theirs still runs, their portals, their
 # last price and the change from their first (the pair the price figures count, which also count the book's rows
 # Browse does not serve yet; no change without a price step). Live spells first, newest first; `last_seen_at` = when the spell ended, the
-# property's last sighting while it runs.
+# property's last sighting while it runs. `{place}` is Browse's place predicate (api.location_filter.district_where);
+# `total` counts every row the selection holds (on the first page, before the keyset narrows it).
 _BROKER_PROPERTIES_SQL = """
     SELECT b.property_id, l.listing_id, l.display_label, l.category_main, l.category_type, l.disposition, l.subtype,
            l.area_m2, b.is_active, b.all_sources, b.active_sources, b.last_price_czk AS price_czk,
            (CASE WHEN b.price_changes > 0
                  THEN measure_price_change_pct(b.first_price_czk, b.last_price_czk) END)::float8 AS price_change_pct,
            b.price_changes AS price_change_count, coalesce(b.ended_at, l.last_seen_at) AS last_seen_at,
-           coalesce(b.ended_at, b.started_at) AS sort_at
+           coalesce(b.ended_at, b.started_at) AS sort_at, count(*) OVER () AS total
     FROM broker_book b JOIN browse_list l USING (property_id)
     WHERE b.broker_id = %(broker_id)s
       AND (%(category_main)s::text IS NULL OR l.category_main = %(category_main)s)
       AND (%(category_type)s::text IS NULL OR l.category_type = %(category_type)s)
+      AND {place}
       AND (%(after_id)s::bigint IS NULL OR (b.is_active, coalesce(b.ended_at, b.started_at), b.property_id)
                                            < (%(after_active)s::boolean, %(after_at)s::timestamptz, %(after_id)s))
     ORDER BY b.is_active DESC, sort_at DESC, b.property_id DESC
@@ -253,25 +255,33 @@ BROKER_PROPERTIES_PAGE = 100
 
 
 def broker_properties(conn: Any, broker_id: int, *, category_main: str | None = None,
-                      category_type: str | None = None, after: tuple[bool, str, int] | None = None,
+                      category_type: str | None = None, districts: Sequence[Any] = (),
+                      after: tuple[bool, str, int] | None = None,
                       limit: int = BROKER_PROPERTIES_PAGE) -> dict[str, Any]:
-    """A page of the broker's book, one row per property, optionally one type and one deal. `after` is the last
-    row's `metadata.next_after` (its spell status, sort time and property id); a full page names the next one."""
+    """A page of the broker's book, one row per property, optionally one type, one deal and Browse's place chips
+    (`api.location_filter.DistrictChip`). `after` is the last row's `metadata.next_after` (its spell status, sort time
+    and property id); a full page names the next one. The first page's `metadata.total` counts the whole selection."""
+    from api.location_filter import district_where
+
     limit = max(1, min(int(limit), 500))
     after_active, after_at, after_id = after or (None, None, None)
+    place, place_params = district_where(districts, "l")
     filters = {"broker_id": broker_id, "category_main": category_main, "category_type": category_type}
     with conn.cursor(row_factory=dict_row) as cur:
-        cur.execute(_BROKER_PROPERTIES_SQL, {**filters, "after_active": after_active, "after_at": after_at,
-                                             "after_id": after_id, "limit": limit})
+        cur.execute(_BROKER_PROPERTIES_SQL.format(place=" AND ".join(place) or "true"),
+                    {**filters, **place_params, "after_active": after_active, "after_at": after_at,
+                     "after_id": after_id, "limit": limit})
         rows = cur.fetchall()
+    total = (rows[0]["total"] if rows else 0) if after is None else None
     last = rows[-1] if len(rows) == limit else None
     next_after = [last["is_active"], _iso(last["sort_at"]), last["property_id"]] if last else None
     fresh = max((r["last_seen_at"] for r in rows if r.get("last_seen_at")), default=None)
     for r in rows:
-        del r["sort_at"]
+        del r["sort_at"], r["total"]
         r["last_seen_at"] = _iso(r.get("last_seen_at"))
-    envelope = _envelope("broker_properties", rows, {**filters, "limit": limit}, len(rows), _iso(fresh))
-    envelope["metadata"]["next_after"] = next_after
+    used = {**filters, "districts": [{"level": c.level, "id": c.id, "excluded": c.excluded} for c in districts]}
+    envelope = _envelope("broker_properties", rows, {**used, "limit": limit}, len(rows), _iso(fresh))
+    envelope["metadata"].update(next_after=next_after, total=total)
     return envelope
 
 
@@ -306,17 +316,31 @@ _FOOTPRINT_SQL = f"""
 """
 
 
-# How much the broker changes prices, over the book (migration 770): per property, the history of the broker's own
-# most-repriced ad there. `priced` = the properties with a price of theirs, `repriced` = those where they changed it
-# at least once (a price cut and restored included: operator ruling 2026-11-24); the median of the change from their
-# first price to their last is over the repriced only, since most properties never move and a median over all of
-# them is 0 for nine brokers in ten (production, 2026-11-23).
-_PRICE_CHANGE_SQL = """
-    SELECT grouping(b.is_active) = 1 AS every, b.is_active,
-           count(*) FILTER (WHERE b.first_price_czk IS NOT NULL) AS priced,
-           count(*) FILTER (WHERE b.price_changes > 0) AS repriced,
-           (percentile_cont(0.5) WITHIN GROUP (ORDER BY measure_price_change_pct(b.first_price_czk, b.last_price_czk))
-              FILTER (WHERE b.price_changes > 0))::float8 AS median_pct
+# How much a broker changes prices, over a set of their book rows (migration 770): per property, the change from the
+# broker's own first price to their last on their most-repriced ad there. THE one definition the dossier and the board
+# read (operator ruling 2026-11-30: the share repriced and two plain averages, no median). `priced` = the rows with
+# both prices, `repriced` = the priced ones with a price step (a price cut and restored included, ruling 2026-11-24),
+# `mean_pct` = the average change over the priced (an unchanged one counts 0), `mean_repriced_pct` = over the repriced.
+def price_figures_sql(alias: str) -> str:
+    """The figures' aggregates over a relation `alias` carrying a book row's first_price_czk / last_price_czk /
+    price_changes."""
+    pct = f"measure_price_change_pct({alias}.first_price_czk, {alias}.last_price_czk)"
+    repriced = f"{alias}.price_changes > 0"
+    return (f"count({pct}) AS priced, count({pct}) FILTER (WHERE {repriced}) AS repriced, "
+            f"avg({pct})::float8 AS mean_pct, (avg({pct}) FILTER (WHERE {repriced}))::float8 AS mean_repriced_pct")
+
+
+def price_figures(r: Mapping[str, Any]) -> dict[str, Any]:
+    """One set of figures as served, each from one property up beside its count (operator ruling 2026-11-30: a small
+    sample is shown with its n, never hidden); under `min_n` a reader marks it small and an order ranks it last."""
+    priced, repriced = r["priced"], r["repriced"]
+    return {"priced": priced, "repriced": repriced,
+            "repriced_pct": 100 * repriced / priced if priced else None,
+            "mean_pct": r["mean_pct"], "mean_repriced_pct": r["mean_repriced_pct"], "min_n": MIN_N}
+
+
+_PRICE_CHANGE_SQL = f"""
+    SELECT grouping(b.is_active) = 1 AS every, b.is_active, {price_figures_sql("b")}
     FROM broker_book b
     WHERE b.broker_id = %(broker_id)s
     GROUP BY GROUPING SETS ((), (b.is_active))
@@ -325,18 +349,12 @@ _PRICE_CHANGE_SQL = """
 
 def price_change(cur: Any, broker_id: int) -> dict[str, dict[str, Any]]:
     """The broker's price figures over every property of the book (`all`), those with an ad of theirs still running
-    (`active`) and the rest (`inactive`). The share answers from MIN_N priced properties up, the median from MIN_N
-    repriced ones (a dict_row cursor)."""
-    out = {k: {"priced": 0, "repriced": 0, "repriced_pct": None, "median_pct": None}
-           for k in ("all", "active", "inactive")}
+    (`active`) and the rest (`inactive`) (a dict_row cursor)."""
+    empty = {"priced": 0, "repriced": 0, "mean_pct": None, "mean_repriced_pct": None}
+    out = {k: price_figures(empty) for k in ("all", "active", "inactive")}
     cur.execute(_PRICE_CHANGE_SQL, {"broker_id": broker_id})
     for r in cur.fetchall():
-        priced, repriced = r["priced"], r["repriced"]
-        out["all" if r["every"] else "active" if r["is_active"] else "inactive"] = {
-            "priced": priced, "repriced": repriced,
-            "repriced_pct": 100 * repriced / priced if priced >= MIN_N else None,
-            "median_pct": r["median_pct"] if repriced >= MIN_N else None,
-        }
+        out["all" if r["every"] else "active" if r["is_active"] else "inactive"] = price_figures(r)
     return out
 
 

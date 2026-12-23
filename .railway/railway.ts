@@ -52,15 +52,16 @@ const jobRunner = (sreality: ReturnType<typeof service>) => service("job-runner"
   deploy: { restartPolicyType: "ALWAYS", drainingSeconds: RUNNER_DRAINING_SECONDS,
             limitOverride: { containers: { cpu: RUNNER_CPUS, memoryBytes: RUNNER_MEMORY_BYTES } } },
   // The worker's secrets, by reference (${{sreality.NAME}}): a rotation changes one place. SUPABASE_DB_URL (#2025-R3);
-  // the R2 set (#2032); SUPABASE_DB_SESSION_URL (#2604: a location load refuses the transaction pooler).
+  // the R2 set (#2032); SUPABASE_DB_SESSION_URL (#2604: a location load refuses the transaction pooler);
+  // SCRAPER_PROXY_URL (#2030: a proxied portal's walk, which the edge 403s from the direct IP).
   // `browser` (#2031): W4 moves the ceskereality walk here, and every page of that portal sits behind a JS
   // interstitial (#2529), so this image bakes chromium as the worker's does; `CI: runner image` launches it through
-  // scraper/browser_fetch.py in the finished image, offline. The walk itself still waits for its cutoff and its
-  // proxy reference (SCRAPER_PROXY_URL: a datacenter IP is refused before the interstitial runs).
+  // scraper/browser_fetch.py in the finished image, offline.
   env: { EXTRAS: "api,browser,clip,geo", HF_HUB_OFFLINE: "1", SUPABASE_DB_URL: sreality.env.SUPABASE_DB_URL,
          SUPABASE_DB_SESSION_URL: sreality.env.SUPABASE_DB_SESSION_URL,
          R2_ACCOUNT_ID: sreality.env.R2_ACCOUNT_ID, R2_ACCESS_KEY_ID: sreality.env.R2_ACCESS_KEY_ID,
-         R2_SECRET_ACCESS_KEY: sreality.env.R2_SECRET_ACCESS_KEY, R2_BUCKET_NAME: sreality.env.R2_BUCKET_NAME },
+         R2_SECRET_ACCESS_KEY: sreality.env.R2_SECRET_ACCESS_KEY, R2_BUCKET_NAME: sreality.env.R2_BUCKET_NAME,
+         SCRAPER_PROXY_URL: sreality.env.SCRAPER_PROXY_URL },
 });
 
 const worker = (name: string) => {

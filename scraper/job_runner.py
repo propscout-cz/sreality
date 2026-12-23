@@ -67,13 +67,14 @@ MAX_CHILDREN = jobs.RUNNER_MAX_CONCURRENT
 HEARTBEAT_PREFIX = f"{job_lease.RUNNER}/"
 
 
-def settle(reason: Stop | None, code: int | None, *, stopping: bool, db_heavy: bool) -> tuple[str, str]:
+def settle(reason: Stop | None, code: int | None, *, stopping: bool, db_heavy: bool,
+           slot_after_timeout: bool = False) -> tuple[str, str]:
     """(outcome, due kind) of a finished run. The runner's own stop decides before the exit code: a timeout is a
     timeout whatever the child exited (0, 75 and 143 included)."""
     if code is None:
         outcome, due = "failed", "backoff"
     elif reason == "timeout":
-        outcome, due = "timeout", "retry"
+        outcome, due = "timeout", "slot" if slot_after_timeout else "retry"
     elif code == 0:
         outcome, due = "ok", "slot"
     elif code == MORE_REMAINS_EXIT:
@@ -275,6 +276,7 @@ class Runner:
         assert run.exit is not None and run.reaped_at is not None
         stop_at = self.guard.stop_at
         outcome, due = settle(watch.reason, run.exit.code, db_heavy=run.job.db_heavy,
+                              slot_after_timeout=run.job.slot_after_timeout,
                               stopping=stop_at is not None and stop_at <= run.reaped_at)
         error = cause(run.job, watch.reason, run.exit.code, peak_mb=watch.peak_mb, stragglers=left)
         self.finished.append(Finished(run.lease, outcome, due, error, run.exit.code, watch.peak_mb,

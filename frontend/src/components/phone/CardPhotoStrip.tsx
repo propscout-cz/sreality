@@ -29,14 +29,12 @@ import { useRef, useState, type MouseEvent, type PointerEvent } from 'react';
 import { Link } from 'react-router-dom';
 
 import { imageSrc } from '@/lib/imageUrl';
+import { PHOTO_DARK } from '@/lib/photoDark';
 import type { ImagePublic } from '@/lib/types';
 
 import StageWash, { type StageWashProps } from './StageWash';
 import { loopSlots, useLoopStrip } from './useLoopStrip';
 
-/* A dark room for the photo after dusk, as the prototype dims it (26 %); the
- * pipeline's thumbnails and the property page's gallery take the same. */
-export const PHOTO_DARK = '[:root[data-theme=dark]_&]:brightness-[0.74]';
 
 /* Past this a counter takes over. Fewer than the property page's twelve: here the
  * dots share the photo's width with the margin column. */
@@ -54,9 +52,12 @@ export interface CardPhotoStripProps {
   /* The first page of photos is still in flight. */
   pending: boolean;
   /* The stage wash of a filed property, laid on every photo. */
-  wash: Omit<StageWashProps, 'insetRight' | 'size'> | null;
+  wash: Omit<StageWashProps, 'insetRight'> | null;
   /* The column laid over the right edge (the margin marks), px. */
   insetRight: number;
+  /* A row-sized strip (RowPhotoStrip): the position hugs the box's edge and is
+   * always the counter, since eight dots are wider than a row's photo. */
+  row?: boolean;
 }
 
 export function useTapGuard() {
@@ -81,7 +82,7 @@ export function useTapGuard() {
   };
 }
 
-export default function CardPhotoStrip({ to, photos, pending, wash, insetRight }: CardPhotoStripProps) {
+export default function CardPhotoStrip({ to, photos, pending, wash, insetRight, row = false }: CardPhotoStripProps) {
   const count = photos.length;
   const { ref, at, next, prev, atAnEnd, touched, handlers } = useLoopStrip(count);
   /* The photos that have an <img>: grown as the swipe nears them, never shrunk. */
@@ -158,11 +159,11 @@ export default function CardPhotoStrip({ to, photos, pending, wash, insetRight }
       {count > 1 && (
         <div
           aria-hidden
-          className="pointer-events-none absolute bottom-4 left-0 flex justify-center"
+          className={`pointer-events-none absolute left-0 flex justify-center ${row ? 'bottom-1' : 'bottom-4'}`}
           style={{ right: insetRight }}
         >
           <span className="flex h-3.5 items-center gap-1 rounded-full bg-[var(--color-paper-2)]/88 px-1.5">
-            {count <= STRIP_MAX_DOTS ? (
+            {!row && count <= STRIP_MAX_DOTS ? (
               photos.map((img, i) => (
                 <i
                   key={img.id}

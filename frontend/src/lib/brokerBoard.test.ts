@@ -13,14 +13,17 @@ import * as api from './api';
 import { filterById, filtersForAgenda } from './filterRegistry.generated';
 import {
   DEFAULT_BOARD,
+  boardFromSearchParams,
   boardIgnores,
   boardRequest,
   fetchBrokerBoard,
   marketFilters,
+  shownSort,
   speedOf,
+  writeBoard,
   type BoardOptions,
 } from './brokerBoard';
-import { DEFAULT_FILTERS, applyRegistryUpdates, fromSearchParams, type ListingFilters } from './filters';
+import { DEFAULT_FILTERS, fromSearchParams, type ListingFilters } from './filters';
 
 vi.mock('./api', async (importOriginal) => ({
   ...(await importOriginal<typeof import('./api')>()),
@@ -75,15 +78,7 @@ describe('the board request against the registry', () => {
     ['the defaults', DEFAULT_FILTERS, DEFAULT_BOARD],
     ['a filled cohort', FILLED, { horizonDays: 90, sort: 'speed', limit: 200, minProperties: 5, firmIds: [3] }],
     ['every deal type', { ...DEFAULT_FILTERS, categoryType: null, categoryMain: [] }, DEFAULT_BOARD],
-    [
-      'a typed value under a floor',
-      applyRegistryUpdates(DEFAULT_FILTERS, [
-        { id: 'near_pop_5km_min', value: 5_000 },
-        { id: 'price_change_count_min', value: 0 },
-        { id: 'min_parking_lots', value: -2 },
-      ]),
-      DEFAULT_BOARD,
-    ],
+    /* A typed one never reaches the cohort: the number box holds it at the floor (FilterForm.test). */
     ['a linked value under a floor', fromSearchParams(new URLSearchParams('np5=5000&changes_min=0&parking_min=-2')), DEFAULT_BOARD],
   ])('sends exactly the keys BoardArgs takes, every value inside its constraints: %s', (_, f, o) => {
     const body = boardRequest(f, o);
@@ -179,5 +174,22 @@ describe('the read', () => {
     expect(api.apiPost).toHaveBeenCalledWith('/brokers/board', args, signal);
     vi.mocked(api.apiPost).mockResolvedValue('<html></html>');
     await expect(fetchBrokerBoard({})).rejects.toThrow('malformed /brokers/board response');
+  });
+});
+
+describe('the price orders (operator ruling 2026-11-30)', () => {
+  it.each(['repriced', 'mean_change', 'mean_repriced_change'] as const)(
+    'round-trips %s through the URL and orders by volume while the price figures are refused',
+    (sort) => {
+      const o = { ...DEFAULT_BOARD, sort };
+      expect(boardFromSearchParams(writeBoard(new URLSearchParams(), o))).toEqual(o);
+      expect(shownSort(o, BOARD_META)).toBe(sort);
+      expect(shownSort(o, { ...BOARD_META, price_refused_by: ['price_change_count_min'] })).toBe('properties');
+      expect(shownSort({ ...DEFAULT_BOARD, sort: 'speed' }, { ...BOARD_META, price_refused_by: ['x'] })).toBe('speed');
+    },
+  );
+
+  it('reads an unknown order as volume', () => {
+    expect(boardFromSearchParams(new URLSearchParams('rank_by=median')).sort).toBe('properties');
   });
 });

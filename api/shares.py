@@ -66,20 +66,23 @@ _UPSERT_PIPELINE_SHARE_SQL = (
     "RETURNING (s.xmax = 0) AS inserted"
 )
 
-# ONE notification per identity ever (EVENT_IDENTITY, migration 653): no time in it, so a revoke +
+# ONE notification per identity ever (EVENT_IDENTITY, migration 786): no time in it, so a revoke +
 # re-share loop cannot refill the recipient's inbox. No text either (F17, R11): the bell names the
 # sharer from the actor through share_party_emails() and the shared thing by its live name, so the
 # address drops out once no share joins the two, unless the sharer stands in the recipient's own
 # delegated-edit ledger (that arm keeps an actor's address for the owner after a revoke, migration
 # 641; api/notifications._DISPATCH_SELECT). The kind names
 # what opens (migration 652), the actor is the sharer (the owner: sharing never delegates) and
-# event_ref tells two shares of one kind apart (the dashboard id, the pipeline mode; NULL for a
-# collection, whose id is its own column).
+# event_ref tells two shares of one kind apart (the collection id, the dashboard id, the pipeline
+# mode).
 _INSERT_SHARE_DISPATCH_SQL = (
     "INSERT INTO notification_dispatches "
-    "  (source_kind, collection_id, change_kind, account_id, actor_account_id, event_ref) "
-    "VALUES ('share', %(collection_id)s::bigint, %(change_kind)s::text, %(recipient)s::uuid, "
-    "        %(actor)s::uuid, %(event_ref)s::text) "
+    "  (change_kind, account_id, actor_account_id, event_ref) "
+    "SELECT %(change_kind)s::text, %(recipient)s::uuid, %(actor)s::uuid, %(event_ref)s::text "
+    # Told already (an unmarked row of this identity, whatever index knows it): not written again.
+    "WHERE NOT EXISTS (SELECT 1 FROM notification_dispatches d WHERE d.duplicate_of IS NULL "
+    "  AND d.change_kind = %(change_kind)s::text AND d.account_id = %(recipient)s::uuid "
+    "  AND d.actor_account_id = %(actor)s::uuid AND d.event_ref IS NOT DISTINCT FROM %(event_ref)s::text) "
     f"{ON_EVENT_CONFLICT}"
 )
 
@@ -155,22 +158,20 @@ def grant(
                 return
             if isinstance(share, CollectionShare):
                 cur.execute(_INSERT_SHARE_DISPATCH_SQL, _share_dispatch(
-                    "shared_collection", share.collection_id, row[0], recipient, None))
+                    "shared_collection", row[0], recipient, str(share.collection_id)))
             elif isinstance(share, DashboardShare):
                 cur.execute(_INSERT_SHARE_DISPATCH_SQL, _share_dispatch(
-                    "shared_dashboard", None, row[0], recipient, str(share.dashboard_id)))
+                    "shared_dashboard", row[0], recipient, str(share.dashboard_id)))
             elif row[0] or share.mode == "edit":
                 cur.execute(_INSERT_SHARE_DISPATCH_SQL, _share_dispatch(
-                    "shared_pipeline", None, share.owner, recipient, share.mode))
+                    "shared_pipeline", share.owner, recipient, share.mode))
 
 
 def _share_dispatch(
-    change_kind: str, collection_id: int | None, actor: uuid.UUID, recipient: uuid.UUID,
-    event_ref: str | None,
+    change_kind: str, actor: uuid.UUID, recipient: uuid.UUID, event_ref: str | None,
 ) -> dict[str, Any]:
     """The share notification's row: `actor` (the sharer) is stored, never a word of text."""
-    return {"change_kind": change_kind, "collection_id": collection_id, "actor": actor,
-            "recipient": recipient, "event_ref": event_ref}
+    return {"change_kind": change_kind, "actor": actor, "recipient": recipient, "event_ref": event_ref}
 
 
 def revoke_collection(

@@ -8,15 +8,18 @@ import { RequireAdmin, RequireAuth } from './components/guards';
 import HomeRedirect from './components/phone/HomeRedirect';
 import { PhoneSuspense } from './components/phone/RollParts';
 import Login from './pages/Login';
-import ForgotPassword from './pages/ForgotPassword';
-import UpdatePassword from './pages/UpdatePassword';
 import Browse from './pages/Browse';
 import PropertyDetail, { AdvertRedirect } from './pages/PropertyDetail';
-import EstimationList from './pages/EstimationList';
-import Brokers from './pages/Brokers';
-import Collections from './pages/Collections';
-import Pipeline from './pages/Pipeline';
-import WatchdogManage from './pages/WatchdogManage';
+
+// Only the pages a session can LAND on stay in the first visit: sign-in, Browse and the property page
+// (#2762). Every other page is its own chunk, fetched when its route opens.
+const Brokers = lazyChunk(() => import('./pages/Brokers'));
+const Collections = lazyChunk(() => import('./pages/Collections'));
+const EstimationList = lazyChunk(() => import('./pages/EstimationList'));
+const ForgotPassword = lazyChunk(() => import('./pages/ForgotPassword'));
+const Pipeline = lazyChunk(() => import('./pages/Pipeline'));
+const UpdatePassword = lazyChunk(() => import('./pages/UpdatePassword'));
+const WatchdogManage = lazyChunk(() => import('./pages/WatchdogManage'));
 
 // Admin-only pages are code-split out of the default bundle — a non-admin
 // session never downloads them.
@@ -70,6 +73,8 @@ const CollectionDetail = lazyChunk(() => import('./pages/CollectionDetail'));
 // the section cards' growth off the first-visit budget.
 const EstimationDetail = lazyChunk(() => import('./pages/EstimationDetail'));
 const BrokerDetail = lazyChunk(() => import('./pages/BrokerDetail'));
+// A `file` ad's PDF (spec #2491): opened from the ad's link, never on a first visit.
+const DocumentPage = lazyChunk(() => import('./pages/Document'));
 // A watchdog's editor opens from the watchdog list, not on a first visit: moved here to pay for the Runs nav read.
 const WatchdogEdit = lazyChunk(() => import('./pages/WatchdogEdit'));
 // Agent runs: an operator tool behind an allowlist, so never part of a first visit. Open to any session: a refused
@@ -77,15 +82,16 @@ const WatchdogEdit = lazyChunk(() => import('./pages/WatchdogEdit'));
 const Runs = lazyChunk(() => import('./pages/Runs'));
 const RunDetail = lazyChunk(() => import('./pages/RunDetail'));
 
+/* A lazy page IS the whole route body: `null` would render a blank page while its
+ * chunk loads, and a stale chunk holds this fallback for the length of the recovery reload. */
+function LazyPage({ children }: { children: ReactNode }) {
+  return <Suspense fallback={<Skeleton height={320} className="mx-6 my-8" />}>{children}</Suspense>;
+}
+
 function AdminPage({ children }: { children: ReactNode }) {
   return (
     <RequireAdmin>
-      {/* An admin page IS the whole route body — `null` would render a blank
-        * page while its chunk loads, and a stale chunk holds this fallback for
-        * the length of the recovery reload. */}
-      <Suspense fallback={<Skeleton height={320} className="mx-6 my-8" />}>
-        {children}
-      </Suspense>
+      <LazyPage>{children}</LazyPage>
     </RequireAdmin>
   );
 }
@@ -94,8 +100,8 @@ export const routes: RouteObject[] = [
   // Full-page auth screens (outside the app Shell, so they stay reachable
   // while logged out — everything under the Shell requires a session).
   { path: ROUTES.login.pattern, element: <Login />, handle: { title: 'Sign in' } },
-  { path: ROUTES.forgotPassword.pattern, element: <ForgotPassword />, handle: { title: 'Reset password' } },
-  { path: ROUTES.resetPassword.pattern, element: <UpdatePassword />, handle: { title: 'New password' } },
+  { path: ROUTES.forgotPassword.pattern, element: <LazyPage><ForgotPassword /></LazyPage>, handle: { title: 'Reset password' } },
+  { path: ROUTES.resetPassword.pattern, element: <LazyPage><UpdatePassword /></LazyPage>, handle: { title: 'New password' } },
   {
     path: '/',
     element: (
@@ -145,48 +151,37 @@ export const routes: RouteObject[] = [
       { path: ROUTES.listing.childPath, element: <AdvertRedirect />, handle: { title: 'Property' } },
       { path: ROUTES.listingCanonical.childPath, element: <AdvertRedirect />, handle: { title: 'Property' } },
       { path: ROUTES.listingLegacy.childPath, element: <AdvertRedirect />, handle: { title: 'Property' } },
+      {
+        path: ROUTES.document.childPath,
+        element: <LazyPage><DocumentPage /></LazyPage>,
+        handle: { title: 'Dokument' },
+      },
       { path: ROUTES.health.childPath, element: <AdminPage><Health /></AdminPage>, handle: { title: 'Health' } },
       { path: ROUTES.costs.childPath, element: <AdminPage><Costs /></AdminPage>, handle: { title: 'LLM costs' } },
       { path: ROUTES.signups.childPath, element: <AdminPage><Signups /></AdminPage>, handle: { title: 'Sign-ups' } },
       { path: ROUTES.agentPlatform.childPath, element: <AdminPage><AgentPlatform /></AdminPage>, handle: { title: 'Agent platform' } },
       {
         path: ROUTES.runs.childPath,
-        element: (
-          <Suspense fallback={<Skeleton height={320} className="mx-6 my-8" />}>
-            <Runs />
-          </Suspense>
-        ),
+        element: <LazyPage><Runs /></LazyPage>,
         handle: { title: 'Runs' },
       },
       {
         path: ROUTES.runDetail.childPath,
-        element: (
-          <Suspense fallback={<Skeleton height={320} className="mx-6 my-8" />}>
-            <RunDetail />
-          </Suspense>
-        ),
+        element: <LazyPage><RunDetail /></LazyPage>,
         handle: { title: 'Run' },
       },
       { path: 'estimate', element: <Navigate to={ROUTES.estimations.build()} replace /> },
-      { path: ROUTES.estimations.childPath, element: <EstimationList />, handle: { title: 'Estimations' } },
+      { path: ROUTES.estimations.childPath, element: <LazyPage><EstimationList /></LazyPage>, handle: { title: 'Estimations' } },
       {
         path: ROUTES.estimationDetail.childPath,
-        element: (
-          <Suspense fallback={<Skeleton height={320} className="mx-6 my-8" />}>
-            <EstimationDetail />
-          </Suspense>
-        ),
+        element: <LazyPage><EstimationDetail /></LazyPage>,
         handle: { title: 'Estimation' },
       },
-      { path: ROUTES.brokers.childPath, element: <Brokers />, handle: { title: 'Brokers' } },
+      { path: ROUTES.brokers.childPath, element: <LazyPage><Brokers /></LazyPage>, handle: { title: 'Brokers' } },
       { path: ROUTES.brokersReview.childPath, element: <AdminPage><BrokerReview /></AdminPage>, handle: { title: 'Brokers · Review' } },
       {
         path: ROUTES.brokerDetail.childPath,
-        element: (
-          <Suspense fallback={<Skeleton height={320} className="mx-6 my-8" />}>
-            <BrokerDetail />
-          </Suspense>
-        ),
+        element: <LazyPage><BrokerDetail /></LazyPage>,
         handle: { title: 'Broker' },
       },
       { path: ROUTES.outreach.childPath, element: <AdminPage><Outreach /></AdminPage>, handle: { title: 'Outreach' } },
@@ -196,35 +191,23 @@ export const routes: RouteObject[] = [
         element: <AdminPage><BuildingDetail /></AdminPage>,
         handle: { title: 'Building' },
       },
-      { path: ROUTES.collections.childPath, element: <Collections />, handle: { title: 'Collections' } },
+      { path: ROUTES.collections.childPath, element: <LazyPage><Collections /></LazyPage>, handle: { title: 'Collections' } },
       {
         path: ROUTES.collectionDetail.childPath,
-        element: (
-          <Suspense fallback={<Skeleton height={320} className="mx-6 my-8" />}>
-            <CollectionDetail />
-          </Suspense>
-        ),
+        element: <LazyPage><CollectionDetail /></LazyPage>,
         handle: { title: 'Collection' },
       },
-      { path: ROUTES.pipeline.childPath, element: <Pipeline />, handle: { title: 'Pipeline' } },
+      { path: ROUTES.pipeline.childPath, element: <LazyPage><Pipeline /></LazyPage>, handle: { title: 'Pipeline' } },
       { path: ROUTES.datasets.childPath, element: <AdminPage><Datasets /></AdminPage>, handle: { title: 'Datasets' } },
-      { path: ROUTES.watchdog.childPath, element: <WatchdogManage />, handle: { title: 'Watchdogs' } },
+      { path: ROUTES.watchdog.childPath, element: <LazyPage><WatchdogManage /></LazyPage>, handle: { title: 'Watchdogs' } },
       {
         path: ROUTES.watchdogEdit.childPath,
-        element: (
-          <Suspense fallback={<Skeleton height={320} className="mx-6 my-8" />}>
-            <WatchdogEdit />
-          </Suspense>
-        ),
+        element: <LazyPage><WatchdogEdit /></LazyPage>,
         handle: { title: 'Edit watchdog' },
       },
       {
         path: ROUTES.notifications.childPath,
-        element: (
-          <Suspense fallback={<Skeleton height={320} className="mx-6 my-8" />}>
-            <Notifications />
-          </Suspense>
-        ),
+        element: <LazyPage><Notifications /></LazyPage>,
         handle: { title: 'Notifications' },
       },
       {

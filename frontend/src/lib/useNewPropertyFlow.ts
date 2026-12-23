@@ -1,14 +1,16 @@
 /* The paste-a-link flow (docs/design/new-property-from-link.md §3.6): one pasted
- * text → the ad it names → that ad's property → its pipeline card.
+ * text → the ad it names → that ad's property → its pipeline card. A dropped or
+ * picked PDF (spec #2491) runs the same flow from its own first request.
  *
- * The server is authoritative: the text goes to POST /listings/ingest as-is and
- * the answer is one state. While the worker fetches the page (`queued`) or the
- * maintenance lane births the ad's property (`held` with no property yet) the
- * flow re-reads GET /listings/ingest/{source}/{native} every 2 s, with NO cap — a
- * slow birth keeps "Zakládám nemovitost" on screen instead of giving up. A
- * transient failure of one re-read is retried on the same beat; any other error
- * ends the flow inline. Then the card is added through the one card hook (rule
- * 22), under whatever <ActingAs> surrounds the caller.
+ * The server is authoritative: the text goes to POST /listings/ingest as-is (a
+ * file to POST /listings/ingest/file) and the answer is one state. While the
+ * worker fetches the page or reads the file (`queued`) or the maintenance lane
+ * births the ad's property (`held` with no property yet) the flow re-reads
+ * GET /listings/ingest/{source}/{native} every 2 s, with NO cap — a slow birth
+ * keeps "Zakládám nemovitost" on screen instead of giving up. A transient
+ * failure of one re-read is retried on the same beat; any other error ends the
+ * flow inline. Then the card is added through the one card hook (rule 22), under
+ * whatever <ActingAs> surrounds the caller.
  *
  * `stay` (the Pipeline board): a toast with "Otevřít" and the page stays; every
  * other surface navigates to the property. A new start, cancel() or unmount
@@ -18,6 +20,8 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 
 import { ingestListing, ingestState, isTransientApiError } from '@/lib/api';
+import { ATTACHMENT_MAX_BYTES } from '@/lib/attachments';
+import { ingestFile } from '@/lib/documents';
 import { ROUTES } from '@/lib/routes';
 import { dismissToast, pushToast } from '@/lib/toast';
 import type { IngestState } from '@/lib/types';
@@ -28,17 +32,24 @@ export const INGEST_POLL_MS = 2_000;
 export type NewPropertyStep =
   | { kind: 'idle' }
   | { kind: 'looking' }
+  | { kind: 'uploading' }
   | { kind: 'fetching' }
+  | { kind: 'reading' }
   | { kind: 'attaching' }
   | { kind: 'adding' }
   | { kind: 'refused'; message: string }
   | { kind: 'error'; error: Error };
 
-export type BusyStep = Extract<NewPropertyStep, { kind: 'looking' | 'fetching' | 'attaching' | 'adding' }>;
+export type BusyStep = Extract<
+  NewPropertyStep,
+  { kind: 'looking' | 'uploading' | 'fetching' | 'reading' | 'attaching' | 'adding' }
+>;
 
 export const STEP_LABEL: Record<BusyStep['kind'], string> = {
   looking: 'Hledám inzerát…',
+  uploading: 'Nahrávám soubor…',
   fetching: 'Stahuji stránku…',
+  reading: 'Čtu soubor…',
   attaching: 'Zakládám nemovitost…',
   adding: 'Přidávám do pipeline…',
 };
@@ -47,6 +58,10 @@ export const isBusy = (step: NewPropertyStep): step is BusyStep => step.kind in 
 
 /* The server always sends its sentence; this covers a state this build does not know. */
 const UNKNOWN_REFUSAL = 'Inzerát se nepodařilo přidat.';
+
+/* Said before any upload: the server takes one file of at most 25 MB (api/attachments.py). */
+export const ONE_FILE = 'Přetáhněte jen jeden soubor.';
+export const TOO_BIG = `Soubor je větší než ${ATTACHMENT_MAX_BYTES / (1024 * 1024)} MB.`;
 
 const IDLE: NewPropertyStep = { kind: 'idle' };
 
@@ -80,6 +95,15 @@ async function reread(prev: IngestState, signal: AbortSignal): Promise<IngestSta
   }
 }
 
+/* What a run says while its first request is out, and while the ad is fetched. */
+interface RunWords {
+  asking: 'looking' | 'uploading';
+  queued: 'fetching' | 'reading';
+}
+
+const LINK: RunWords = { asking: 'looking', queued: 'fetching' };
+const FILE: RunWords = { asking: 'uploading', queued: 'reading' };
+
 export function useNewPropertyFlow({
   stay,
   onDone,
@@ -104,8 +128,8 @@ export function useNewPropertyFlow({
     setStep(IDLE);
   }, []);
 
-  const start = useCallback(
-    async (text: string) => {
+  const go = useCallback(
+    async (ask: (signal: AbortSignal) => Promise<IngestState>, words: RunWords) => {
       run.current?.abort();
       const controller = new AbortController();
       run.current = controller;
@@ -114,14 +138,14 @@ export function useNewPropertyFlow({
         if (!signal.aborted) setStep(next);
       };
       try {
-        show({ kind: 'looking' });
-        let state = await ingestListing(text, { signal });
+        show({ kind: words.asking });
+        let state = await ask(signal);
         while (!(state.state === 'held' && state.property_id != null)) {
           if (state.state !== 'held' && state.state !== 'queued') {
             show({ kind: 'refused', message: state.message_cs ?? UNKNOWN_REFUSAL });
             return;
           }
-          show({ kind: state.state === 'queued' ? 'fetching' : 'attaching' });
+          show({ kind: state.state === 'queued' ? words.queued : 'attaching' });
           state = await reread(state, signal);
         }
         const propertyId = state.property_id;
@@ -160,5 +184,27 @@ export function useNewPropertyFlow({
     [addCard, navigate, stay],
   );
 
-  return { step, start, cancel };
+  const start = useCallback(
+    (text: string) => go((signal) => ingestListing(text, { signal }), LINK),
+    [go],
+  );
+
+  /* A drop or a pick: one PDF becomes one ad. Several files, or one too big for
+   * the server, are refused here, before any upload. */
+  const startFile = useCallback(
+    async (files: readonly File[]) => {
+      const refuse = (message: string) => {
+        run.current?.abort();
+        run.current = null;
+        setStep({ kind: 'refused', message });
+      };
+      if (files.length !== 1) return refuse(ONE_FILE);
+      const [file] = files;
+      if (file.size > ATTACHMENT_MAX_BYTES) return refuse(TOO_BIG);
+      return go((signal) => ingestFile(file, { signal }), FILE);
+    },
+    [go],
+  );
+
+  return { step, start, startFile, cancel };
 }

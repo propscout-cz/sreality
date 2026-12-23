@@ -5,7 +5,7 @@
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { MemoryRouter, Route, Routes } from 'react-router-dom';
+import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import * as api from '@/lib/api';
@@ -104,6 +104,10 @@ beforeEach(() => {
 
 afterEach(() => vi.clearAllMocks());
 
+function FeedProbe() {
+  return <p>Upozornění {useLocation().search}</p>;
+}
+
 function renderPage(path = '/collection/7') {
   const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   const view = render(
@@ -112,6 +116,7 @@ function renderPage(path = '/collection/7') {
         <Routes>
           <Route path="/collection/:id" element={<CollectionDetail />} />
           <Route path="/collections" element={<p>Seznam sbírek</p>} />
+          <Route path="/notifications" element={<FeedProbe />} />
         </Routes>
       </MemoryRouter>
     </QueryClientProvider>,
@@ -327,6 +332,14 @@ describe('<CollectionDetail> on the phone: the header actions (P31)', () => {
     const panel = document.getElementById(share.getAttribute('aria-controls') as string) as HTMLElement;
     expect(panel).not.toBeNull();
     expect(within(panel).getByText('Sdílení')).toBeInTheDocument();
+  });
+
+  it('opens the feed under this collection from ⋯ → Upozornění sbírky', async () => {
+    const user = userEvent.setup();
+    renderPage();
+    await user.click(within(await header()).getByRole('button', { name: 'Další akce' }));
+    await user.click(screen.getByRole('menuitem', { name: 'Upozornění sbírky' }));
+    expect(await screen.findByText('Upozornění ?collection=7')).toBeInTheDocument();
   });
 
   it('renames in place from ⋯ → Přejmenovat', async () => {

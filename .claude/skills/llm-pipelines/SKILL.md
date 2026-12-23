@@ -1,6 +1,6 @@
 ---
 name: llm-pipelines
-description: Use when working on any LLM-backed path — the cached analytical vision/text tools (summarize_listing, compare_listing_images, assess_property_visuals, score_listing_condition, extract_building_units, read_floor_plan), the unified vision downscaling tiers, or the MF Cenová mapa nájemného reference-rent calc/ingest and gross-yield filter. Triggers on: app_settings prompt/model, llm_calls, called_for, vision, max_edge downscale, reference_rent, rent map, mf_gross_yield, Gemini, provider, tool schema, additionalProperties.
+description: Use when working on any LLM-backed path — the cached analytical vision/text tools (summarize_listing, compare_listing_images, assess_property_visuals, score_listing_condition, extract_building_units), the unified vision downscaling tiers, or the MF Cenová mapa nájemného reference-rent calc/ingest and gross-yield filter. Triggers on: app_settings prompt/model, llm_calls, called_for, vision, max_edge downscale, reference_rent, rent map, mf_gross_yield, Gemini, provider, tool schema, additionalProperties.
 ---
 
 # LLM pipelines
@@ -28,8 +28,8 @@ exception per Toolkit rule #5. System prompts and model IDs are operator-tunable
 `app_settings` (model defaults `claude-sonnet-4-5`).
 A tool loop's turn goes back as `Completion.reply` (thinking, thought signatures): `toolkit-api` rule 11.
 Hosted code, its files and cost: `skills/README.md` § Code.
-The three the estimation agent can call (`summarize_listing`, `compare_listing_images`,
-`read_floor_plan`) take an optional `estimation_run_id`; the agent's handlers pass the run's id,
+The two the estimation agent can call (`summarize_listing`, `compare_listing_images`)
+take an optional `estimation_run_id`; the agent's handlers pass the run's id,
 so the nested call's `llm_calls` row counts toward the run's cost, its `max_cost_usd` cap (re-read
 after every tool round) and the account's usage. HTTP routes pass none. A new agent tool that
 calls an LLM must do the same.
@@ -48,9 +48,6 @@ calls an LLM must do the same.
 - `extract_building_units` (`toolkit/building_extraction.py`, migration 036, cache
   `building_unit_extractions`) — structural decomposition of a multi-unit building into a unit
   proposal; the vision extractor behind the building-paste flow.
-- `read_floor_plan` (`toolkit/floor_plan.py`, migration 044, cache
-  `building_attachment_analyses`, keyed on `(attachment_id, model)`) — vision analysis of one
-  operator-supplied attachment (floor plan, drawing, photo).
 - `discover_condition_markers` (`toolkit/condition_markers.py`, cache `listing_marker_extractions`) — Czech
   technical-state phrases for the condition scoring's dictionary. Parked with rule #14; nothing calls it (#2018).
 - `score_listing_condition` (`toolkit/condition_scoring.py`, migration 072, cache
@@ -95,11 +92,8 @@ crucially, *below* Anthropic's ~1.15 MP resize cap, so it actually cuts vision t
 (condition scoring/markers, building-extraction listing photos, the assessment's floor plans) — that *is* Anthropic's own
 cap, so the model sees the same pixels it would have anyway (quality-neutral; just less
 upload + no 200k prompt-assembly blowups). Anthropic bills tokens on the post-resize size,
-so anything ≥ the cap costs the *same* tokens — the saving only appears below it. **Operator
-attachments (`read_floor_plan`, building-extraction custom attachments) are deliberately
-NOT routed through this** — they carry arbitrary mime (PDF/PNG line-art) where the JPEG
-re-encode would corrupt PDFs and degrade crisp text; they keep their full-fidelity base64
-path. `tests/test_vision_downscale_tiers.py` pins which builder passes which tier — keep a
+so anything ≥ the cap costs the *same* tokens — the saving only appears below it.
+`tests/test_vision_downscale_tiers.py` pins which builder passes which tier — keep a
 new vision caller in that test rather than picking an edge by hand.
 
 **The dedup vision tools are gone.** `classify_listing_images`, `compare_listings_visually`,
