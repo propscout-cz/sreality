@@ -306,6 +306,31 @@ def test_the_stored_pairs_of_a_neighbourhood_are_read_in_slices_each_pair_once(
     assert store.sql["RT_PAIRS_TOUCHING_SQL"][0] == 2, "the heartbeat counts both statements"
 
 
+@pytest.mark.parametrize("ending", ["deadline", "stopping"])
+def test_the_sliced_read_stops_at_a_slice_boundary_past_the_deadline_or_on_shutdown(
+        ending: str, monkeypatch: pytest.MonkeyPatch) -> None:
+    """E1007: the slices are many statements where one stood, so the pass's clock and its
+    shutdown signal are read before each, as the facts' slices read them (E931)."""
+    import time
+
+    from autodedup import incremental_lane
+    from autodedup.incremental import PassDeadline, PassStopped
+
+    monkeypatch.setattr(incremental_lane, "FACT_CHUNK", 2)
+    calls = {"n": 0}
+
+    def stopping() -> bool:
+        calls["n"] += 1
+        return ending == "stopping" and calls["n"] > 1
+
+    store = SqlStore(FakePg(), GEN, **LEDGER_KEY, stopping=stopping, deadline=(
+        time.perf_counter() - 1.0 if ending == "deadline" else None))
+    with pytest.raises(PassDeadline) as raised:
+        store.pairs_touching([10, 20, 30, 40])
+    assert isinstance(raised.value, PassStopped) == (ending == "stopping")
+    assert store.sql.get("RT_PAIRS_TOUCHING_SQL", [0])[0] == (0 if ending == "deadline" else 1)
+
+
 def test_the_families_column_is_a_bitmask_not_a_count() -> None:
     assert families_bitmask(["IMG"]) == FAMILY_BITS["IMG"] == 32
     assert families_bitmask(["IMG", "TXT"]) == 36
