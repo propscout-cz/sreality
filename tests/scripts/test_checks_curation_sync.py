@@ -232,5 +232,6 @@ def test_the_registry_row_is_an_hourly_worker_alarm_after_notifications() -> Non
     assert (c.fn, c.domain, c.cls, c.host, c.cadence_s, c.label, c.unit, c.owner_path, c.budget_s) == (
         plat.check_curation_sync, "platform", "alarm", "realtime-worker", 3600, "Curation sync", "cells", "", 5.0)
     keys = [c.key for c in CHECKS]
-    assert keys.index("curation_sync") == keys.index("notifications") + 1 == keys.index("parsing") - 1
+    assert keys.index("curation_sync") == keys.index("notifications") + 1 == keys.index("migration_drift") - 1
+    assert keys.index("migration_drift") == keys.index("parsing") - 1, "parsing stays the last alarm (#2727)"
     assert {k: THRESHOLDS[k] for k in T} == T
