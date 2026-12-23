@@ -30,7 +30,8 @@ import { propertyPath } from '@/lib/listingUrl';
 import { useNewTabProps } from '@/lib/linkGestures';
 import { splitCardPlace } from '@/lib/cardPlace';
 import { useCardTags } from '@/lib/useCardTags';
-import { useActingReadOnly } from '@/lib/acting';
+import { useActing, useActingReadOnly } from '@/lib/acting';
+import { useNewPropertyDialog } from '@/components/NewPropertyProvider';
 import { TrashIcon } from '@/components/icons';
 import DelegatedStamp from '@/components/DelegatedStamp';
 import PriceDelta from '@/components/PriceDelta';
@@ -39,6 +40,7 @@ import TagChip from '@/components/curation/TagChip';
 import ArtifactLinkButton from '@/components/curation/ArtifactLinkButton';
 import { TAG_ASSIGN_LABEL, TagAssignMenu } from '@/components/curation/TagAssignList';
 import { useCardHydration } from '@/lib/hydration';
+import { ListingRowPhoto } from '@/components/RowPhoto';
 import type { ListingBroker } from '@/lib/brokers';
 import type { PipelineBoardCard } from '@/lib/types';
 import {
@@ -48,29 +50,6 @@ import {
 
 export const CARD_PREFIX = 'card:';
 export const STAGE_PREFIX = 'stage:';
-
-function CardThumb({
-  url,
-  inactive,
-  size,
-}: {
-  url: string | null;
-  inactive: boolean;
-  size: PipelineCardSize;
-}) {
-  const cls = `${PIPELINE_CARD_GEOMETRY[size].thumb} rounded-[var(--radius-sm)] border border-[var(--color-rule)]`;
-  if (!url) return <div className={`${cls} bg-[var(--color-inset)]`} aria-hidden />;
-  // Same gentle desaturation Browse's card photo gets when is_active=false —
-  // the only signal left in the photo lane once the surface carries status.
-  return (
-    <img
-      src={url}
-      alt=""
-      loading="lazy"
-      className={`${cls} object-cover ${inactive ? 'saturate-[0.4] brightness-[0.97]' : ''}`}
-    />
-  );
-}
 
 /* The card's tags, as chips, and the one way to change them: the row is the
  * trigger of the shared assign list (rule #18 — the same list the property
@@ -144,28 +123,32 @@ export function CardFace({
    * board's structural read no longer carries them, and CardFace renders both
    * in-column and inside the drag overlay, so context is what keeps those two
    * mount points from drifting apart. */
-  const { coverFor, brokersFor, brokersPending } = useCardHydration();
+  const { brokersFor, brokersPending } = useCardHydration();
   /* A read-only shared board shows no tags and no artifact link: the owner's
    * curation is not readable under a read share (ruling 2), so neither read is
    * made — the card is the board's own fields only. */
   const readOnly = useActingReadOnly();
   const newTab = useNewTabProps();
-  const cover = coverFor(card.listing_id);
   /* MS7: the property's list, compact — its first broker, "+N" for the rest. */
   const brokerList = brokersFor(card.property_id);
   const broker = brokerList?.brokers[0] ?? null;
   const others = brokerList?.brokers.slice(1) ?? [];
 
-  const inactive = !card.is_active;
+  /* A tip (migration 783): a property with no ad yet. Its card reads "Tip", not
+     inactive, and its place is the operator's own words. */
+  const tip = card.tip;
+  const newProperty = useNewPropertyDialog();
+  const acting = useActing();
+  const inactive = !card.is_active && !tip;
   const inkColor = inactive ? 'text-[var(--color-ink-2)]' : 'text-[var(--color-ink)]';
   /* ONE label, composed server-side from the property's display listing
      (migration 503) — the same string Browse, the map and the extension print.
      The board used to hand-roll `[street, district]`, then placePrimary(); both
      could disagree with what every other surface showed for the same card. */
-  const place = card.display_label;
+  const place = tip ? tip.place_text : card.display_label;
   /* The label split in two rows so the town can never be the part that truncates.
      `place` (whole) stays the link's hover title. */
-  const { head, town } = splitCardPlace(place, card.obec);
+  const { head, town } = splitCardPlace(place, tip ? null : card.obec);
   /* The per-m² measure with the basis the server published beside it, so a
      rent card and a sale card in the same column are readable against each
      other. fmtMeasuredPricePerM2 renders an em-dash when either half is
@@ -186,13 +169,21 @@ export function CardFace({
      a column so the photo sits above the text at full card width instead of
      beside it. Keeping one tree means a field added to the card can never
      appear at one size and not another. */
-  const { stacked, showsYield } = PIPELINE_CARD_GEOMETRY[size];
+  const { stacked, showsYield, thumb } = PIPELINE_CARD_GEOMETRY[size];
   const mfYield = showsYield ? mfYieldLine(card.mf_gross_yield_pct) : null;
 
   return (
     <div>
       <div className={stacked ? 'flex flex-col gap-2' : 'flex gap-2.5'}>
-        <CardThumb url={cover} inactive={inactive} size={size} />
+        {/* The shared row photo in the board's own geometry. Its own `group`:
+            the chevrons show over the photo under the pointer, not on every
+            card the pointer crosses. */}
+        <ListingRowPhoto
+          listingId={card.listing_id}
+          inactive={inactive}
+          aspect=""
+          className={`group ${thumb}`}
+        />
         <div className="min-w-0 flex-1">
           <p className={`truncate text-sm ${head ? inkColor : 'text-[var(--color-ink-4)]'}`}>
             {/* The card is a property, so it links to the property page, and
@@ -225,9 +216,22 @@ export function CardFace({
               a column; a dash rather than a collapsed row when it is unknown.
               No tooltip of its own: the card link's title is the whole place. */}
           <p
-            className={`mt-0.5 truncate text-xs ${town ? 'text-[var(--color-ink-2)]' : 'text-[var(--color-ink-4)]'}`}
+            className={`mt-0.5 truncate text-xs ${town || tip ? 'text-[var(--color-ink-2)]' : 'text-[var(--color-ink-4)]'}`}
           >
-            {town ?? '—'}
+            {/* A tip's label is its edit button: the dialog opens on the tip. */}
+            {tip ? (
+              <button
+                type="button"
+                disabled={readOnly || !newProperty}
+                onClick={() => newProperty?.open({ tip: tip.id, stay: true, acting })}
+                title="Upravit tip"
+                className="card-action hover:text-[var(--color-copper)] disabled:pointer-events-none"
+              >
+                Tip
+              </button>
+            ) : (
+              town ?? '—'
+            )}
           </p>
           {/* Price and its movement are one typographic unit — the delta sits on
               the price's own baseline rather than reading as a separate badge. */}
@@ -299,6 +303,8 @@ export function CardFace({
                 </span>
               )}
             </p>
+          ) : tip?.broker_name ? (
+            <p className="mt-0.5 truncate text-[0.7rem] text-[var(--color-ink-3)]">{tip.broker_name}</p>
           ) : brokersPending ? (
             <p className="mt-0.5 h-[0.95rem]" aria-hidden />
           ) : null}
@@ -331,7 +337,7 @@ export default function BoardCard({
   // Inactive cards recede via surface tint, matching Browse's "filed away"
   // treatment for delisted listings (rule: app-wide unification of the
   // is_active signal, not a bespoke Pipeline-only style).
-  const surface = !card.is_active
+  const surface = !card.is_active && !card.tip
     ? 'border-[var(--color-rule-soft)] bg-[var(--color-inset)]'
     : 'border-[var(--color-rule)] bg-[var(--color-paper-2)]';
 

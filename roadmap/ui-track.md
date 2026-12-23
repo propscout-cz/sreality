@@ -7,6 +7,15 @@ This track runs in parallel with the analytical phases above; the
 toolkit is what makes the UI worth building, but the UI doesn't gate
 toolkit work.
 
+### One number box: DecimalField (2026-11-30 to 2026-12-02, no migration)
+- **Done** (#2720, #2721, #2729 and the review's findings): every typed number is `DecimalField`; a CI check
+  (`lib/numberInputsLint.test.ts`) fails on another. The text is the user's until they leave the box; the range
+  applies once, to the finished value. Rulings 2026-12-02: a fraction shows as `7,5` everywhere; `20.000` is twenty
+  thousand; text that is no number gives the old value back and saves nothing; a value past its maximum settles
+  there, no arrows; a cleared city-index threshold keeps its value.
+- **Known limits:** the check is blind to a spread, `createElement`, a plain `<input>` with its own `Number(…)` and
+  `<TextBox type="number">`; the form's "old value is back" message shows only inside a `<form>`.
+
 ### Map layers on the property map, web and phone; one list for every map (2026-11-20, no migration)
 - **Done** (operator ask 2026-11-20: "turn on the various map layers on the property detail map, both
   apps; reuse/unify"). Rulings 2026-11-20: (1) the 170 px web minimap keeps a clean face, its Vrstvy

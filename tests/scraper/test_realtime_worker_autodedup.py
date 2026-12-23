@@ -269,6 +269,8 @@ def test_the_lane_hands_the_engine_its_connection_and_nothing_else(
     readings = iter([290.0, 301.5])
     monkeypatch.setattr(rw, "_return_memory", lambda: next(readings))
     _settings(monkeypatch)
+    monkeypatch.setattr(rw, "_AUTODEDUP_FEED_LOG", [])
+    monkeypatch.setattr(rw, "_AUTODEDUP_FEED_SINCE", [])
     seen = _stub_engine(monkeypatch, _summary(
         claim_bound={"bound_by": "time", "limit": 100, "pass_budget_s": 787.5},
         rate_doubled=True))
@@ -291,12 +293,14 @@ def test_the_lane_hands_the_engine_its_connection_and_nothing_else(
     assert conn.executed == [RT_STORE_PRESENT_SQL]
     assert conn.closed
     assert last == {
+        "feeds_24h": {"new": 9, "changed": 3}, "feeds_24h_passes": 1, "feeds_24h_hours": 0.0,
         "ran": True, "claimed": 12, "scored": 40, "grouped": 3, "merged": 2, "skipped": 0,
         "errors": 0, "seconds": last["seconds"], "held": 1, "retired": 0, "reconcile": "ran",
         "deadline_exceeded": False, "bound_by": "time", "reconcile_groups": 0,
         "reconcile_seconds": None,
         # E951: the budget the claim was cut from (a build's 787.5 s), and the doubled rate
         "pass_budget_s": 787.5, "rate_doubled": True,
+        "ramp_hold": None,
         "reconcile_refused": 0, "reconcile_failed": 0, "reconcile_waiting": 0,
         "reconcile_stale": 0, "reconcile_handed_on": 0, "reconcile_handed_on_dropped": 0,
         "stale_claimed": None,
@@ -1518,3 +1522,31 @@ def test_the_worker_starts_with_two_malloc_arenas_and_python_as_its_pid_1() -> N
     assert "MALLOC_ARENA_MAX" not in dockerfile
     assert "MALLOC_ARENA_MAX" not in iac_entry("api")
     assert "WORKER_START" not in iac_entry("api"), "the TS file can name the constant without its text"
+
+
+def test_the_heartbeat_sums_the_feeds_of_the_last_24_hours(
+        monkeypatch: pytest.MonkeyPatch) -> None:
+    """Committed passes only, one day back; the keys are on a skipped and a refused tick too,
+    and the hours are what this process has watched, not the age of the oldest counted pass."""
+    monkeypatch.setattr(rw, "_AUTODEDUP_FEED_LOG", [])
+    monkeypatch.setattr(rw, "_AUTODEDUP_FEED_SINCE", [])
+    clock = [1_000.0]
+    monkeypatch.setattr(rw.time, "monotonic", lambda: clock[0])
+    idle = rw._autodedup_outcome(clock[0], skipped="store_absent")
+    assert (idle["feeds_24h"], idle["feeds_24h_passes"], idle["feeds_24h_hours"]) == ({}, 0, 0.0)
+    clock[0] += 7_200.0
+    first = rw._autodedup_outcome(clock[0], summary=_summary(feeds={"flipped": 13}))
+    assert first["feeds_24h"] == {"flipped": 13} and first["feeds_24h_hours"] == 2.0
+    clock[0] += 3_600.0
+    rw._autodedup_outcome(clock[0], summary=_summary(feeds={"new": 2, "flipped": 5},
+                                                     aborted="deadline"))
+    rw._autodedup_outcome(clock[0], summary={"skipped": "leased", "feeds": {"new": 99}})
+    second = rw._autodedup_outcome(clock[0], summary=_summary(feeds={"new": 2, "flipped": 5}))
+    assert second["feeds_24h"] == {"flipped": 18, "new": 2}
+    assert (second["feeds_24h_passes"], second["feeds_24h_hours"]) == (2, 3.0)
+    refused = rw._autodedup_outcome(clock[0], refused="storage budget")
+    assert refused["feeds_24h"] == {"flipped": 18, "new": 2} and refused["errors"] == 1
+    clock[0] += 86_000.0
+    third = rw._autodedup_outcome(clock[0], summary=_summary(feeds={"changed": 1}))
+    assert third["feeds_24h"] == {"new": 2, "flipped": 5, "changed": 1}
+    assert third["feeds_24h_hours"] == 24.0

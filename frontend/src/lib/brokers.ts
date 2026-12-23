@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { ApiError, apiGet, apiPost } from './api';
-import type { ListingStatus } from './filters';
+import { districtChipsToCsvParams, type DistrictChip, type ListingStatus } from './filters';
 import { categoryMainLabelPlural, categoryTypeLabel } from './enums';
 import { fmtCount, fmtPct } from './format';
 
@@ -125,16 +125,55 @@ export interface BrokerProperty {
   last_seen_at: string | null;
 }
 
-/* How much a broker changes prices, over the properties of their book: `priced`
- * carry a price of the broker's own, `repriced` saw the broker change it at least
- * once (a price cut and restored included, operator ruling 2026-11-24). The share
- * of repriced among priced and the median change over the repriced ones are the
- * server's, each NULL under its minimum count. */
+/* How much a broker changes prices, over the properties of their book (the
+ * dossier) or of the cohort (the board), one server definition
+ * (toolkit.brokers.price_figures_sql): `priced` carry a first and a last price of
+ * the broker's own, `repriced` saw the broker change it at least once (a price
+ * cut and restored included, operator ruling 2026-11-24). The share repriced and
+ * the plain average change over the priced (an unchanged one counts 0) and over
+ * the repriced (operator ruling 2026-11-30) are the server's, each from one
+ * property up and NULL only with none (operator ruling 2026-11-30: a small
+ * sample is shown with its count, never hidden). */
 export interface BrokerPriceFigures {
   priced: number;
   repriced: number;
   repriced_pct: number | null;
-  median_pct: number | null;
+  mean_pct: number | null;
+  mean_repriced_pct: number | null;
+  /* The statistics minimum (toolkit.stats_registry.MIN_N): a figure over fewer is small. */
+  min_n: number;
+}
+
+/* One figure in words: its value, the count it stands on, and, when that count
+ * is under the statistics minimum, the title saying so (shown muted; the board
+ * ranks it last). */
+export interface BrokerPriceStat {
+  value: string;
+  n: string;
+  small?: string;
+}
+
+/* The three figures, for the dossier's tile and card and the board's cells. */
+export function brokerPriceStats(f: BrokerPriceFigures): {
+  share: BrokerPriceStat;
+  mean: BrokerPriceStat;
+  meanRepriced: BrokerPriceStat;
+} {
+  const small = (n: number) =>
+    n > 0 && n < f.min_n ? `Méně než ${f.min_n} nemovitostí: malý vzorek, v řazení za ostatními.` : undefined;
+  return {
+    share: {
+      value: f.repriced_pct == null ? '—' : fmtPct(f.repriced_pct, { digits: 0 }),
+      n: f.priced === 0 ? 'žádná cena k porovnání' : `přeceněno ${fmtCount(f.repriced)} z ${fmtCount(f.priced)}`,
+      small: small(f.priced),
+    },
+    mean: { value: fmtPct(f.mean_pct, { signed: true }), n: `n = ${fmtCount(f.priced)}`, small: small(f.priced) },
+    meanRepriced: {
+      value: fmtPct(f.mean_repriced_pct, { signed: true }),
+      n: `n = ${fmtCount(f.repriced)}`,
+      small: small(f.repriced),
+    },
+  };
 }
 
 /* The slices the dossier carries, by the status the Nemovitosti figure counts:
@@ -147,18 +186,10 @@ export const BROKER_PRICE_SCOPES: ReadonlyArray<{ value: BrokerPriceScope; label
 ];
 
 /* Both shells' price figures, one slice at a time, starting on Vše (operator
- * ruling 2026-11-23): the share of priced properties that were repriced, the
- * median change among them, and the counts behind the share. */
+ * ruling 2026-11-23). */
 export function useBrokerPriceSlice(figures: Record<BrokerPriceScope, BrokerPriceFigures>) {
   const [scope, setScope] = useState<BrokerPriceScope>('all');
-  const f = figures[scope];
-  return {
-    scope,
-    setScope,
-    share: f.repriced_pct == null ? '—' : fmtPct(f.repriced_pct, { digits: 0 }),
-    median: f.median_pct == null ? null : `medián ${fmtPct(f.median_pct, { signed: true })}`,
-    hint: f.priced === 0 ? 'žádná cena k porovnání' : `přeceněno ${fmtCount(f.repriced)} z ${fmtCount(f.priced)}`,
-  };
+  return { scope, setScope, ...brokerPriceStats(figures[scope]) };
 }
 
 export interface BrokerRegionShare extends BrokerCounts {
@@ -388,44 +419,44 @@ export async function fetchBrokerDossier(
   }
 }
 
-/* The inventory narrowed to one type and one deal (null = every). */
+/* The inventory narrowed to one type and one deal (null = every) and Browse's
+ * place chips (none = everywhere). */
 export interface BrokerInventoryFilter {
   categoryMain: string | null;
   categoryType: string | null;
+  districts: ReadonlyArray<DistrictChip>;
+}
+
+/* A page of the inventory; the first page also counts the whole selection. */
+export interface BrokerPropertiesPage {
+  rows: BrokerProperty[];
+  nextCursor?: string;
+  total: number | null;
 }
 
 export const BROKER_PROPERTIES_PAGE = 100;
 
-/* A page of the broker's book, live spells first; `nextCursor` names the next. */
+/* A page of the broker's book, live spells first; `nextCursor` names the next.
+ * The place chips travel in Browse's one wire format (districtChipsToCsvParams). */
 export async function fetchBrokerProperties(
   brokerId: number,
-  { categoryMain, categoryType }: BrokerInventoryFilter,
+  { categoryMain, categoryType, districts }: BrokerInventoryFilter,
   cursor: string | null,
   signal?: AbortSignal,
-): Promise<{ rows: BrokerProperty[]; nextCursor?: string }> {
+): Promise<BrokerPropertiesPage> {
   const r = await apiGet<Envelope<BrokerProperty[]> & { next_cursor?: string | null }>(
     `/brokers/${brokerId}/properties`,
     {
       category_main: categoryMain ?? undefined,
       category_type: categoryType ?? undefined,
+      ...districtChipsToCsvParams(districts),
       cursor: cursor ?? undefined,
     },
     signal,
   );
   if (!r?.data) throw new ApiError('malformed /brokers response', 0, r);
-  return { rows: r.data, nextCursor: r.next_cursor ?? undefined };
-}
-
-/* The dossier's category rows under the inventory's selection: the count the
- * table pages towards, exact over the whole book. */
-export function inventoryCount(
-  categories: ReadonlyArray<BrokerCategoryShare>,
-  { categoryMain, categoryType }: BrokerInventoryFilter,
-): number {
-  return categories
-    .filter((c) => (categoryMain === null || c.category_main === categoryMain)
-      && (categoryType === null || c.category_type === categoryType))
-    .reduce((n, c) => n + c.properties, 0);
+  const total = (r.metadata as { total?: number | null } | undefined)?.total;
+  return { rows: r.data, nextCursor: r.next_cursor ?? undefined, total: total ?? null };
 }
 
 /* "Byty · prodej": a category row's name on both shells. */

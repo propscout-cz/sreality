@@ -26,7 +26,7 @@ vi.mock('@/components/phone/PhoneShell', async (importOriginal) => ({
 vi.mock('@/lib/queries', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@/lib/queries')>()),
   fetchPropertySummaries: vi.fn(),
-  fetchListingCovers: vi.fn(),
+  fetchImagesForListingIds: vi.fn(),
   fetchPipelineMembers: vi.fn(),
   fetchPipelineStages: vi.fn(),
 }));
@@ -96,7 +96,7 @@ beforeEach(() => {
       [45, summary(45, 'Krátká, Brno')],
     ]),
   );
-  vi.mocked(queries.fetchListingCovers).mockResolvedValue(new Map() as never);
+  vi.mocked(queries.fetchImagesForListingIds).mockResolvedValue(new Map() as never);
   vi.mocked(queries.fetchPipelineMembers).mockResolvedValue(new Map() as never);
   vi.mocked(queries.fetchPipelineStages).mockResolvedValue([]);
 });

@@ -16,6 +16,7 @@ import {
 } from '@/lib/queries';
 import type { CityIndexRule } from '@/lib/filters';
 import { groupForPicker, indexLabel } from '@/lib/cityIndexes';
+import { DecimalField } from '@/components/controls';
 
 /* Re-exports kept so existing call sites that imported these helpers
  * from this file (the pin popup before the shared module was lifted
@@ -103,7 +104,6 @@ export default function CityIndexRulesPicker({ value, onChange }: Props) {
         </p>
       )}
       {rules.map((rule, i) => {
-        const def = defs.find((d) => d.index_name === rule.index_name);
         return (
           <div
             key={i}
@@ -139,18 +139,13 @@ export default function CityIndexRulesPicker({ value, onChange }: Props) {
                 </option>
               ))}
             </select>
-            <input
-              type="number"
+            {/* A rule always holds a threshold: a cleared box keeps it until retyped. */}
+            <DecimalField
+              cell
+              label="Threshold value"
               className="w-16 bg-[var(--color-paper-2)] border border-[var(--color-rule)] rounded-[var(--radius-sm)] px-1.5 py-1 text-[0.75rem] tabular-nums"
-              step={0.1}
-              min={def?.scale_min ?? 0}
-              max={def?.scale_max ?? 10}
-              value={Number.isFinite(rule.value) ? rule.value : 0}
-              onChange={(e) => {
-                const n = Number(e.target.value);
-                if (Number.isFinite(n)) setRule(i, { value: n });
-              }}
-              aria-label="Threshold value"
+              value={rule.value}
+              onChange={(v) => v != null && setRule(i, { value: v })}
             />
             <button
               type="button"

@@ -89,12 +89,15 @@ _Avoid_: live, dead, delisted, deleted, removed, expired
 **Portal**:
 One of the advertising websites the platform collects from. Nine are walked page by page; the tenth,
 Web, is every other site: its ads arrive only when someone pastes a link, and a Web ad is known by
-its link's canonical address (shown by its site's name), not by an id of the site's own.
+its link's canonical address (shown by its site's name), not by an id of the site's own. The
+eleventh, File (UI: "Soubor"), is no website: each of its ads is a document an operator uploaded
+(a PDF exposé), known by the file's fingerprint (its sha256), and it ends when the operator ends
+the document ("Inzerát skončil").
 _Avoid_: site, source (in prose)
 
 **Portal id**:
 The id a portal gives an ad: the number in the ad's web address on most portals, iDNES's long code, a
-Web ad's canonical address. Unique within its portal; the key the scrapers track an ad by, and the
+Web ad's canonical address, a File ad's sha256. Unique within its portal; the key the scrapers track an ad by, and the
 platform's own row number for the ad is a different thing (an ad's `id`).
 _Avoid_: native id (in prose), hash id, listing id
 
@@ -297,6 +300,15 @@ filter: in the pipeline (or in chosen stages), not in chosen stages, or in none 
 pipeline": no pipeline card at any stage, closed ones included).
 _Avoid_: deal, card (alone)
 
+**Tip**:
+A note an account keeps about a property that is coming to market but has no ad yet, usually
+because a broker mentioned it. Only the property type is required. Saving a tip creates a property
+with no ads and puts its pipeline card on the board, labelled "Tip". A tip is private curation,
+never market data: Browse, the map, statistics and watchdogs never show it, and other accounts
+see it only through a pipeline share. When the property's ad arrives and the two properties are
+merged, the tip and its card move onto the ad's property.
+_Avoid_: lead, placeholder, draft property, off-market listing
+
 **Stage**:
 One step of one account's pipeline, drawn as a board column; every account gets its own copy of the default board at signup.
 _Avoid_: fáze (in code), column
@@ -441,8 +453,8 @@ or last seen, and how often or how much its price changed.
 _Avoid_: speed filter, TOM filter (alone)
 
 **Notification**:
-One notice in an account's feed: one property event from one watchdog or one watched collection,
-or one share. It names the watchdog or collection it came from.
+One notice in an account's feed: one property event, however many of the account's watchdogs and
+watched collections caught it, or one share. It names every watchdog and collection that caught it.
 _Avoid_: alert (alone), message, dispatch (in prose)
 
 **Property event**:

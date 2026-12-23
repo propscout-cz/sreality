@@ -76,7 +76,6 @@ _LAZY_EXPORTS: dict[str, str] = {
     "discover_condition_markers": "condition_markers",
     "score_listing_condition": "condition_scoring",
     "analyze_distribution": "distribution",
-    "read_floor_plan": "floor_plan",
     "verify_listing_freshness": "freshness",
     "compare_listing_images": "image_similarity",
     "describe_neighborhood": "neighborhoods",
@@ -117,7 +116,6 @@ if TYPE_CHECKING:  # let type-checkers / IDEs see the lazily re-exported names
     from toolkit.condition_markers import discover_condition_markers
     from toolkit.condition_scoring import score_listing_condition
     from toolkit.distribution import analyze_distribution
-    from toolkit.floor_plan import read_floor_plan
     from toolkit.freshness import verify_listing_freshness
     from toolkit.image_similarity import compare_listing_images
     from toolkit.neighborhoods import describe_neighborhood
@@ -147,7 +145,6 @@ __all__ = [
     "find_comparables_along_axis",
     "find_comparables_relaxed",
     "find_distribution_outliers",
-    "read_floor_plan",
     "score_listing_condition",
     "summarize_listing",
     "verify_listing_freshness",

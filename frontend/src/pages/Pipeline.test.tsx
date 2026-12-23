@@ -25,6 +25,7 @@ import type {
 import Pipeline, { boardCollision, planMove } from './Pipeline';
 import type { Collection, PipelineBoardCard, PipelineStage, PropertySource, Tag } from '@/lib/types';
 import * as api from '@/lib/api';
+import * as auth from '@/lib/auth';
 import * as queries from '@/lib/queries';
 import { pipelineKeys, type CityIndexDefinition, type CuratedCity } from '@/lib/queries';
 import { PIPELINE_CLOSED_LANE_WIDTH } from '@/lib/pipelineCardSize';
@@ -66,10 +67,12 @@ vi.mock('@/lib/api', async (importOriginal) => {
     updatePipelineStage: vi.fn(),
     ingestListing: vi.fn(),
     addPipelineCard: vi.fn(),
+    /* lib/tips' one verb (a tip's read and writes, #2722). */
+    apiRequest: vi.fn(),
   };
 });
 
-/* Only the "Nová nemovitost" provider asks who is signed in (admins only, v1). */
+/* Only the "Nová nemovitost" dialog asks who is signed in: an admin gets the link, the PDF and the tip, anyone else the tip alone. */
 vi.mock('@/lib/auth', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@/lib/auth')>()),
   useAuth: vi.fn(() => ({ isAdmin: true })),
@@ -81,7 +84,7 @@ vi.mock('@/lib/queries', async (importOriginal) => {
     ...actual,
     fetchPipelineStages: vi.fn(),
     fetchPipelineBoard: vi.fn(),
-    fetchListingCovers: vi.fn(),
+    fetchImagesForListingIds: vi.fn(),
     fetchPropertyCollectionMemberSet: vi.fn(),
     fetchPropertyTagMemberSet: vi.fn(),
     fetchPropertySourcesByPropertyIds: vi.fn(),
@@ -347,7 +350,7 @@ describe('<Pipeline> board', () => {
       stage_key: 'offer',
     });
     vi.mocked(api.removePipelineCard).mockResolvedValue({ removed: true });
-    vi.mocked(queries.fetchListingCovers).mockResolvedValue(new Map());
+    vi.mocked(queries.fetchImagesForListingIds).mockResolvedValue(new Map());
     vi.mocked(queries.fetchPropertySourcesByPropertyIds).mockResolvedValue(
       new Map([[42, [ad(111, 42)]]]),
     );
@@ -373,9 +376,9 @@ describe('<Pipeline> board', () => {
     /* The header sits in its own pinned row, apart from its column, so the
        two only line up while they carry the same width at every size. */
     const header = () => screen.getByText('Zájem').parentElement;
-    /* The cover read is mocked empty, so every card draws the placeholder
-       frame — which carries exactly the geometry the photo would. */
-    const thumb = () => document.querySelector('ul li div[aria-hidden]');
+    /* The photo read is mocked empty, so every card draws the row photo's
+       empty frame — which carries exactly the geometry the photo would. */
+    const thumb = () => document.querySelector('ul li div.group');
 
     expect(column().className).toContain('w-72');
     expect(header()?.className).toContain('w-72');
@@ -506,8 +509,8 @@ describe('<Pipeline> board', () => {
      split this was six serialized round trips and a "Načítání…" string — a
      single slow broker call blanked the entire kanban. */
   it('paints cards while cover and broker reads are still in flight', async () => {
-    vi.mocked(queries.fetchListingCovers).mockReturnValue(
-      new Promise(() => {}) as ReturnType<typeof queries.fetchListingCovers>,
+    vi.mocked(queries.fetchImagesForListingIds).mockReturnValue(
+      new Promise(() => {}) as ReturnType<typeof queries.fetchImagesForListingIds>,
     );
     vi.mocked(brokersApi.fetchListingBrokersByIds).mockReturnValue(
       new Promise(() => {}) as ReturnType<typeof brokersApi.fetchListingBrokersByIds>,
@@ -1459,7 +1462,7 @@ describe('<Pipeline> shared boards', () => {
     vi.mocked(api.fetchArtifactLinks).mockResolvedValue(new Map());
     vi.mocked(queries.fetchPipelineStages).mockResolvedValue(STAGES);
     vi.mocked(queries.fetchPipelineBoard).mockResolvedValue(CARDS);
-    vi.mocked(queries.fetchListingCovers).mockResolvedValue(new Map());
+    vi.mocked(queries.fetchImagesForListingIds).mockResolvedValue(new Map());
     vi.mocked(queries.fetchPropertySourcesByPropertyIds).mockResolvedValue(new Map());
     vi.mocked(brokersApi.fetchListingBrokersByIds).mockResolvedValue(new Map());
     vi.mocked(api.listCollections).mockResolvedValue({ data: COLLECTIONS, total: COLLECTIONS.length });
@@ -1630,7 +1633,8 @@ describe('<Pipeline> shared boards', () => {
       vi.mocked(api.sharePipeline).mockRejectedValueOnce(new api.ApiError('No account uses this email.', 422, null));
       renderBoard();
       fireEvent.click(await screen.findByRole('button', { name: 'Sdílení · 1' }));
-      fireEvent.change(screen.getByRole('textbox', { name: 'E-mail' }), { target: { value: 'nikdo@example.cz' } });
+      /* The block is a chunk of its own: it arrives after the click. */
+      fireEvent.change(await screen.findByRole('textbox', { name: 'E-mail' }), { target: { value: 'nikdo@example.cz' } });
       fireEvent.click(screen.getByRole('button', { name: 'Úpravy' }));
       fireEvent.click(screen.getByRole('button', { name: 'Sdílet' }));
       expect(await screen.findByRole('alert')).toHaveTextContent('No account uses this email.');
@@ -1641,7 +1645,7 @@ describe('<Pipeline> shared boards', () => {
       vi.mocked(api.unsharePipeline).mockResolvedValue({ deleted: true });
       renderBoard();
       fireEvent.click(await screen.findByRole('button', { name: 'Sdílení · 1' }));
-      const list = screen.getByRole('list', { name: 'Sdíleno s' });
+      const list = await screen.findByRole('list', { name: 'Sdíleno s' });
       expect(within(list).getByText('Úpravy')).toBeInTheDocument();
       fireEvent.click(within(list).getByRole('button', { name: 'Přestat sdílet s eva@example.cz' }));
       expect(api.unsharePipeline).not.toHaveBeenCalled();
@@ -1654,7 +1658,7 @@ describe('<Pipeline> shared boards', () => {
     it('opens as the Sdílení section card, its count the recipients', async () => {
       renderBoard();
       fireEvent.click(await screen.findByRole('button', { name: 'Sdílení · 1' }));
-      const card = screen.getByRole('region', { name: 'Sdílení' });
+      const card = await screen.findByRole('region', { name: 'Sdílení' });
       expect(card.tagName).toBe('SECTION');
       expect(card).toHaveClass('border', 'bg-[var(--color-paper-2)]', 'rounded-[var(--radius-md)]');
       expect(within(card).getByRole('heading', { level: 2, name: 'Sdílení' }).nextElementSibling)
@@ -1717,7 +1721,7 @@ describe('<Pipeline> Nová nemovitost', () => {
     vi.mocked(queries.fetchPropertyTagMemberSet).mockResolvedValue(new Map());
     vi.mocked(queries.fetchPipelineStages).mockResolvedValue(STAGES);
     vi.mocked(queries.fetchPipelineBoard).mockResolvedValue(CARDS);
-    vi.mocked(queries.fetchListingCovers).mockResolvedValue(new Map());
+    vi.mocked(queries.fetchImagesForListingIds).mockResolvedValue(new Map());
     vi.mocked(queries.fetchPropertySourcesByPropertyIds).mockResolvedValue(new Map());
     vi.mocked(brokersApi.fetchListingBrokersByIds).mockResolvedValue(new Map());
     vi.mocked(api.listCollections).mockResolvedValue({ data: COLLECTIONS, total: COLLECTIONS.length });
@@ -1748,5 +1752,75 @@ describe('<Pipeline> Nová nemovitost', () => {
     renderWithDialog();
     expect(await screen.findByText('Sadová')).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Nová nemovitost' })).toBeNull();
+  });
+
+  /* A tip (#2722): a card on a property with no ad yet. It reads "Tip", never
+     inactive; its place and broker are the operator's words; the label opens
+     the tip to edit it. A read board shows the label but cannot open it. */
+  const CARD_TIP: PipelineBoardCard = {
+    ...CARD_INACTIVE,
+    property_id: 501,
+    sreality_id: null,
+    source: null,
+    listing_id: null,
+    display_label: null,
+    obec: null,
+    disposition: null,
+    area_m2: null,
+    price_per_m2: null,
+    price_per_m2_basis: null,
+    price_czk: 12_500_000,
+    is_active: false,
+    tip: { id: 9, category_main: 'dum', category_type: 'prodej', price_czk: 12_500_000, broker_id: null,
+           broker_name: 'Jana Tipová', place_text: 'Řevnice' },
+  };
+
+  it('shows a tip card as a tip, with its own place and broker, and opens the tip from its label', async () => {
+    vi.mocked(queries.fetchPipelineBoard).mockResolvedValue([CARDS[0], CARD_TIP]);
+    vi.mocked(api.apiRequest).mockResolvedValue({ data: { ...CARD_TIP.tip, property_id: 501, place_level: null,
+                                                         place_code: null, note: null } });
+    renderWithDialog();
+    const place = await screen.findByRole('link', { name: 'Řevnice' });
+    expect(place).not.toHaveAttribute('title', expect.stringContaining('neaktivní'));
+    expect(screen.getByText('Jana Tipová')).toBeInTheDocument();
+    /* Not tinted as a delisted card. */
+    expect(place.closest('.rounded-\\[var\\(--radius-md\\)\\]')).not.toHaveClass('bg-[var(--color-inset)]');
+
+    fireEvent.click(screen.getByRole('button', { name: 'Tip' }));
+    expect(await screen.findByRole('dialog', { name: 'Tip' })).toBeInTheDocument();
+    await waitFor(() => expect(api.apiRequest).toHaveBeenCalledWith('/pipeline/tips/9', { actAs: null }));
+  });
+
+  it('shows a tip on a read board, but its label opens nothing', async () => {
+    setActiveBoard(READ);
+    vi.mocked(queries.fetchPipelineBoard).mockResolvedValue([CARD_TIP]);
+    renderWithDialog();
+    expect(await screen.findByRole('link', { name: 'Řevnice' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Tip' })).toBeDisabled();
+  });
+
+  describe('signed in as a non-admin', () => {
+    beforeEach(() => vi.mocked(auth.useAuth).mockReturnValue({ isAdmin: false } as ReturnType<typeof auth.useAuth>));
+    afterEach(() => vi.mocked(auth.useAuth).mockReturnValue({ isAdmin: true } as ReturnType<typeof auth.useAuth>));
+
+    it('offers the header button, which opens the tip form alone', async () => {
+      renderWithDialog();
+      fireEvent.click(await screen.findByRole('button', { name: 'Nová nemovitost' }));
+      const dialog = await screen.findByRole('dialog', { name: 'Nová nemovitost · tip' });
+      expect(within(dialog).getByLabelText('Typ nemovitosti')).toBeInTheDocument();
+      expect(within(dialog).queryByLabelText('Odkaz na inzerát')).toBeNull();
+    });
+
+    it('opens their own tip from its label, to edit it', async () => {
+      vi.mocked(queries.fetchPipelineBoard).mockResolvedValue([CARD_TIP]);
+      vi.mocked(api.apiRequest).mockResolvedValue({ data: { ...CARD_TIP.tip, property_id: 501, place_level: null,
+                                                           place_code: null, note: null } });
+      renderWithDialog();
+      const label = await screen.findByRole('button', { name: 'Tip' });
+      expect(label).toBeEnabled();
+      fireEvent.click(label);
+      expect(await screen.findByRole('dialog', { name: 'Tip' })).toBeInTheDocument();
+      await waitFor(() => expect(api.apiRequest).toHaveBeenCalledWith('/pipeline/tips/9', { actAs: null }));
+    });
   });
 });

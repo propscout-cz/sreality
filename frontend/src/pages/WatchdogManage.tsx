@@ -1,4 +1,5 @@
 import { Link } from 'react-router-dom';
+import { feedHref } from '@/lib/feedHref';
 import { ROUTES } from '@/lib/routes';
 import {
   useMutation,
@@ -177,7 +178,14 @@ function SubRow({
         </div>
       </td>
       <td className="px-4 py-2.5 align-middle text-right tabular-nums text-[var(--color-ink-2)]">
-        {fmtCount(sub.dispatch_count)}
+        {/* This watchdog's own alerts: the feed under its filter (lib/feedFilter). */}
+        <Link
+          to={feedHref('watchdog', sub.id)}
+          aria-label={`${fmtCount(sub.dispatch_count)} alerts from ${sub.name}`}
+          className="underline decoration-[var(--color-rule-strong)] underline-offset-2 hover:text-[var(--color-ink)] hover:decoration-[var(--color-ink-3)] transition-colors"
+        >
+          {fmtCount(sub.dispatch_count)}
+        </Link>
       </td>
       <td className="px-4 py-2.5 align-middle">
         <button

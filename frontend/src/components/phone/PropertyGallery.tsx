@@ -13,7 +13,7 @@ import { czPlural } from '@/lib/format';
 import { imageSrc } from '@/lib/imageUrl';
 import type { ImagePublic } from '@/lib/types';
 
-import { PHOTO_DARK } from './CardPhotoStrip';
+import { PHOTO_DARK } from '@/lib/photoDark';
 import { loopSlots, useLoopStrip } from './useLoopStrip';
 
 /* More dots than this stop reading as positions; a counter takes over (the feed

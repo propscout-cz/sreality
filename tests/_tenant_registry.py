@@ -55,6 +55,10 @@ TENANT_TABLES: tuple[str, ...] = (
     "agent_proposal_applies",
     # Migration 713: an account's own daily agent limit; browser roles SELECT only (BROWSER_WRITE_COLUMNS).
     "agent_account_limits",
+    # Migration 783: a tip, a private card for a property that has no ad yet; a board table (read share reads it).
+    "property_tips",
+    # Migration 785: who caught an event; browser roles SELECT only (BROWSER_WRITE_COLUMNS).
+    "notification_dispatch_triggers",
 )
 
 # Tenant tables the browser reads but writes only by these column grants (migration 679, rule 12): the API
@@ -73,6 +77,8 @@ BROWSER_WRITE_COLUMNS: dict[str, frozenset[str]] = {
     "agent_proposal_applies": frozenset(),
     # Migration 713: the service role writes it, PUT /runs/limit in api/routes/agent_runs.py, after the route's validation.
     "agent_account_limits": frozenset(),
+    # Migration 785: the producers and the merge carrier write it on the service role.
+    "notification_dispatch_triggers": frozenset(),
 }
 BROWSER_WRITE_COLUMNS_SINCE = 679
 
@@ -89,6 +95,7 @@ RENAMED_TENANT_TABLES: dict[str, str] = {
 CLOCKED_TABLES: dict[str, str] = {
     "property_pipeline": "board",
     "pipeline_stages": "board",
+    "property_tips": "board",
     "property_dismissals": "dismissals",
     "collections": "collections",
     "collection_properties": "collections",
@@ -100,6 +107,7 @@ CLOCKED_TABLES: dict[str, str] = {
     "pipeline_shares": "shares",
     "collection_shares": "shares",
     "notification_dispatches": "notifications",
+    "notification_dispatch_triggers": "notifications",
     "notification_subscriptions": "notifications",
 }
 
