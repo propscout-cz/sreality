@@ -3338,7 +3338,7 @@ renumber.** Navigate by area:
     partial on `duplicate_of IS NULL` — a `new`
     once per pass a property enters a slice at (the pass's epoch), a price step **once per snapshot** (`event_ref`), so a property that keeps
     dropping fires once per real cut — and so does the collection-monitor producer. Every producer
-    INSERT and the share grant end in `ON_EVENT_CONFLICT` (target-less until 787's wave names 786's index;
+    INSERT and the share grant end in `ON_EVENT_CONFLICT`, which names that index (
     a test pins every statement and the index to one tuple; a collection share's `event_ref` is its
     collection id, as a dashboard share's is its dashboard id); the pre-W3
     `dedupe_key` (with its UNIQUE) and `trigger_snapshot_id` were dropped by migration 656, and nothing
