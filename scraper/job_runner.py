@@ -173,7 +173,7 @@ class Ledger(Protocol):
     def begin(self, *, stopping: bool) -> None: ...
     def register(self, entries: Sequence[Job]) -> job_lease.Registered | None: ...
     def retire(self, names: Sequence[str]) -> list[str] | None: ...
-    def retired(self, names: Sequence[str]) -> list[str] | None: ...
+    def drift(self, entries: Sequence[Job]) -> list[str] | None: ...
     def reap_lost(self, names: Sequence[str], on_hour: Sequence[str]) -> list[str] | None: ...
     def due(self, names: Sequence[str]) -> list[str] | None: ...
     def claim(self, name: str) -> job_lease.Lease | None: ...
@@ -332,11 +332,14 @@ class Runner:
             LOG.error("JOBS skip job=%s why=%s", name, why)
 
     def _take_back(self) -> None:
-        """#2778: an older image that boots after this one retires the rows it does not declare, and this replica
-        registered at boot only. Registering again (next tick) un-retires them; a stopping replica never does."""
-        gone = self._ask(self.ledger.retired, [j.name for j in self.registry if j.name not in self.skipped])
-        if gone:
-            LOG.warning("JOBS retired by another image jobs=%s: registering again", gone)
+        """#2778: this replica registered at boot only, and another image's boot (an older commit of one merge group
+        may boot last) registers and retires by ITS registry. With each beat a live replica compares the table with
+        its own and registers again at the next tick, so the image the deploy keeps has the last word; a stopping
+        replica never does."""
+        moved = self._ask(self.ledger.drift, [j for j in self.registry if j.name not in self.skipped])
+        moved = [name for name in moved or () if name not in self.skipped]  # a refused row an older image left live
+        if moved:
+            LOG.warning("JOBS registry moved by another image jobs=%s: registering again", moved)
             self.registered = False
 
     def _release(self) -> None:
@@ -484,8 +487,8 @@ class PgLedger:
     def retire(self, names: Sequence[str]) -> list[str] | None:
         return self._list(self._ask("retire", lambda c: job_lease.retire(c, names)))
 
-    def retired(self, names: Sequence[str]) -> list[str] | None:
-        return self._list(self._ask("retired", lambda c: job_lease.retired(c, names)))
+    def drift(self, entries: Sequence[Job]) -> list[str] | None:
+        return self._list(self._ask("drift", lambda c: job_lease.drift(c, entries)))
 
     def reap_lost(self, names: Sequence[str], on_hour: Sequence[str]) -> list[str] | None:
         return self._list(self._ask("reap_lost", lambda c: job_lease.reap_lost(c, names=names, on_hour=on_hour)))

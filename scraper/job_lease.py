@@ -36,6 +36,7 @@ Three shapes over one row:
 """
 from __future__ import annotations
 
+import json
 import logging
 import os
 import socket
@@ -607,18 +608,38 @@ def retire(conn: psycopg.Connection, names: Sequence[str], *, runner: str = RUNN
         return [row[0] for row in cur.fetchall()]
 
 
-_RETIRED_SQL = """
-SELECT job_name FROM scheduled_jobs
- WHERE job_name = ANY(%(names)s::text[]) AND runner = %(runner)s AND retired_at IS NOT NULL
- ORDER BY job_name
+# A row of the registry that is missing, retired, another runner's or differently declared, and a live row of this
+# runner the registry does not name: what a register and retire by another image leaves behind.
+_DRIFT_SQL = """
+WITH e AS (
+    SELECT * FROM jsonb_to_recordset(%(entries)s::jsonb)
+        AS e(job text, argv jsonb, every_s integer, offset_s integer, timeout_s integer, memory_mb integer,
+             cpus integer, resource text))
+SELECT e.job
+  FROM e LEFT JOIN scheduled_jobs s ON s.job_name = e.job
+ WHERE s.job_name IS NULL OR s.retired_at IS NOT NULL OR s.registry_at IS NULL OR s.runner <> %(runner)s
+    OR to_jsonb(s.argv) <> e.argv OR s.cadence <> make_interval(secs => e.every_s)
+    OR s.offset_s IS DISTINCT FROM e.offset_s OR s.timeout_s IS DISTINCT FROM e.timeout_s
+    OR s.memory_mb IS DISTINCT FROM e.memory_mb OR s.cpus IS DISTINCT FROM e.cpus
+    OR s.resource IS DISTINCT FROM e.resource
+UNION ALL
+SELECT s.job_name
+  FROM scheduled_jobs s
+ WHERE s.runner = %(runner)s AND s.registry_at IS NOT NULL AND s.retired_at IS NULL
+   AND s.job_name NOT IN (SELECT job FROM e)
+ ORDER BY 1
 """
 
 
-def retired(conn: psycopg.Connection, names: Sequence[str], *, runner: str = RUNNER) -> list[str]:
-    """The rows of this registry another image's boot retired (#2778): a merge group's older deployment boots after
-    the newest one, and the runner registers once per boot, so only a live replica can take them back."""
+def drift(conn: psycopg.Connection, entries: Sequence[Job], *, runner: str = RUNNER) -> list[str]:
+    """Where `scheduled_jobs` no longer says what a register and retire of `entries` would write (#2778): a merge
+    group makes one deployment per commit and Railway may boot an older one last, or beside this one; the runner
+    registers at boot, so only a live replica can put its registry back."""
+    declared = [{"job": j.name, "argv": list(j.argv), "every_s": j.every_s, "offset_s": j.offset_s,
+                 "timeout_s": j.timeout_s, "memory_mb": j.memory_mb, "cpus": j.cpus, "resource": j.resource}
+                for j in entries]
     with _bounded(conn) as cur:
-        cur.execute(_RETIRED_SQL, {"names": list(names), "runner": runner})
+        cur.execute(_DRIFT_SQL, {"entries": json.dumps(declared), "runner": runner})
         return [row[0] for row in cur.fetchall()]
 
 
