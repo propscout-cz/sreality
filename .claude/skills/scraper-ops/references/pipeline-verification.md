@@ -779,7 +779,7 @@ Its heartbeat `last` is `{"measured": [keys], "pruned": n}`. The worker imports
 worker's keys carry the 45 s per-check budget (300 s `parsing`, 150 s `coverage`, 120 s `location_town_coverage` and
 `text_extraction`, 90 s `scraping`, 75 s `publishing` and `delisting`) and a staleness budget of 3 × cadence
 (30 min for `jobs`, `llm`, `scraping` and `dedup`, 90 min for `capacity`, `publishing` and `delisting`, 3 h for
-`curation_sync`, `migration_drift` (19 h on GitHub) and the `coverage` gauge, 18 h for `parsing` and the `data_quality`, `location_town_coverage` and
+`curation_sync`, `migration_drift` (was 19 h on GitHub) and the `coverage` gauge, 18 h for `parsing` and the `data_quality`, `location_town_coverage` and
 `text_extraction` gauges), so the watcher's `stale:<key>` tells a stopped worker check, alarm or gauge (since
 migration 745), within 5 min of that, its `health_lane` cell (no completed
 pass, a pass in flight or a failing spell for 10 min; a 500 s pass stays under the in-flight line, its row

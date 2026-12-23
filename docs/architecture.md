@@ -1721,7 +1721,7 @@ on 2026-12-01, and until then a file of that name would override the applied set
     the bound to `scraper/job_runner.py`, +30 s at most, since a deploy waits on it);
   - `BACKEND_WATCH`: every repo tree the Dockerfile COPYs (not `COPY --from=` a stage) plus `/Dockerfile` and
     `/.dockerignore`, pinned to the COPY lines by a census, so a move PR never forgets a tree; `.railway/` stays out;
-    `/migrations/**` is in since #2727 (the worker's drift check reads it), so a migration-only merge redeploys the runner;
+    `/migrations/**` is in since #2727 (the image COPYs it for the worker's drift check; the runner reads none), so once applied a migration-only merge redeploys the runner; the worker's window is its DEPLOYED commit's, so a worker build that fails hides a merged migration until `stale:migration_drift` (3 h);
   - variables `EXTRAS`, `HF_HUB_OFFLINE: "1"` (no runtime download), `SUPABASE_DB_URL: sreality.env.SUPABASE_DB_URL`,
     `SUPABASE_DB_SESSION_URL` likewise (#2604: `ruian_buildings` refuses the transaction pooler), the R2 set, by reference (#2032: `R2_ACCOUNT_ID`, `R2_ACCESS_KEY_ID`, `R2_SECRET_ACCESS_KEY`, `R2_BUCKET_NAME`,
     each `sreality.env.<NAME>`) and `SCRAPER_PROXY_URL` (#2030: a proxied portal's walk; `tests/scraper/test_proxy_wiring.py`
