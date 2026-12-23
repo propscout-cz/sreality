@@ -173,6 +173,7 @@ class Ledger(Protocol):
     def begin(self, *, stopping: bool) -> None: ...
     def register(self, entries: Sequence[Job]) -> job_lease.Registered | None: ...
     def retire(self, names: Sequence[str]) -> list[str] | None: ...
+    def retired(self, names: Sequence[str]) -> list[str] | None: ...
     def reap_lost(self, names: Sequence[str], on_hour: Sequence[str]) -> list[str] | None: ...
     def due(self, names: Sequence[str]) -> list[str] | None: ...
     def claim(self, name: str) -> job_lease.Lease | None: ...
@@ -311,6 +312,7 @@ class Runner:
             self._next_beat_at, self._passes_at_beat = now + BEAT_EVERY_S, self.claim_passes
             self._ask(self.ledger.beat, self._details(now))
             self._ask(self.ledger.forget_replaced)
+            self._take_back()
         if self.service and now >= self._next_prune_at and self.ledger.up:
             self._next_prune_at = now + PRUNE_EVERY_S
             self._ask(self.ledger.prune)
@@ -328,6 +330,14 @@ class Runner:
                  retired, sorted(result.skipped))
         for name, why in sorted(result.skipped.items()):
             LOG.error("JOBS skip job=%s why=%s", name, why)
+
+    def _take_back(self) -> None:
+        """#2778: an older image that boots after this one retires the rows it does not declare, and this replica
+        registered at boot only. Registering again (next tick) un-retires them; a stopping replica never does."""
+        gone = self._ask(self.ledger.retired, [j.name for j in self.registry if j.name not in self.skipped])
+        if gone:
+            LOG.warning("JOBS retired by another image jobs=%s: registering again", gone)
+            self.registered = False
 
     def _release(self) -> None:
         for done in list(self.finished):
@@ -473,6 +483,9 @@ class PgLedger:
 
     def retire(self, names: Sequence[str]) -> list[str] | None:
         return self._list(self._ask("retire", lambda c: job_lease.retire(c, names)))
+
+    def retired(self, names: Sequence[str]) -> list[str] | None:
+        return self._list(self._ask("retired", lambda c: job_lease.retired(c, names)))
 
     def reap_lost(self, names: Sequence[str], on_hour: Sequence[str]) -> list[str] | None:
         return self._list(self._ask("reap_lost", lambda c: job_lease.reap_lost(c, names=names, on_hour=on_hour)))

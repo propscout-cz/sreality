@@ -84,6 +84,7 @@ Recipes:
 |---|---|
 | `BOOT pid1=… version=… holder=… deployment=… heartbeat=… pooler_addresses=… jobs=N memory_limit_mb=… cpus=…` | Once per start. `pid1=False` on Railway means the start command is not exec form; `pooler_addresses` above 2 breaks the drain's connect budget. The limits are the replica's cgroup's (a Railway replica: ≈ 7629 MiB, 4); every beat's `worker_heartbeats.details` carries them too. |
 | `JOBS register entries=… inserted=[…] adopted=[…] unretired=[…] retired=[…] skipped=[…]` | The boot upsert landed (retried every tick until it does; nothing is claimed before). |
+| `JOBS retired by another image jobs=[…]: registering again` | With each beat a live replica reads its registry's rows for `retired_at` (#2778): an older image booted after it (a merge group's earlier commit, 2026-12-23 `walk_bazos`) and retired the rows only this image declares. It registers again at the next tick (the un-retire keeps `due_at`); a stopping replica never does. Two live images of different registries take the rows from each other every 30 s until the deploy removes one. |
 | `JOBS skip job=… why=…` (ERROR) | The database refused that entry (a CHECK, a bad value): never claimed until a deploy fixes it. |
 | `RUN start job=… run=… pid=… requested_by=… args=…` | A claim spawned. The child's own output follows as `[<job>#<run>] <line>`. |
 | `RUN term job=<job>#<run> pid=… why=timeout\|deploy` | The guard sent SIGTERM to the leader. |

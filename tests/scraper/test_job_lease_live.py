@@ -532,6 +532,24 @@ def test_retire_touches_only_rows_this_runner_registered(cur: Any) -> None:
     assert kept.name in job_lease.retire(cur.connection, []), "an empty registry retires every owned row"
 
 
+def test_a_row_an_older_image_retired_is_named_and_a_second_register_takes_it_back(cur: Any) -> None:
+    """#2778: the newest image registers [old, new]; an older image of the same merge group boots after it and retires
+    `new`. The live replica reads the row as retired and registers again: live, with the slot it had."""
+    _now(cur)
+    old, new = _entry(), _entry()
+    job_lease.register(cur.connection, [old, new])
+    cur.execute("SELECT due_at, registry_at FROM scheduled_jobs WHERE job_name = %s", (new.name,))
+    before = cur.fetchone()
+    assert job_lease.retired(cur.connection, [old.name, new.name]) == []
+    assert job_lease.retire(cur.connection, [old.name]) == [new.name]
+    assert job_lease.retired(cur.connection, [old.name, new.name]) == [new.name]
+    assert job_lease.retired(cur.connection, [old.name]) == [], "only the asking registry's rows"
+    assert job_lease.register(cur.connection, [old, new]).unretired == (new.name,)
+    assert job_lease.retired(cur.connection, [old.name, new.name]) == []
+    cur.execute("SELECT due_at, registry_at, retired_at FROM scheduled_jobs WHERE job_name = %s", (new.name,))
+    assert cur.fetchone() == (*before, None)
+
+
 def test_a_held_wait_retries_up_to_its_bound_and_then_yields_none(cur: Any, monkeypatch: pytest.MonkeyPatch) -> None:
     conn = cur.connection
     name = f"test-lane-{uuid.uuid4().hex[:12]}"

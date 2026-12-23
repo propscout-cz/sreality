@@ -607,6 +607,21 @@ def retire(conn: psycopg.Connection, names: Sequence[str], *, runner: str = RUNN
         return [row[0] for row in cur.fetchall()]
 
 
+_RETIRED_SQL = """
+SELECT job_name FROM scheduled_jobs
+ WHERE job_name = ANY(%(names)s::text[]) AND runner = %(runner)s AND retired_at IS NOT NULL
+ ORDER BY job_name
+"""
+
+
+def retired(conn: psycopg.Connection, names: Sequence[str], *, runner: str = RUNNER) -> list[str]:
+    """The rows of this registry another image's boot retired (#2778): a merge group's older deployment boots after
+    the newest one, and the runner registers once per boot, so only a live replica can take them back."""
+    with _bounded(conn) as cur:
+        cur.execute(_RETIRED_SQL, {"names": list(names), "runner": runner})
+        return [row[0] for row in cur.fetchall()]
+
+
 def reap_lost(conn: psycopg.Connection, *, names: Sequence[str], on_hour: Sequence[str],
               runner: str = RUNNER) -> list[str]:
     """Closes every open run whose lease lapsed as `lost` (a failure): re-run at once, then back off on a second

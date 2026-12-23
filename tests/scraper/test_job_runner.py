@@ -174,6 +174,12 @@ class FakeLedger:
         self._record("retire", list(names))
         return []
 
+    retired_names: list[str] = field(default_factory=list)  # rows another image's boot retired
+
+    def retired(self, names: Sequence[str]) -> list[str] | None:
+        self._record("retired", list(names))
+        return [n for n in self.retired_names if n in names]
+
     def reap_lost(self, names: Sequence[str], on_hour: Sequence[str]) -> list[str] | None:
         self._record("reap_lost", (list(names), list(on_hour)))
         return []
@@ -1506,6 +1512,37 @@ def test_registration_is_retried_every_tick_and_nothing_is_claimed_before_it_lan
     assert rig.ledger.named("due")[0][1] == ["a"], "a row the boot skipped is never claimed"
     assert [e[1] for e in rig.ledger.named("claim")] == ["a"]
     assert rig.ledger.named("retire")[0][1] == ["a", "b"], "a skipped name is still the registry's: never retired"
+
+
+def test_a_live_replica_takes_back_a_row_an_older_image_retired(caplog: pytest.LogCaptureFixture) -> None:
+    """#2778: a merge group's older deployment boots after the newest and retires the job only the newest declares.
+    The live replica sees it at its next beat and registers again, so the row is claimed without a deploy."""
+    rig = _rig([_job("a"), _job("b")], beats=True)
+    rig.runner.tick()
+    assert rig.runner.registered and len(rig.ledger.named("register")) == 1
+    assert [e[1] for e in rig.ledger.named("retired")] == [["a", "b"]], "asked with every beat"
+    rig.ledger.retired_names = ["b"]
+    rig.clock.advance(job_runner.BEAT_EVERY_S + 1)
+    with caplog.at_level("WARNING", logger=job_runner.LOG.name):
+        rig.runner.tick()
+    assert not rig.runner.registered and "JOBS retired by another image jobs=['b']" in caplog.text
+    rig.ledger.retired_names = []
+    rig.clock.advance(job_runner.CLAIM_EVERY_S + 1)
+    rig.runner.tick()
+    assert rig.runner.registered and len(rig.ledger.named("register")) == 2
+    assert [e[1] for e in rig.ledger.named("retire")][-1] == ["a", "b"]
+
+
+def test_a_row_the_boot_skipped_or_a_stopping_replica_never_registers_again() -> None:
+    rig = _rig([_job("a"), _job("b")], beats=True)
+    rig.ledger.skipped = {"b": "CheckViolation: declarations_positive"}
+    rig.runner.tick()
+    assert [e[1] for e in rig.ledger.named("retired")] == [["a"]], "a refused row is not this replica's to take back"
+    rig.ledger.retired_names = ["a"]
+    rig.guard.stop_at = rig.clock()
+    rig.clock.advance(job_runner.BEAT_EVERY_S + 1)
+    rig.runner.tick()
+    assert len(rig.ledger.named("retired")) == 1 and len(rig.ledger.named("register")) == 1
 
 
 def test_only_pid_1_reaps_orphans_and_never_a_tracked_child(monkeypatch: pytest.MonkeyPatch) -> None:
