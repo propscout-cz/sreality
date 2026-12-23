@@ -48,7 +48,8 @@
   .num,
   .font-mono,
   table,
-  input[type="number"] {
+  input[inputmode="numeric"],
+  input[inputmode="decimal"] {
     font-variant-numeric: tabular-nums;
   }
 

@@ -48,6 +48,7 @@ class Job:
     host: Host
     resource: str | None = None  # jobs sharing one never overlap
     db_heavy: bool = False  # the hour census, and the runner keeps a DB-heavy job's retries in its hour
+    slot_after_timeout: bool = False  # a run cut at its timeout waits for its next slot, never the retry (#2766)
 
 
 _FIXED: tuple[Job, ...] = (
@@ -103,10 +104,12 @@ _FIXED: tuple[Job, ...] = (
 )
 
 
+# A walk cut at its timeout starts no retry (#2766): a later run is outside the cut walk's cycle, so it walks the whole
+# index again, a second full walk inside the cadence that is the portal's politeness (and, proxied, its proxy bill).
 def _walk(source: str, portal: type, offset_s: int) -> Job:
     host = RUNNER if portal.walk_timeout_s <= RUNNER_WALK_TIMEOUT_S else UNTIL_MOVED
     return Job(f"{WALK_PREFIX}{source}", (f"scraper.{source}_main", "--index-only"), portal.walk_every_s,
-               offset_s, portal.walk_timeout_s, WALK_MEMORY_MB, WALK_CPUS, host)
+               offset_s, portal.walk_timeout_s, WALK_MEMORY_MB, WALK_CPUS, host, slot_after_timeout=True)
 
 
 @functools.cache

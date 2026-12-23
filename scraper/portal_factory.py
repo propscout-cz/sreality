@@ -33,6 +33,7 @@ PORTAL_CLASSES: dict[str, tuple[str, str]] = {
     "remax": ("scraper.remax_main", "RemaxPortal"),
     "sreality": ("scraper.main", "SrealityPortal"),
     "web": ("scraper.web_main", "WebPortal"),
+    "file": ("scraper.file_main", "FilePortal"),
 }
 
 CLIENT_CLASSES: dict[str, tuple[str, str]] = {
@@ -46,6 +47,7 @@ CLIENT_CLASSES: dict[str, tuple[str, str]] = {
     "remax": ("scraper.remax_client", "RemaxClient"),
     "sreality": ("scraper.sreality_client", "SrealityClient"),
     "web": ("scraper.web_client", "WebClient"),
+    "file": ("scraper.file_client", "FileClient"),
 }
 
 
@@ -79,6 +81,12 @@ def build_portal(source: str, config: PortalConfig) -> Any:
     mod_name, cls_name = PORTAL_CLASSES[source]
     cls = getattr(importlib.import_module(mod_name), cls_name)
     return cls(config)
+
+
+def build_portal_class(source: str) -> Any:
+    """The Portal CLASS for `source`, for callers that read its declared attributes (`index_is_ours`)."""
+    mod_name, cls_name = PORTAL_CLASSES[source]
+    return getattr(importlib.import_module(mod_name), cls_name)
 
 
 def build_client_class(source: str) -> Any:

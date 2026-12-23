@@ -5,7 +5,7 @@
  * advert's price moves (MS10).
  */
 
-import { describe, expect, it, vi, beforeEach } from 'vitest';
+import { afterEach, describe, expect, it, vi, beforeEach } from 'vitest';
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom';
@@ -14,6 +14,7 @@ import PropertyDetail, { AdvertRedirect, FreshnessBlock } from './PropertyDetail
 import * as api from '@/lib/api';
 import * as auth from '@/lib/auth';
 import * as brokers from '@/lib/brokers';
+import * as documents from '@/lib/documents';
 import * as queries from '@/lib/queries';
 import { fmtCzk } from '@/lib/format';
 import { act } from '@testing-library/react';
@@ -190,6 +191,11 @@ vi.mock('@/lib/queries', async (importOriginal) => {
 vi.mock('@/lib/auth', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@/lib/auth')>()),
   useAuth: vi.fn(() => ({ isAdmin: false })),
+}));
+/* The documents read is lib/documents' own test; here the page renders what it answers. */
+vi.mock('@/lib/documents', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/lib/documents')>()),
+  useFileDocuments: vi.fn(() => new Map()),
 }));
 /* Only the network wrapper is stubbed — propertyBrokers/contactState/prettyPhone
    stay REAL, because the list's whole point is the rule and states they encode. */
@@ -804,7 +810,8 @@ describe('<AdvertRedirect> old advert addresses', () => {
     expect(queries.fetchAdvertProperty).not.toHaveBeenCalled();
   });
 
-  it('says in Czech that we lack the advert, and offers to add it with the pasted URL', async () => {
+  it('says in Czech that we lack the advert, and offers an admin to add it with the pasted URL', async () => {
+    vi.mocked(auth.useAuth).mockReturnValue({ isAdmin: true } as ReturnType<typeof auth.useAuth>);
     vi.mocked(queries.fetchAdvertProperty).mockResolvedValue(null);
     openNewProperty.mockClear();
     const url = 'https://reality.bazos.cz/inzerat/196123456/byt.php';
@@ -819,12 +826,20 @@ describe('<AdvertRedirect> old advert addresses', () => {
   });
 
   it('opens the dialog empty when the address carried no URL', async () => {
+    vi.mocked(auth.useAuth).mockReturnValue({ isAdmin: true } as ReturnType<typeof auth.useAuth>);
     vi.mocked(queries.fetchAdvertProperty).mockResolvedValue(null);
     openNewProperty.mockClear();
     renderAt('/listing/bazos/nope');
     fireEvent.click(await screen.findByRole('button', { name: 'Přidat do databáze' }));
     expect(openNewProperty).toHaveBeenCalledWith({});
     expect(screen.queryByRole('link', { name: /Otevřít na portálu/ })).toBeNull();
+  });
+
+  it('offers a non-admin no way to add the advert: adding by link is admins-only', async () => {
+    vi.mocked(queries.fetchAdvertProperty).mockResolvedValue(null);
+    renderAt('/listing/bazos/196123456');
+    expect(await screen.findByRole('heading', { name: 'Tento inzerát v databázi nemáme.' })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Přidat do databáze' })).toBeNull();
   });
 
   it('waits for an advert we hold whose property is not born yet, then lands', async () => {
@@ -1215,5 +1230,44 @@ describe('<PropertyDetail> edit as the pipeline owner', () => {
     renderAt('/property/774');
     await waitFor(() => expect(getActiveBoard()).toBeNull());
     expect(toggle()).toBeNull();
+  });
+});
+
+/* A property whose main ad is a `file` ad (spec #2491): the "Soubor" chip with the PDF's
+   name on the overview's adverts card, its link the in-app document page, and for an
+   admin only, "Inzerát skončil". */
+describe('<PropertyDetail> a file ad', () => {
+  const SHA = '34'.repeat(32);
+  const FILE_AD: PropertySource = {
+    ...SOURCES[1],
+    source: 'file',
+    source_url: `https://app.propscout.cz/dokument/${SHA}`,
+    source_id_native: SHA,
+    ad_reference: null,
+  };
+
+  afterEach(() => vi.mocked(documents.useFileDocuments).mockImplementation(() => new Map()));
+  beforeEach(() => {
+    vi.mocked(queries.fetchPropertySources).mockResolvedValue([SOURCES[0], FILE_AD]);
+    vi.mocked(documents.useFileDocuments).mockReturnValue(
+      new Map([[SHA, { sha256: SHA, filename: 'Nabídka Vysočany.pdf', byte_size: 1000, uploaded_at: '2026-12-01T09:00:00Z', ended_at: null }]]),
+    );
+  });
+
+  it('names the PDF beside "Soubor" and links to its page in the app', async () => {
+    renderAt('/property/774');
+    const adverts = await screen.findByRole('region', { name: 'Inzeráty a vývoj ceny' }, { timeout: 5000 });
+    const row = (await within(adverts).findByText('Nabídka Vysočany.pdf')).closest('li') as HTMLElement;
+    expect(row).toHaveTextContent('Soubor');
+    expect(within(row).getByRole('link')).toHaveAttribute('href', `/dokument/${SHA}`);
+    expect(documents.useFileDocuments).toHaveBeenCalledWith([SOURCES[0], FILE_AD]);
+    expect(within(adverts).queryByRole('button', { name: 'Inzerát skončil' })).toBeNull();
+  });
+
+  it('offers an admin "Inzerát skončil"', async () => {
+    vi.mocked(auth.useAuth).mockReturnValue({ isAdmin: true } as ReturnType<typeof auth.useAuth>);
+    renderAt('/property/774');
+    const adverts = await screen.findByRole('region', { name: 'Inzeráty a vývoj ceny' }, { timeout: 5000 });
+    expect(await within(adverts).findByRole('button', { name: 'Inzerát skončil' })).toBeInTheDocument();
   });
 });

@@ -106,13 +106,31 @@ def image_key(listing_id: int, image_id: int) -> str:
     return f"img/{listing_id}/{image_id}.jpg"
 
 
-# Every listing-photo key the bucket holds: today's `img/{listing_id}/{image_id}` and the two
-# legacy `{id}/{seq:04d}` shapes (negative id = a pre-Gate-2 non-sreality listing). It is the
-# whitelist of the unauthenticated `GET /images/{key}`, so it stays anchored and enumerated,
-# never a prefix: anything else in the bucket (`custom-attachments/`, `thumb/`, `backups/`,
-# `models/`) must never presign. `[0-9]` because `\d` admits non-ASCII digits; `\Z` because `$`
-# also matches before a trailing newline.
-LISTING_PHOTO_KEY_RE = re.compile(r"^(?:img/[0-9]+/[0-9]+|-?[0-9]+/[0-9]{4})\.jpg\Z")
+# Every listing-photo key the bucket holds: today's `img/{listing_id}/{image_id}`, the two
+# legacy `{id}/{seq:04d}` shapes (negative id = a pre-Gate-2 non-sreality listing), and a `file`
+# ad's document photos `doc/{sha256}/{n}` (`document_photo_key`: the shared image lane downloads
+# them through this route like any portal's photo URL, and the unguessable sha keeps them as
+# public as every other photo). It is the whitelist of the unauthenticated `GET /images/{key}`,
+# so it stays anchored and enumerated, never a prefix: anything else in the bucket
+# (`custom-attachments/`, `documents/`, `thumb/`, `backups/`, `models/`) must never presign.
+# `[0-9]` because `\d` admits non-ASCII digits; `\Z` because `$` also matches before a trailing
+# newline.
+LISTING_PHOTO_KEY_RE = re.compile(
+    r"^(?:img/[0-9]+/[0-9]+|-?[0-9]+/[0-9]{4}|doc/[0-9a-f]{64}/[0-9]+)\.jpg\Z")
+
+# The API's public origin, where the open photo route answers (api/routes/images.py).
+API_ORIGIN = "https://api.propscout.cz"
+
+
+def document_photo_key(sha256: str, n: int) -> str:
+    """Bucket key of the n-th (1-based) photo embedded in a `file` ad's document, stored once by
+    the drain; the image lane later copies it to `image_key` like any portal's photo."""
+    return f"doc/{sha256}/{n}.jpg"
+
+
+def photo_url(key: str) -> str:
+    """The open photo route's absolute address for one whitelisted key."""
+    return f"{API_ORIGIN}/images/{key}"
 
 
 # The phone-size copies `GET /images/{key}?w=` (#1765) and an attachment's `?w=` make on

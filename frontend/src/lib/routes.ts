@@ -101,6 +101,9 @@ export const ROUTES = {
   listing: def('/listing'),
   listingCanonical: def('/listing/:source/:nativeId'),
   listingLegacy: def('/listing/:sreality_id'),
+  // A `file` ad's page (spec #2491): its PDF, fetched with the JWT. Stored as the
+  // ad's source_url by the backend (scraper/portal_identity.document_url).
+  document: def('/dokument/:sha'),
   health: def('/health'),
   costs: def('/costs'),
   // The propscout.cz waitlist (admin): who signed up from the landing page.
@@ -133,7 +136,6 @@ export const ROUTES = {
   settings: def('/settings'),
   newDedup: def('/new-dedup'),
   newDedupSettings: def('/new-dedup/settings'),
-  newDedupCandidates: def('/new-dedup/candidates'),
   newDedupLabeling: def('/new-dedup/labeling'),
   newDedupTaxonomy: def('/new-dedup/labeling/taxonomy'),
   newDedupTrainingSet: def('/new-dedup/training-set'),

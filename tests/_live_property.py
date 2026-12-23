@@ -155,3 +155,14 @@ def signups(svc: Any, prefix: str, *keys: str) -> Iterator[dict[str, Any]]:
         with svc.cursor() as cur:
             cur.execute("DELETE FROM accounts WHERE id = ANY(%s)", (list(account.values()),))
             cur.execute("DELETE FROM auth.users WHERE id = ANY(%s)", (list(users.values()),))
+
+
+def _caught(cur: Any) -> None:
+    """Every alert a test wrote by hand gets its trigger row, as the producers write one (migration 785's backfill)."""
+    cur.execute(
+        "INSERT INTO notification_dispatch_triggers (dispatch_id, account_id, subscription_id, collection_id, "
+        "  created_at) "
+        "SELECT coalesce(d.duplicate_of, d.id), d.account_id, d.subscription_id, "
+        "  CASE WHEN d.source_kind = 'collection_monitor' THEN d.collection_id END, d.dispatched_at "
+        "FROM notification_dispatches d WHERE d.source_kind IN ('watchdog', 'collection_monitor') "
+        "ON CONFLICT (dispatch_id, subscription_id, collection_id) DO NOTHING")

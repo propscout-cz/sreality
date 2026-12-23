@@ -79,7 +79,6 @@ const building: BuildingRun = {
       confidence: 'high', error_message: null,
     },
   ],
-  attachments: [],
 };
 
 // The query cache is seeded below, so getBuilding never fires for the
@@ -137,8 +136,7 @@ describe('<BuildingDetail> B2 rollup', () => {
 });
 
 /* Every editable control on the page must carry the name the operator reads:
- * the two operator-context textareas are named by their own captions, and the
- * attachment file input by the section's visible "Attachments" heading. The
+ * the two operator-context textareas are named by their own captions. The
  * caption ids come from useId(), so mounting the same building twice can no
  * longer point both labels at the first textarea. */
 describe('<BuildingDetail> control names', () => {
@@ -153,13 +151,6 @@ describe('<BuildingDetail> control names', () => {
     // ids are generated, never the data-derived literal `building-7-instr`
     expect(instr.id).not.toContain('building-7');
     expect(ctx.id).not.toContain('building-7');
-  });
-
-  it('names the attachment upload input by the Attachments heading', () => {
-    const { container } = renderPage(editableBuilding);
-    const file = container.querySelector('input[type="file"]');
-    expect(file).not.toBeNull();
-    expect(file!).toHaveAccessibleName('Attachments');
   });
 });
 
@@ -185,12 +176,9 @@ describe('<BuildingDetail> section cards', () => {
     for (const h of units) expect(h.closest('.border')).toBe(card('Units'));
   });
 
-  it('draws an awaiting building as Operator context, Attachments and Review units cards', () => {
+  it('draws an awaiting building as Operator context and Review units cards', () => {
     renderPage({ ...building, status: 'awaiting_input', warnings: ['Two units share a label.'] });
-    for (const name of ['Subject', 'Operator context', 'Attachments', 'Review units']) expectCard(card(name));
-    expect(countOf(card('Attachments'))).toBe('0');
-    expect(within(card('Attachments')).getByText('max 20')).toBeInTheDocument();
-    expect(within(card('Attachments')).getByText(/^No attachments yet\./)).toBeInTheDocument();
+    for (const name of ['Subject', 'Operator context', 'Review units']) expectCard(card(name));
     expect(countOf(card('Review units'))).toBe('2');
     /* The editor's table scrolls, so it keeps its own box. */
     expect(within(card('Review units')).getByRole('table').parentElement).toHaveClass('overflow-x-auto', 'border');

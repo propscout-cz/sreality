@@ -545,6 +545,44 @@ probe lane (nothing to probe), the Chrome extension (its manifest `matches` are 
 portals' hosts) and the browser's id rules (`frontend/src/lib/portalIds.ts` sends every other
 host to the server).
 
+**Data source (file — any uploaded document, the eleventh portal).** Since 2026-11 (spec #2491,
+ticket #2542, migration 782), a PDF exposé an admin uploads (`POST /listings/ingest/file`) is an ordinary ad:
+`source = 'file'`, keyed on the file's sha256, its `source_url` the document's address in the app
+(`portal_identity.document_url`: `https://app.propscout.cz/dokument/<sha>`, opened through
+`GET /documents/{sha}`, any signed-in user, attachment / nosniff / private). An ordinary portal
+(rule 21): a client (`scraper/file_client.py`, R2 only — no egress, proxy or pacing), a parser
+(`scraper/file_parser.py`), an adapter (`scraper/file_main.py` `FilePortal`), a config row
+(`_DEFAULTS['file']`: one agenda-wide descriptor, `shared_rate_limiter`), a `portals` row, a
+text-only location contract (`contracts/portals/file.yaml`, the five `fl.txt.*` entries), a
+broker row (keyed on the contact, as `web`'s) and the "Soubor" chip. **Upload:** `read_upload`
+with a `{pdf}` set and its 25 MB cap; bytes without a `%PDF-` header are refused ("Soubor není
+PDF."), a PDF with fewer than 40 non-blank characters of text is refused ("PDF nemá textovou
+vrstvu, zatím ho neumíme přečíst.") — both before anything is stored; else the bytes go to R2
+`documents/<sha>.pdf` (private: never a photo key), the `documents` row is upserted (a re-upload
+clears `ended_at`) and the ad is armed through the link route's own `_arm` / `IngestState`.
+**Index:** the `documents` table. The walk (every 6 h, on the job runner: its timeout fits the
+cutoff) lists `ended_at IS NULL` as its seen set and reaches the end, so rule 3 runs verbatim: a live
+document is a sighting, an ended one (`POST /documents/{sha}/end`, "Inzerát skončil") leaves the
+index and its ad is an orphan the cycle's end nominates at VERIFY — even from an empty index
+(`index_is_ours`: the table is ours, so seeing nothing is a measurement) — and the drain's
+`fetch_detail` answers gone for an ended or missing row; the ordinary gone step closes the ad
+24–48 h later. **Parse:** deterministic, pypdf's text layer through the ONE text grammar
+(`text_grammar.parse_text`): title = the metadata title unless it is an editor's file name, else
+the first line, else the file name; description = the text (≤ 10 000 chars); labelled facts from
+"Label: value", "Label<tab>value", and — for a label the grammar knows — a short "Label value" row
+or a label above its value; contacts from the text (`text_phone`, `text_email`). The page the
+drain stages is that text as JSON (`ParsedDocument.staged`), so `scripts/reparse.py` re-derives
+from it (`parse_staged`) without R2. **Photos** (ruling 1, amended): each embedded image the
+byte sniff recognises (else re-encoded to JPEG) with a shorter side ≥ `media.MIN_PHOTO_SIDE_PX`
+(200), once per distinct bytes, is stored by the drain under `doc/<sha>/<n>.jpg` — the one extra
+alternative `LISTING_PHOTO_KEY_RE` carries — and its URL on the open photo route
+(`image_storage.photo_url`: `https://api.propscout.cz/images/doc/<sha>/<n>.jpg`) goes into
+`image_urls`, so the shared image lane downloads, sniffs, pHashes and stores it under
+`img/<listing>/` like any portal's photo. **Not reached:** the probe lane (`index_is_ours`: only
+the upload adds a document, and it arms the queue itself, so `realtime_worker._probed` leaves the
+portal out), the Chrome extension, the browser's id rules (`resolve_url` never names `file`).
+Drains LAST in `REALTIME_SOURCES`.
+
 **Data source (reas.cz sold transactions) — NOT a portal.** This source is not a portal (the
 tenth portal is `web`, above): it is a feed of **registered sales**, and a sale is an account-less external FACT, not a
 listing. Its north star: one row per sale under the sale's own cadastral identity, fetched per
@@ -1859,7 +1897,10 @@ renumber.** Navigate by area:
    unit's (`<portal>/walks/orphans`; it declares no total, so no residual). A portal with NO index declares `indexless = True` (`web`, the tenth portal,
    since 2026-10-21): its one unit has no labels, so no scope, and its walk sees nothing by
    construction — every active `web` ad nothing sighted since the anchor is an orphan (the
-   empty-seen refusal stays for every other portal). The rail:
+   empty-seen refusal stays for every other portal). A portal whose index is a table of ours
+   declares `index_is_ours = True` (`file`, the eleventh, since 2026-11: the `documents` table):
+   its walk does see its live ads, and a cycle that saw none measured an empty index, so it still
+   nominates its orphans — each one's own record decides. The rail:
    `tests/test_nomination_scope_rail_live.py` (every active ad in exactly one scope, on the
    replayed schema). What a finished walk still means: a
    partial walk (`--limit N`, `--max-pages`, a deadline) cannot know which rows it never
@@ -2469,9 +2510,11 @@ renumber.** Navigate by area:
     advert of the broker on the property, bounded to the broker's own adverts, storing on the book
     the history of their most-repriced one (`first_price_czk`, `last_price_czk`, `price_changes`).
     A broker's price figures (`toolkit.brokers.price_change`: priced, repriced = at least one price
-    step, a price cut and restored included (operator ruling 2026-11-24); the share from `MIN_N`
-    priced up and the median change over the repriced from `MIN_N` up; all, active and inactive
-    book rows) read the book and ride in the dossier (`get_broker`). The book's pair is not the
+    step, a price cut and restored included (operator ruling 2026-11-24); the share and the plain
+    average change over the priced and over the repriced (ruling 2026-11-30, no median), each from
+    one row up beside its count, muted under `MIN_N` and ranked last; all, active and inactive book rows) read the
+    book and ride in the dossier (`get_broker`); the board reads the same definition
+    (`price_figures_sql`) over its cohort and orders by each. The book's pair is not the
     property's figure: another broker's predecessors are left out (ruling 2, own adverts only).
     The broker page's inventory is that book too, one row per property (#2654,
     `toolkit.brokers.broker_properties`, `GET /brokers/{id}/properties`: `docs/design/broker-board.md`):
@@ -2490,9 +2533,41 @@ renumber.** Navigate by area:
     `location_listing_ref_id` is still the one the run read, so a run that races a change writes
     nothing stale (that guard replaced 588's `< repr_since` repair). The job reads only a point:
     a location advert without one keeps the figures of an earlier point (or none) until it gains
-    one. A property is born one way, `scraper.db.NEW_SINGLETONS_SQL`
-    (a bare row linked in the same statement) then that recompute, in the straggler-attach. A
-    linked advert's change reaches its property through `dirty_properties` (rule #20).
+    one. A property is born one of two ways. The usual way is the straggler-attach:
+    `scraper.db.NEW_SINGLETONS_SQL` inserts a bare row and links the ad in the same statement,
+    then that recompute runs. A linked advert's change reaches its property through
+    `dirty_properties` (rule #20).
+    **The second and last way is a tip's property (operator ruling 2026-12-02, spec #2491,
+    ticket #2722, migration 783).** A broker often mentions a property before any ad exists, and
+    the user wants it on the board at once. Any signed-in user may keep tips, not only admins.
+    `POST /pipeline/tips` (`api/tips.py`) does three things in one tenant transaction: it calls
+    `birth_tip_property(account, limit)`, writes the `property_tips` row, and adds the card at the
+    entry stage through `api.pipeline.add_card` itself. The function counts the account's births
+    in `tip_births` and refuses past `TIP_BIRTHS_PER_ACCOUNT` (2,000 for life, an abuse limit the
+    operator may change; a 409). The bound is on tips ever created, not held: a deleted tip leaves
+    its property (rule 3), so a held-tips limit would let one script add dead rows without end.
+    Why each part is shaped the way it is:
+    - *Why a function, and why only the pool may call it.* The tenant role `authenticated` cannot
+      insert into `properties`, and PostgREST exposes every function that role may run. So the
+      function is SECURITY DEFINER and refuses any login but `tenant_pool` (712's gate): a browser
+      cannot birth a property.
+    - *Why the row is born "with no ads".* It is inserted in the exact shape the daily sweep's
+      no-ads reset leaves (`is_active=false`, `source_count=0`, no sources, no pointers). So the
+      sweep writes nothing to it, and no Health cell counts it as a live property missing from
+      Browse. Nothing serves it: every surface places a property by its location ad, and it has none.
+    - *Why it is never published.* `_SETTLE_SQL` does not stamp a tip's property while it has no
+      ad. Otherwise a merge would hand an early stamp to the ad's property (`_CARRY_SETTLED_SQL`).
+    - *Why the ad's property survives a merge.* `_LOCK_SET_SQL` treats the first sighting of a
+      property with no ad as unknown, and `survivor_of` puts unknown last. So merging a tip's
+      property with the ad's property keeps the ad's history, and the tip and its card move across
+      (`property_tips` is an APPEND carrier with no carry row, so a split leaves it in place).
+    - *Why the place stays on the tip (rule 25).* The place is the operator's own text, plus the
+      level and code of a suggestion they picked. It is stored on the tip, never in
+      `listing_location`.
+
+    `tests/test_recompute_property_stats.py::test_a_property_is_born_two_ways` pins both paths and
+    the tip route as the function's only caller; `tests/test_783_property_tips_live.py` proves the
+    rest on the replayed schema.
     **The SPA shows it one way (decision 11): ONE property page, `/property/:propertyId`**
     (`frontend/src/pages/PropertyDetail.tsx`). Its header is the `properties_public` row
     (`PROPERTY_COLS`, pinned to the view by `tests/test_property_page_read_contract.py`) -- the
@@ -3213,7 +3288,7 @@ renumber.** Navigate by area:
     up to ~22 min on Large), and a patch a rebuild's swap superseded is re-queued the pass after;
     the publishing health check counts a held property in its expected `unpublished` stage, judged
     at the newest rebuild's start, never as a blocker. **A false 'new' withdraws itself (ruling 5):** `VISIBLE_SQL` (the feed, the badge,
-    push) = `REACHABLE_SQL` (not a repeat, not dismissed, its watchdog not retired) AND NOT
+    push) = `REACHABLE_SQL` (not a repeat, not dismissed, caught by a source that is not a retired watchdog: `caught_by_sql`, over the trigger rows) AND NOT
     retracted: a 'new' told as newly listed (`match_reason` 'listed', or NULL before migration 735) is retracted
     when the property it now names was published more than `NEW_WINDOW` (24 h) before the alert was told, and a
     'new' its watchdog already told about the same property inside `NEW_WINDOW` (twins a merge joined: each entry
@@ -3233,9 +3308,20 @@ renumber.** Navigate by area:
     market; the desktop collection page reads by id and shows a held property its phone twin hides
     for up to 6 h.
     `notification_dispatches` is the **unified notification event table** (migration 206 —
-    physical name kept; conceptually "notifications"): one source-generic event row per
-    `(source_kind ∈ {watchdog, collection_monitor, share}, subject,
-    change_kind)` — **property-grain** for the first two; a `share` row stores no text (its sender is
+    physical name kept; conceptually "notifications"): one row per market event on a property per
+    account, or per share. **Who caught a property event is never part of it** (operator ruling
+    2026-12-21, replacing 2026-11-25's "two watchdogs on one property = two alerts"): each watchdog
+    or watched collection that tells an event is one row of `notification_dispatch_triggers`
+    (migration 785: `dispatch_id` + `subscription_id` or `collection_id`, the event's `account_id`,
+    read-only to `authenticated`, on the notifications curation clock), so a price step a watchdog
+    and two collections catch is one notification, one unread count and one push, naming all three.
+    Every producer statement ends in one tail (`api/notifications._tell`): its `told` rows are
+    written as events once and each source joins the event's row, the earliest one not a marked
+    repeat, written by that statement or long before (a source that catches an event already told
+    adds itself and notifies nothing). A watchdog's New match takes the epoch second its pass
+    began at as `event_ref`, one for every watchdog of the pass, so two that a property enters
+    together tell one. Since 785 the event row names no source (787 drops the three columns): the
+    feed lists them as `triggers`, first catch first. A share (a `shared_*` kind) stores no text (its sender is
     `actor_account_id`, named in the bell through `share_party_emails()` while a share joins the two
     accounts, or while the sharer stands in the reader's own delegated-edit ledger, and the shared thing
     by its live name). The table is **append-only for its producers' events since W3** (migration 653:
@@ -3243,16 +3329,18 @@ renumber.** Navigate by area:
     (twins of re-pointed rows), the pre-W3 merge carrier's twin collapse, and ruling R2 (b)'s
     `system_health` history (the fourth producer until W1, ~900 rows, never read; migration 656,
     2026-10, after the `backup_before_drop.yml` backup labelled `notifications-w6`); account and
-    collection deletion still cascade. Since 656 the account trigger raises and the CHECKs refuse any
-    other source or kind (the `SourceKind` alias in `api/notifications.py` is the list). Rows are
-    deduped by **ONE event identity** (notifications W3, migration 653): the unique index
-    `notification_dispatches_identity_uq` over `EVENT_IDENTITY` (`api/notifications.py`) =
-    `(account_id, source_kind, subscription_id, collection_id, change_kind, property_id, event_ref,
-    actor_account_id)`, NULLS NOT DISTINCT, partial on `duplicate_of IS NULL` — a watchdog's `new`
-    once per entry into its slice (the entry's epoch), a price step **once per snapshot** (`event_ref`), so a property that keeps
+    deletion still cascades (a collection's takes its trigger rows, never the event; 786). Since 785 the account trigger raises on a row with no account
+    and the CHECK refuses any other kind. Rows are
+    deduped by **ONE event identity** (migration 786; 653's eight-column index, which also named the
+    source, stays beside it until 787): the unique index
+    `notification_dispatches_event_uq` over `EVENT_IDENTITY` (`api/notifications.py`) =
+    `(account_id, change_kind, property_id, event_ref, actor_account_id)`, NULLS NOT DISTINCT,
+    partial on `duplicate_of IS NULL` — a `new`
+    once per pass a property enters a slice at (the pass's epoch), a price step **once per snapshot** (`event_ref`), so a property that keeps
     dropping fires once per real cut — and so does the collection-monitor producer. Every producer
-    INSERT and the share grant end in `ON CONFLICT (<EVENT_IDENTITY>) WHERE duplicate_of IS NULL DO
-    NOTHING` (`ON_EVENT_CONFLICT`, a test pins all of them and the index to one tuple); the pre-W3
+    INSERT and the share grant end in `ON_EVENT_CONFLICT` (target-less until 787's wave names 786's index;
+    a test pins every statement and the index to one tuple; a collection share's `event_ref` is its
+    collection id, as a dashboard share's is its dashboard id); the pre-W3
     `dedupe_key` (with its UNIQUE) and `trigger_snapshot_id` were dropped by migration 656, and nothing
     parses a key (F24). **The producers run on ONE
     clock (notifications W2a, migration 652):** the realtime worker's `notifications` lane runs
@@ -3318,7 +3406,9 @@ renumber.** Navigate by area:
     (rule #18, `toolkit/property_carriers.Dispatches`), so they never orphan onto a `merged_away`
     property: ONE UPDATE re-points every alert of the retired property and, where the survivor already
     holds the same identity (`Dispatches.IDENTITY` = `EVENT_IDENTITY` without `property_id`, NULL-safe,
-    the survivor's unmarked rows, the earliest), marks it `duplicate_of` that row. **A merge deletes no
+    the survivor's unmarked rows, the earliest), marks it `duplicate_of` that row; no source is in the
+    identity, so two watchdogs' alerts for one event fold, and a marked repeat's trigger rows then join
+    the row it repeats (two statements, each source once: triggers sit on the row a tap opens). **A merge deletes no
     alert:** W3 retired the collapse on `(subscription_id, collection_id, change_kind,
     trigger_snapshot_id)`, which erased distinct events as "twins" (audit F6: two epochs' Delisted),
     and its `channel_sends` LOCK/RESEND steps (no writer since W1). The re-pointed row is also what
@@ -3374,12 +3464,12 @@ renumber.** Navigate by area:
     `/notifications?d=`), which `POST /push/opened` stamps. The endpoint is a secret: validated before
     SQL, never logged, never in an error. **A SECOND producer is live (Sprint C):
     the collection monitor (its lifecycle kinds in `match_lifecycle_once`, its price half in `match_changes_once`,
-    both on the lane's 300 s clock over a 7-day window, the same detectors a watchdog set to those kinds runs) emits
-    `source_kind='collection_monitor'` dispatches for every property in a `monitoring_enabled`
+    both on the lane's 300 s clock over a 7-day window, the same detectors a watchdog set to those kinds runs) tells
+    the collection (its trigger row) about every property in a `monitoring_enabled`
     collection, of the kinds that collection keeps (`notify_kinds`, migration 735) — `price_drop`/`price_rise` (per-snapshot), `inactive`/`reactivated` (lifecycle;
     `reactivated` reads the property's own return, `back_on_market_at`, migration 754), and `new_source` (a sibling listing on a
     new portal). It is set-based (one `INSERT…SELECT` per kind across all monitored collections),
-    idempotent on the one identity (collection, kind, property, `event_ref`); until W1 it also stamped
+    idempotent on the one identity (account, kind, property, `event_ref`); until W1 it also stamped
     `target_channels` from the collection's `notify_channels` (both dropped by migration 656). Every
     detector is **anchored on `monitor_since`**
     (= `greatest(collection_properties.added_at, collections.monitoring_enabled_at)`, migration 230)
@@ -3517,7 +3607,12 @@ renumber.** Navigate by area:
     unread observer (`frontend/src/lib/unreadCount.tsx`, mounted once by `Shell`, W5a) polls
     `GET /notifications/unread-count` for the red desktop nav badge,
     the phone header's bell, the page itself and the installed app's icon badge;
-    `POST /notifications/mark-all-seen` clears it.)
+    `POST /notifications/mark-all-seen` clears it. The feed has ONE filter (`api/notifications.FeedFilter`:
+    whole sources, named watchdogs and named collections add up, event kinds and unread narrow), read
+    off the same query string by the list and by mark-all-seen, so the button marks exactly the rows
+    shown; the SPA holds it in the URL (`frontend/src/lib/feedFilter.ts`), so a watchdog's or a
+    collection's own alerts are a link (`lib/feedHref.ts`). A share is no property event, so the SPA never
+    holds the shared source and an event kind together (the last pick wins, a link holding both reads as the kind).)
     **The Stats tab is a dashboard over the SAME cohort (migration 626, `docs/design/stats-dashboard.md`).**
     One pivot RPC, `browse_stats_properties(<625's 74 cohort parameters>, spec)`, keeps 625's WHERE byte
     for byte (`tests/test_626_stats_dashboard.py`), so a chart counts exactly the properties the list
@@ -3593,8 +3688,9 @@ renumber.** Navigate by area:
     with collision-collapse; APPEND tables move every row), then `property_artifact_links` (migration
     599: the operator's one "Artifact link" URL per property, a SET table on `account_id` with no
     `at`, so the survivor's link stands on a collision, nothing is recorded, and a detach leaves
-    it where it is); `notification_dispatches` (`Dispatches`, migration 653: ONE UPDATE re-points
-    every alert and marks the one the survivor already holds `duplicate_of`, deleting none, rule 16);
+    it where it is); `notification_dispatches` (`Dispatches`, migrations 653, 785: ONE UPDATE re-points
+    every alert and marks the one the survivor already holds `duplicate_of`, deleting none, then a
+    repeat's triggers join the row it repeats, rule 16);
     the pipeline (rule #22); then
     dismissals, AFTER the pipeline so a live card lifts its account's dismissal. The private
     `_merge_pair` (one per retired property of a `merge_property_set`) is the only writer that
@@ -3774,7 +3870,7 @@ renumber.** Navigate by area:
     stored in R2 under the private `custom-attachments/property/` prefix as uploaded (EXIF intact)
     and served back only through the API — the bucket sends no CORS header; `?w=1080` serves an
     image's display copy, made once under `thumb/w1080/`, never presigned. One module
-    (`api/attachments.py`, the building run's files too; mirrored in `frontend/src/lib/attachments.ts`)
+    (`api/attachments.py`; mirrored in `frontend/src/lib/attachments.ts`)
     admits nothing active and no HEIC, an image by its own header. R2 objects are never deleted (an
     orphan sweep is owed). **Every property-grain operator write (curation here, the
     pipeline in rule #22) carries exactly ONE account, resolved once at the route edge; reads take
@@ -3842,7 +3938,7 @@ renumber.** Navigate by area:
     naming no live share yields an EMPTY identity (fail closed). Every other table — billing,
     estimations, watchdog, presets, notifications, dashboards, the share tables — stays the caller's own. A
     tenant write route declares which account it writes: `tenant_pool.require_acting_account_id`
-    (the eleven tables only, pinned by `tests/api/test_acting_routes_census.py`) or
+    (the twelve tables only, pinned by `tests/api/test_acting_routes_census.py`, which reads a route's own SQL: a write made inside a database function, the tip's `birth_tip_property()`, is outside its sight) or
     `require_account_id` (always the caller's own; 403 under the header — watchdog, presets, the stats
     board, every share-create route: sharing itself; a delegate may not set the owner's collection
     monitoring either). Every write made while acting is stamped in `delegated_edits` (actor user
@@ -3924,7 +4020,7 @@ renumber.** Navigate by area:
     **Notifications: a dismissal hides, it never un-detects.** The watchdog matcher, change
     detector and collection monitor are untouched — `match_once` reads its 24 h window whether or
     not it inserts, a `new` identity is once-ever, so suppressing an INSERT would lose the event for good on undo.
-    Instead every in-app read of `notification_dispatches` — the feed and its total, the unread
+    Instead every in-app read of `notification_dispatches` — the feed, the unread
     badge, mark-all-seen, each watchdog's dispatch count — carries the one `VISIBLE_SQL`
     fragment (since W3; its dismissal arm names the event's own account on the active row, so the
     service role agrees with RLS), so the badge and the list cannot disagree; a read by id (a tap,
@@ -4236,7 +4332,10 @@ renumber.** Navigate by area:
     (bazos — a one-section dispatch proves no orphan); `indexless` (web — its walk sees
     nothing BY CONSTRUCTION, its unit has no scope, so its ads are all orphans nominated with
     no seen set; since 2026-10-22 the slice buffers of ceskereality and realitymix, remax's
-    and maxima's agenda queries and web's own query are the runner's);
+    and maxima's agenda queries and web's own query are the runner's); `index_is_ours` (file —
+    its index is our `documents` table, so an empty walk is a measurement and its cycle still
+    nominates, and the worker's probe skips it: nothing enters that index without our own write
+    arming the queue);
     `coverage_denominator_is_upper_bound` (ceskereality — its declared total is national, wider
     than its kraj slices); `total_is_count` (remax, maxima — the "total" they report is the
     count of what they saw; `False` on `PortalDefaults`), both written into every
@@ -4407,11 +4506,9 @@ renumber.** Navigate by area:
     rendered a bare "Načítání…" until all of it settled. It now reads ONE relation and returns —
     `pipeline_board_public` (migration 417, `security_invoker = true`) joins the account's
     pipeline rows to their properties server-side, so even the two structural reads W1 left
-    behind became one; the cover photo (keyed on the surrogate `listing_id`) and the broker line
+    behind became one; the card's photos (keyed on the surrogate `listing_id`) and the broker line
     (keyed on each card's property and canonical ad, MS7) are independent React Query reads,
-    delivered to cards through `CardHydrationProvider`, and
-    the cover comes from `listing_cover_public` (migration 416), which reduces to one row per
-    listing BEFORE the CLIP-tag lateral instead of after. Three rules hold this
+    delivered to cards through `CardHydrationProvider`. Three rules hold this
     in place. (1) **Decoration keys live in their own top-level `['hydration', …]` namespace** — never
     under `['pipeline']` — because every card write re-reads `['pipeline','board']` and
     `['pipeline','members']` and the stage editor re-reads stages, board and members
@@ -4494,12 +4591,10 @@ renumber.** Navigate by area:
     `POST/DELETE /pipeline/cards` (bookmark/remove) + `PATCH /pipeline/cards/{id}` (move) routes —
     no extension-specific write path, no second secret. The `/pipeline` kanban board reads
     `property_pipeline_public` + `pipeline_stages_public` hydrated against `properties_public`
-    (street + `mf_gross_yield_pct` from the view; one thumbnail per card via `listing_cover_public`
-    (migration 416, W4) through the shared `lib/hydration` layer's `useListingCovers` — a
-    server-side `DISTINCT ON`, deliberately a different QUERY from the multi-image
-    `useListingPhotos` that Browse cards and the estimation comparables share (W7a): asking the
-    multi-image read for one photo per card is the fetch-everything-then-discard W4 measured at
-    901 rows / 3,995 buffers for 44 cards (Browse cards also opt into `floors` —
+    (street + `mf_gross_yield_pct` from the view; every photo of each card's ad through the shared
+    `lib/hydration` layer's `useListingPhotos`, the read Browse cards and the estimation comparables
+    share, since the row photo pages through them (#2754; the one-cover view `listing_cover_public`
+    is dropped, migration 788) (Browse cards also opt into `floors` —
     `useListingFloors`, `id,floor,total_floors` from `listings_public` per page-sized bucket, the
     storey as a small tag beside the place ("3. podlaží z 5", never in the headline) for apartments and
     commercial units — because `browse_list` carries no
@@ -4995,17 +5090,9 @@ renumber.** Navigate by area:
     mmreality's `builtUpArea`) with no column to put it in — a schema decision for the operator,
     not a parser fix. bazos has no labelled parcel in its free text, so it gains no side columns.
 
-    **`area_m2` is what every consumer reads — the dedup rule included.** NEW DEDUP path C used
-    to spell its own choice (`estate_area` for pozemek, else `usable_area`), a second answer to
-    "which area is this listing's area" that disagreed with the headline on every one of those
-    52,183 rows and on every dwelling measured only by a floor/total label. W17 deleted it:
-    `toolkit/dedup_candidates_sql.py` reads `area_m2 > 0` for every category, and the per-category
-    IDENTITY ATTRIBUTES are one vocabulary (`dedup_candidates.IDENTITY_ATTRS` — `pozemek`: area
-    only, everything else disposition + area) rendered into both the pairing SQL and the Python
-    oracle, so C1 never joins two parcels on a room count. That changed what the generator PAIRS,
-    so `GENERATOR_VERSION` moved `c3 -> c4` (a new `inputs_id`; the pilot's pair rows are
-    orphaned deliberately) and the SHA-256 ledger of the pairing statements in
-    `tests/toolkit/test_dedup_candidates_sql.py` was re-pinned in the same commit.
+    **`area_m2` is what every consumer reads.** NEW DEDUP path C once spelled its own choice
+    (`estate_area` for pozemek, else `usable_area`); W17 moved it onto `area_m2`, and the lane
+    itself was deleted 2026-11-26 (#2681).
 
     **The basis is resolved from `(category_main, category_type)`, rent-first, and NEVER from
     `listings.price_unit`** — that column is two values (`za nemovitost` / `za mesic`; W5
@@ -5988,8 +6075,7 @@ surface, `browse_projection` (keyed on the property's location advert since 636,
 `browse_stats_properties` and `browse_map_cells` all inherit it), plus,
 in code, the watchdog matcher (`api/notifications._build_match_clauses`,
 which reads `properties_public` and so cannot inherit; keyed on the `location_listing_ref_id`
-that view appends since 636) and path C candidate generation
-(`toolkit/dedup_candidates_sql`); `toolkit/comparables._shared_filter_where` needs no clause because
+that view appends since 636); `toolkit/comparables._shared_filter_where` needs no clause because
 its `ll.geom IS NOT NULL` is the same rule minus the foreign arm. **DETAIL STAYS REACHABLE**:
 `listings_public`, `properties_public` and `pipeline_board_public` are read by id, so a direct link,
 the extension and an operator's pipeline card (rule 22 operator state)
@@ -6188,17 +6274,11 @@ counted `unresolved`: 99 % of its 12,272 were delisted ads with no claims.)
 (migrations 523/524/526) was the chain behind this page: every listing → judged → located → hidden.
 W1 (ruling Q7) folded its numbers into the `{portal}/town` facts and deleted the panel; migration 719
 (ruling W1-c) dropped the table, its producer, `location_pin_audit_summary()` and
-`refresh_location_pin_audit_mv()`. **W16's ONE vocabulary outlives it.** The NEW DEDUP candidates funnel
-once called *judged* "Known to the location engine", and cut its town step with no consumer rule, so
-its single "lost 99,889" silently added three unlike things together (≈53,374
-judged-but-not-located, 45,619 **abroad, an ANSWER**, ≈895 a Czech point with no town). The four
-booleans are rendered from `location_data/location_steps.py`, which also declares a run's step keys,
-their order and each key's shape; `has_town` carries dedup's obec RANK floor and `located_no_town` is
-the plain complement. Wording lives in `frontend/src/lib/locationSteps.ts`, one file holding Czech and
-English for every key, so a better sentence costs no migration and a step cannot be renamed on one
-page only.
-A candidate run stamps those keys into `candidate_generations.stats.waterfall` with the losses and
-shares already computed by the lane. The rail is `tests/test_location_steps_vocabulary.py`.
+`refresh_location_pin_audit_mv()`. **W16's ONE spelling outlives it** (and the NEW DEDUP candidates
+funnel, deleted with its lane in #2681): the four booleans are rendered from
+`location_data/location_steps.py`, where `has_town` carries the obec RANK floor and `town_missing_sql()`
+is the set the scorecard view and the refetch lane share. The rail is
+`tests/test_location_steps_vocabulary.py`.
 `quality` bucketed the set on active/delisted × `has_claims` — and since W15 `listings.is_active` was
 the page's ONLY live/delisted notion; the SPA page `/new-dedup/pin-audit` filtered on those four axes
 plus the sibling flag; W1 deleted its overview matrix, state totals and split (read from

@@ -87,7 +87,7 @@ Recipes:
 | `JOBS skip job=… why=…` (ERROR) | The database refused that entry (a CHECK, a bad value): never claimed until a deploy fixes it. |
 | `RUN start job=… run=… pid=… requested_by=… args=…` | A claim spawned. The child's own output follows as `[<job>#<run>] <line>`. |
 | `RUN term job=<job>#<run> pid=… why=timeout\|deploy` | The guard sent SIGTERM to the leader. |
-| `RUN kill job=… pid=… why=timeout\|deploy\|fence (…)` | The guard SIGKILLed the group: the grace ran out, or the lease's fence passed / a renewal was refused. |
+| `RUN kill job=… pid=… why=timeout\|deploy\|fence (…)` | The guard SIGKILLed the job's process tree (its group and every group a descendant started): the grace ran out, or the lease's fence passed / a renewal was refused. |
 | `RUN end job=… run=… outcome=… due=… exit=… peak_mb=…` | Released. |
 | `LEASE lost job=…: …` | A renewal or a release was refused, or the reaper closed a lapsed run as `lost`. Each claim is its own holder (`<BOOT holder>/<n>`), so a late release never touches a later run of the job. |
 | `LEDGER <call> failed (connection lost): …` | A database call failed; the tick asks nothing more after a lost connection. A finished run waits in memory and is released when the database answers. |
@@ -102,7 +102,7 @@ The runner's own stop decides before the exit code.
 | Run | `outcome` | Next `due_at` |
 |---|---|---|
 | spawn failed (`exit_code` NULL) | `failed` | backoff |
-| stopped at `timeout_s`, whatever it exited | `timeout` | retry: backoff floored at `timeout_s` |
+| stopped at `timeout_s`, whatever it exited | `timeout` | retry: backoff floored at `timeout_s`; a walk: its next slot (#2766) |
 | exit 0 | `ok` | next slot |
 | exit 75 | `ok` | now + 60 s |
 | deploy stop, fence | `interrupted` | now (DB-heavy too) |
@@ -113,7 +113,8 @@ A DB-heavy job's backoff, retry and lost waits go to its own hour (the next day 
 a database restart** (#2660, ruling C): its first connect and every reconnect pass `db.JOB_PATIENCE`, 3 waits of 60 s,
 and with `probe` an attempt counts only once `SELECT 1` answers (a pooler that cannot reach the database fails it); a database
 down longer is an incident, and the day's Watch its signal. A census in `tests/scraper/test_db_connect_retry.py` holds
-every DB-heavy entry to it. **No DB-heavy job starts
+every DB-heavy entry to it. Three minutes is a ceiling, not a promise: the runner's fence still stops a child whose
+run lease lapses meanwhile. `rent_map` waits too, through `ingest_map_overlays.main`'s re-render (harmless). **No DB-heavy job starts
 while another one's run is open** (#2027; `job_lease`'s `due`/`claim` with `PgLedger.heavy`, main's whole registry, so
 `once` too; a transaction advisory lock makes two replicas' heavy claims take turns). A run off its hours (an
 interrupted one, a recovery after hours down, a request) waits instead, and past 10 min its cell reads Watch `due N ago
@@ -127,8 +128,10 @@ already due counts at its loss as having taken its slot, so its loss moves `due_
 ## Reading `job_runs`
 
 `exit_code` is signed: −9 / −15 = killed by that signal; 143 = the child exited after its own SIGTERM handling.
-`peak_rss_mb` is the larger of the leader's `VmHWM` and the group's summed `VmRSS` (pool workers included; shared
-pages count twice). `last_error` on `scheduled_jobs` names the cause in `settle`'s order (none for an `ok` run, a
+`peak_rss_mb` is the larger of the leader's `VmHWM` and its process tree's summed `VmRSS`: the job's group and every
+descendant in any group, so a browser in a group of its own counts (#2689; pool workers included; shared pages count
+twice). The leader is a child subreaper, so an orphan stays in its tree while it lives; one still running when the
+leader exits re-parents to the runner and drops out. `last_error` on `scheduled_jobs` names the cause in `settle`'s order (none for an `ok` run, a
 deploy or fence it outlived included; `killed by signal N` for a signal with no name) and never carries log text. **Never paste
 `log_tail` anywhere public: it can hold a connection string.**
 
@@ -224,7 +227,9 @@ of a sibling on its resource seen since its clock started. The worst condition w
 - **One budget:** the argv is `scraper.<source>_main --index-only` with no `--max-seconds`; the runner's SIGTERM at
   `timeout_s` is the walk's deadline (`stop` → `portal.deadline_reached`). A deploy's SIGTERM ends it 143,
   `interrupted`, re-claimed at once and resumed inside its cycle (a cut group nominates nothing; only the fragment
-  that closes the cycle nominates orphans). A walk stopped at its own timeout is `timeout`, a Problem: W4 keeps each
+  that closes the cycle nominates orphans). A walk stopped at its own timeout is `timeout`, a Problem, and waits for
+  its next slot (`Job.slot_after_timeout`, #2766: a retry would open a fresh cycle, a second full walk inside the
+  cadence, on mmreality ~963 more proxied pages; a request by hand runs one sooner): W4 keeps each
   `walk_timeout_s` above the walk's p95 (7 days to 2026-11-25 on GitHub: web 3 s, maxima 40 s, bezrealitky 137 s;
   to 11-26 sreality 1,518 s, remax 525 s, mmreality 961 s, bazos 3,272 s, none near its old `--max-seconds`: 1,800,
   2,100, 2,400, 6,600 s).
@@ -235,9 +240,10 @@ of a sibling on its resource seen since its clock started. The worst condition w
   (`scraper_limits_global` `shared_rate_limiter`) on either host and waits as long as it says (no `max_wait_s`).
   Egress moves from GitHub's rotating Azure addresses to Railway's, which the worker's drain (and, but for web, its
   probe) already uses on these portals. Of the seven only mmreality is proxied (`USE_PROXY`, `PROXY_REQUIRED`): its
-  walk rides the residential proxy as on GitHub (below), and the runner's 6 h grid walks it 4 times a day where
-  GitHub's throttled cron walked it about twice, so its walk's proxy traffic per day doubles (~963 pages a walk).
-  bazos's direct index requests rise the same way, from about 2,800 to 5,200 a day (~1,300 pages a walk).
+  walk rides the residential proxy as on GitHub (below), every 12 h, so its proxy traffic per day stays what GitHub's
+  throttled cron made it (~963 pages a walk, about 1,930 a day). bazos keeps its declared 6 h grid, 4 walks a day
+  where GitHub's throttled cron fired once or twice, so its direct index requests rise to about 5,200 a day
+  (~1,300 pages a walk).
 - **Run one now:** "Jobs: run now" with `walk_<source>`; args append (`--max-pages 2` on maxima, bezrealitky, remax,
   mmreality or bazos stops each category short of its end, so it nominates nothing; bazos also takes `--sale-type`
   with `--category`, one section that ends no cycle, or `--locality`/`--radius-km`, a slice that nominates nothing). A walk writes its `scrape_runs` row (`run_type='index'`)

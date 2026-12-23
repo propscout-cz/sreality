@@ -5,7 +5,7 @@
  */
 
 import { describe, expect, it, vi } from 'vitest';
-import { render, screen } from '@testing-library/react';
+import { fireEvent, render, screen } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 
 import type { CityIndexDefinition } from '@/lib/queries';
@@ -58,7 +58,31 @@ describe('<CityIndexRulesPicker> rule-row names', () => {
       .toHaveAccessibleName('City index');
     expect(screen.getByRole('combobox', { name: 'Comparison operator' }))
       .toBeInTheDocument();
-    expect(screen.getByRole('spinbutton', { name: 'Threshold value' }))
+    expect(screen.getByRole('textbox', { name: 'Threshold value' }))
       .toHaveAccessibleName('Threshold value');
+  });
+
+  /* The threshold once fell back to 0 on a cleared box and refused "7,5". */
+  it('reads a decimal comma, and a cleared threshold stays until retyped', async () => {
+    vi.mocked(fetchCityIndexDefinitions).mockResolvedValue(DEFS);
+    const onChange = vi.fn();
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    render(
+      <QueryClientProvider client={qc}>
+        <CityIndexRulesPicker
+          value={[{ index_name: 'celkove_hodnoceni', op: '>=', value: 7 }]}
+          onChange={onChange}
+        />
+      </QueryClientProvider>,
+    );
+    const box = await screen.findByRole('textbox', { name: 'Threshold value' });
+    expect(box).toHaveValue('7');
+    fireEvent.change(box, { target: { value: '' } });
+    expect(box).toHaveValue('');
+    fireEvent.change(box, { target: { value: '7,5' } });
+    fireEvent.change(box, { target: { value: '' } });
+    fireEvent.blur(box);
+    expect(box).toHaveValue('7');
+    expect(onChange.mock.calls).toEqual([[[{ index_name: 'celkove_hodnoceni', op: '>=', value: 7.5 }]]]);
   });
 });

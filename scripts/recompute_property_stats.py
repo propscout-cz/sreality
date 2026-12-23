@@ -107,7 +107,7 @@ def _sigterm_to_systemexit(signum: int, frame: Any) -> None:
 STRAGGLER_BATCH = 2000
 _STRAGGLERS_SQL = "SELECT id FROM listings WHERE property_id IS NULL LIMIT %(limit)s"
 
-# MS19: one date per portal Browse offers (`PORTAL_OPTIONS`; migrations 588 and 648 hold the columns), the
+# MS19: one date per portal Browse offers (`PORTAL_OPTIONS`; migrations 588, 649 and 782 hold the columns), the
 # first sighting of the property's newest advert there, active or not. A portal added to the
 # registry fails tests/test_recompute_property_stats.py until a migration gives it its column.
 # The statement below is an f-string that splices these in: a literal brace in it is doubled.
@@ -652,7 +652,13 @@ def _drain_dirty(
 # fresh ones and those waiting for the engine. ONE query judges and locks: the row lock lands only
 # on the rows it stamps, never on every candidate; a property a merge, a split or a drain slice's
 # changed rollup holds is skipped (SKIP LOCKED) and taken next pass; the engine's tables are read,
-# never locked. Stamped once: no later change takes it back.
+# never locked. Stamped once: no later change takes it back. A tip's property (migration 783) is not
+# stamped while it has no ad: there is nothing to serve, and a merge would hand its stamp to an ad the
+# engine has not read yet (`property_identity._CARRY_SETTLED_SQL`). Every other ad-less property (one a
+# merge retired before its stamp) is stamped as before, so it leaves `properties_unsettled_idx`. So is a
+# tip's property once its tip is gone (deleted, or removed with its card): an OPERATOR merge of that
+# leftover with a fresh unpublished property would carry the stamp over. The engine never merges it (no
+# ad to cluster) and no screen shows the leftover, so it is left as is.
 _UNREAD_SQL = """NOT EXISTS (SELECT 1 FROM autodedup.rt_fp f
                                             WHERE f.generation = %(generation)s
                                               AND f.listing_id = l.id)"""
@@ -660,6 +666,8 @@ _SETTLE_SQL = f"""
     WITH settled AS (
       SELECT p.id FROM properties p
       WHERE p.settled_at IS NULL
+        AND (EXISTS (SELECT 1 FROM listings l WHERE l.property_id = p.id)
+             OR NOT EXISTS (SELECT 1 FROM property_tips t WHERE t.property_id = p.id))
         AND NOT EXISTS (SELECT 1 FROM listings l
                          WHERE l.property_id = p.id
                            AND {_UNREAD_SQL}
@@ -806,7 +814,9 @@ def _resume_point(saved: tuple[Any, ...] | None, max_id: int) -> tuple[int, int,
 # job_lease.FENCE_MARGIN_S must comfortably exceed one batch's worst case — a sweep
 # batch is the rollup under the explicit _BATCH_STATEMENT_TIMEOUT (10 min) ceiling
 # plus the broker book under _BOOK_STATEMENT_TIMEOUT (2 min) — 15 min is that
-# margin, not a renewal cadence. Every write transaction ends with job_lease.fence,
+# margin, not a renewal cadence. A reconnect that waits out a database restart (db.JOB_PATIENCE, up to 3 min,
+# #2660) adds to that gap: a batch near its ceiling that then waits lapses the lease and ends LeaseLost.
+# Every write transaction ends with job_lease.fence,
 # so none commits under a lease that lapsed mid-batch; the dirty queue's claim and
 # dequeue are single keyed statements a replay repeats.
 MAINTENANCE_LEASE = "property_maintenance"
@@ -895,7 +905,8 @@ def _maintenance_lease(
 ) -> Iterator[job_lease.Hold | None]:
     """Yields this writer's hold on the maintenance lease, or None when another
     writer holds it (past `wait_s`) or it is paused. A release on a dead `conn` falls
-    back to `reconnect` when given, else to `held`'s own one-attempt connection."""
+    back to `reconnect` when given (the sweep's is patient, so it waits for a restarting
+    database too), else to `held`'s own one-attempt connection."""
     fallback = {} if reconnect is None else {"connect": reconnect}
     with job_lease.held(conn, MAINTENANCE_LEASE, cadence=_LEASE_CADENCE, runner=_LEASE_RUNNER,
                         ttl_s=_LEASE_TTL_S, holder=_new_holder(kind), wait_s=wait_s, **fallback) as hold:

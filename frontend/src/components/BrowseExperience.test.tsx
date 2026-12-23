@@ -28,7 +28,6 @@ vi.mock('@/lib/queries', async (importOriginal) => ({
   fetchListingsForCards: vi.fn(),
   fetchBrowseCount: vi.fn(async () => 1),
   fetchImagesForListingIds: vi.fn(async () => new Map()),
-  fetchListingCovers: vi.fn(async () => new Map()),
   fetchPropertyCollectionMemberSet: vi.fn(async () => new Map()),
   fetchPipelineMembers: vi.fn(async () => new Map()),
   fetchPipelineStages: vi.fn(async () => []),
@@ -58,7 +57,7 @@ vi.mock('@/components/brokers/BrokerBoard', () => ({
     </div>
   ),
 }));
-/* Who is signed in: the "Nová nemovitost" provider (admins only, v1) and the Makléři tab's agenda gate. */
+/* Who is signed in: the "Nová nemovitost" dialog (the link and the PDF for admins only) and the Makléři tab's agenda gate. */
 vi.mock('@/lib/auth', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@/lib/auth')>()),
   useAuth: vi.fn(() => ({ isAdmin: true })),

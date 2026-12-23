@@ -19,7 +19,6 @@ import type { AgentProposal, AgentRun, AgentRunRow, AgentRunStatus, AgentRunStep
 import { isAuthRetryableFetchError } from '@supabase/supabase-js';
 import type {
   Attachment,
-  BuildingAttachment,
   BuildingRun,
   Collection,
   CollectionKind,
@@ -43,21 +42,18 @@ import type {
   SkillRefinement,
   Tag,
   TagColor,
-  DispatchChangeKind,
-  NotificationSourceKind,
   NotificationUnreadCount,
   WatchdogDispatch,
   WatchdogDispatchesResponse,
   WatchdogFilterSpec,
   WatchdogKind,
-  WatchdogSeenFilter,
   WatchdogSubscription,
   FilterPreset,
   FilterPresetGroup,
 } from './types';
 import type { BoardRow } from './brokerBoard';
+import type { FeedFilter } from './feedFilter';
 import type { DistrictChip, PresetSpec } from './filters';
-import type { WaterfallRow } from './locationWaterfall';
 import type { SavedSetLayout } from './savedSetLayout';
 import { supabase } from './supabase';
 
@@ -330,6 +326,10 @@ export const apiPut = <T>(
 export const apiDelete = <T>(path: string, signal?: AbortSignal): Promise<T> =>
   request<T>(path, { method: 'DELETE', signal });
 
+/* Any verb, with `actAs`, for a lazy module's own wrappers (lib/tips), so those
+ * wrappers ship in that module's chunk rather than in the first visit. */
+export { request as apiRequest };
+
 /* GET for bytes (an image an <img> cannot fetch itself, since it sends no JWT). */
 export const apiGetBlob = (
   path: string,
@@ -549,8 +549,9 @@ export const updateBuildingInputs = (
   });
 
 /* ONE file per multipart POST (the caller fans out for a multi-file pick); the server answers
- * with the row it stored. Every attachment upload, a property's or a building run's. */
-const uploadFile = <T>(
+ * with the row it stored, or its state: an attachment upload, and a PDF that becomes an ad
+ * (lib/documents `ingestFile`). */
+export const uploadFile = <T>(
   path: string,
   file: File,
   fields: Record<string, string | number | null | undefined> = {},
@@ -563,27 +564,6 @@ const uploadFile = <T>(
   }
   return request<T>(path, { ...opts, method: 'POST', form });
 };
-
-export const uploadBuildingAttachment = (
-  buildingId: number,
-  file: File,
-): Promise<BuildingAttachment> =>
-  uploadFile(`/buildings/${buildingId}/attachments`, file, {}, { query: { source: 'ui' } });
-
-export const deleteBuildingAttachment = (
-  buildingId: number,
-  attachmentId: number,
-): Promise<{ ok: true }> =>
-  request<{ ok: true }>(
-    `/buildings/${buildingId}/attachments/${attachmentId}`,
-    { method: 'DELETE' },
-  );
-
-export const fetchBuildingAttachmentBlob = (
-  buildingId: number,
-  attachmentId: number,
-): Promise<Blob> =>
-  requestBlob(`/buildings/${buildingId}/attachments/${attachmentId}/raw`);
 
 /* The property page's download: a PDF of the ad, the canonical ad's stored photos and the
  * acting identity's own photos (moje-fotky/), zipped by the API — R2 sends no CORS header,
@@ -893,241 +873,6 @@ export const updateNewDedupSetting = (
 export const resetNewDedupSetting = (key: string): Promise<NewDedupSetting> =>
   request<NewDedupSetting>(`/new-dedup/settings/${encodeURIComponent(key)}`, {
     method: 'DELETE',
-  });
-
-/* NEW DEDUP Level 0 · candidate audit (api/routes/new_dedup_candidates.py;
- * docs/design/new-dedup/PROGRAM.md Wave 2, ledger 2026-09-10 (a)/(b)).
- *
- * A GENERATION is one run of the candidate lane under one PARAMETER SET (its
- * `fingerprint`). Its audit numbers are computed once, at the end of that run,
- * onto the generation row — so the page reads `stats` and never scans pairs.
- * Every one of those numbers is produced by
- * scripts/dedup_candidates_generate.py:generation_stats; the shapes below
- * mirror that function field for field, which is why several are optional:
- * a run that failed before the statistics step carries `stats: null`, and the
- * page must render the gap rather than a zero. */
-
-export interface NewDedupCandidateRung {
-  code: string;
-  label: string;
-  needs: string[];
-  explanation: string;
-}
-
-export interface NewDedupCandidatePath {
-  code: string;
-  label: string;
-  /* false for the paths the program has not built (A, and B until Wave 3).
-   * They still arrive, with no rungs — an empty column is the honest answer. */
-  built: boolean;
-  block_key: string | null;
-  explanation: string;
-  rungs: NewDedupCandidateRung[];
-}
-
-export interface NewDedupCandidateGeneration {
-  id: number;
-  simulation_run_id: number;
-  inputs_id: number;
-  path: string;
-  fingerprint: string;
-  status: string;
-  created_at: string | null;
-  started_at: string | null;
-  completed_at: string | null;
-  inputs: Record<string, unknown>;
-  progress: Record<string, unknown> | null;
-  error_message: string | null;
-}
-
-/* One (rung × the pair's two property types × deal) cell of the pair table.
- * `floor_checked` counts the pairs in that cell where the apartment floor rule
- * could actually be applied (both sides byt with a known floor). */
-export interface NewDedupCandidateMatrixRow {
-  rung: string;
-  category_main_lo: string | null;
-  category_main_hi: string | null;
-  category_type: string | null;
-  pairs: number;
-  floor_checked: number;
-}
-
-/* The listing-side funnel, one row per (portal, property type, deal) — the SHARED
- * step vocabulary since W16 (location_data/location_steps.py). `with_verdict` was
- * `with_projection` and `located_town` was `with_town`; `located`,
- * `located_foreign` and `located_no_town` are new, and they are what turned one
- * misleading "lost 99,889" into three honest readings. A run generated before W16
- * carries the old keys and no `waterfall`, so every one of these is optional and
- * the page renders a gap rather than a zero. */
-export interface NewDedupCandidateFunnelRow {
-  source: string;
-  category_main: string | null;
-  category_type: string | null;
-  listings: number;
-  active: number;
-  with_verdict?: number;
-  located?: number;
-  located_town?: number;
-  located_foreign?: number;
-  located_no_town?: number;
-  with_disposition: number;
-  with_area: number;
-  byt: number;
-  byt_with_floor: number;
-  c1_eligible: number;
-  c3_eligible: number;
-  town_no_attribute: number;
-}
-
-/* `listings` is only carried by the lane's estimate mode; a generation's own
- * top-town rows have the two rung counts and the name. Optional, so the page
- * renders an em dash instead of inventing a number. */
-export interface NewDedupCandidateTownRow {
-  block_key: string;
-  obec_name?: string | null;
-  C1: number;
-  C3: number;
-  listings?: number | null;
-}
-
-export interface NewDedupCandidateBucketRow {
-  obec_kod: string;
-  obec_name: string | null;
-  disposition: string | null;
-  listings: number;
-  active: number;
-}
-
-/* One band of the "how many towns produced this many pairs" histogram.
- * `pairs_to: null` is the open-ended top band. */
-export interface NewDedupCandidateDistributionRow {
-  pairs_from: number;
-  pairs_to: number | null;
-  towns: number;
-}
-
-export interface NewDedupCandidateTypeCount {
-  category_main: string | null;
-  listings: number;
-}
-
-export interface NewDedupCandidateStats {
-  matrix: NewDedupCandidateMatrixRow[];
-  pairs: { C1: number; C3: number; total: number };
-  listings_with_candidates: NewDedupCandidateTypeCount[];
-  towns_with_pairs: number;
-  top_towns: NewDedupCandidateTownRow[];
-  distribution: NewDedupCandidateDistributionRow[];
-  funnel: NewDedupCandidateFunnelRow[];
-  /* W16 — THE CHAIN, stamped by the lane with the SHARED step keys; the browser
-   * sums and subtracts nothing. Optional because a run generated before W16 has
-   * none. */
-  waterfall?: WaterfallRow[];
-  /* When the lane COUNTED those rows — the funnel re-reads `listings` live at the
-   * end of a run, so this, and not the generation row's completed_at, is what the
-   * page's as-of line can honestly claim. */
-  computed_at?: string;
-  top_buckets: NewDedupCandidateBucketRow[];
-  /* Stamped onto the stats after the statistics step, so a run that predates a
-   * field (or failed early) simply has none. */
-  partial?: boolean;
-  only?: string[];
-  stale_deleted?: number;
-  chunks_done?: number;
-  pairs_upserted?: number;
-  seconds?: number;
-  scope?: string;
-}
-
-/* The run picker's rows — three facts read straight off `stats`, NULL while a
- * run has none yet. Column order is the backend's `_RECENT_COLUMNS` contract. */
-export interface NewDedupCandidateRecentGeneration {
-  id: number;
-  status: string;
-  created_at: string | null;
-  completed_at: string | null;
-  fingerprint: string;
-  scope: string | null;
-  partial: boolean | null;
-  pairs_total: number | null;
-}
-
-export interface NewDedupCandidateOverview {
-  /* false until migration 492 is applied — the page says "not created yet"
-   * instead of failing. */
-  store_ready: boolean;
-  paths: NewDedupCandidatePath[];
-  generation: NewDedupCandidateGeneration | null;
-  stats: NewDedupCandidateStats | null;
-  recent: NewDedupCandidateRecentGeneration[];
-}
-
-/* The whole audit page in one call. Without `generationId`, the newest
- * SUCCESSFUL path C run; with one, that run (any status) so two parameter sets
- * can be compared. */
-export const getNewDedupCandidateOverview = (
-  generationId?: number | null,
-): Promise<{ data: NewDedupCandidateOverview }> =>
-  request<{ data: NewDedupCandidateOverview }>('/new-dedup/candidates/overview', {
-    query: { generation_id: generationId ?? null },
-  });
-
-/* THE DRILL-DOWN behind a figure on the Candidates page. `bucket` is a KEY the
- * backend looks up (`toolkit.dedup_candidates_sql.AUDIT_BUCKETS`) — never a
- * predicate — so an unknown one is a 400 rather than a query.
- *
- * LIVE, unlike every other number on that page. The funnel's counts were frozen
- * when the run executed; this reads the database now, so the two are not
- * expected to tally and the API returns no total to invite the comparison. The
- * page says which is which. */
-export interface NewDedupCandidateAuditRow {
-  listing_id: number;
-  property_id: number | null;
-  sreality_id: number | null;
-  source: string;
-  source_id_native: string | null;
-  source_url: string | null;
-  category_main: string | null;
-  category_type: string | null;
-  disposition: string | null;
-  area_m2: number | null;
-  floor: number | null;
-  price_czk: number | null;
-  is_active: boolean;
-  first_seen_at: string | null;
-  last_seen_at: string | null;
-  display_label: string | null;
-  obec_kod: string | null;
-  granularity: string | null;
-  country_status: string | null;
-}
-
-export interface NewDedupCandidateAuditPage {
-  store_ready: boolean;
-  data: NewDedupCandidateAuditRow[];
-  has_more: boolean;
-  next_after_id: number | null;
-}
-
-export const getNewDedupCandidateListings = (q: {
-  bucket: string;
-  source?: string | null;
-  category_main?: string | null;
-  category_type?: string | null;
-  active_only?: boolean;
-  after_id?: number | null;
-  limit?: number;
-}): Promise<NewDedupCandidateAuditPage> =>
-  request<NewDedupCandidateAuditPage>('/new-dedup/candidates/listings', {
-    query: {
-      bucket: q.bucket,
-      source: q.source ?? null,
-      category_main: q.category_main ?? null,
-      category_type: q.category_type ?? null,
-      active_only: q.active_only ? true : null,
-      after_id: q.after_id ?? null,
-      limit: q.limit ?? null,
-    },
   });
 
 // Tag annotation matrix (docs/design/tag-annotation-matrix.md) — the
@@ -2996,34 +2741,34 @@ export const markWatchdogDispatchSeen = (
 
 /* ----- Unified notifications feed (Sprint C) ---------------------------- */
 
-export interface ListNotificationsParams {
-  source_kind?: NotificationSourceKind | 'all';
-  change_kind?: DispatchChangeKind;
-  collection_id?: number;
-  seen?: WatchdogSeenFilter;
-  limit?: number;
-  /* Keyset cursor: the prior page's next_cursor. */
-  cursor?: string;
-}
+/* The query string both feed routes read (api/routes/notifications `_feed_filter`), a list as
+ * a repeated key: the one spelling of lib/feedFilter's filter on the wire. */
+export const feedQuery = (f: FeedFilter): Record<string, QueryValue> => ({
+  source_kind: f.source,
+  subscription_id: f.watchdog,
+  collection_id: f.collection,
+  change_kind: f.type,
+  seen: f.unread ? 'unseen' : undefined,
+});
 
-/* The one feed: watchdog matches, collection-monitor change events and shares,
- * newest first, keyset-paged on (dispatched_at, id). */
+/* The one feed under its one filter (lib/feedFilter): watchdog matches, collection-monitor
+ * change events and shares, newest first, keyset-paged on (dispatched_at, id). */
 export const listNotifications = (
-  params: ListNotificationsParams = {},
+  filter: FeedFilter,
+  page: { limit: number; cursor?: string },
 ): Promise<WatchdogDispatchesResponse> =>
   request<WatchdogDispatchesResponse>('/notifications/dispatches', {
-    query: params as Record<string, QueryValue>,
+    query: { ...feedQuery(filter), ...page },
   });
 
 export const getNotificationUnreadCount = (): Promise<NotificationUnreadCount> =>
   request<NotificationUnreadCount>('/notifications/unread-count');
 
-export const markAllNotificationsSeen = (
-  source_kind: NotificationSourceKind | 'all' = 'all',
-): Promise<{ updated: number }> =>
+/* Marks read exactly the rows the feed shows under `filter`. */
+export const markAllNotificationsSeen = (filter: FeedFilter): Promise<{ updated: number }> =>
   request<{ updated: number }>('/notifications/mark-all-seen', {
     method: 'POST',
-    query: { source_kind },
+    query: feedQuery(filter),
   });
 
 /* ----- Push (notifications push program W4/W5b) -------------------------
@@ -3976,7 +3721,7 @@ export interface AutodedupIteration {
 /* Keyset page, newest first: `next_after_id` is the last id of this page and is
  * null on the final one. `data` is null — and `store_ready` false — until
  * migration 528 is applied, so the page renders an empty state instead of
- * failing (the `new_dedup_candidates` posture). */
+ * failing. */
 export interface AutodedupIterationPage {
   store_ready: boolean;
   data: {

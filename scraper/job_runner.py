@@ -2,8 +2,8 @@
 
 `python -m scraper.job_runner run` is the service. Every `TICK_S` it ticks in two phases:
 
-* the **process phase** does no database I/O and sends no signal: it reaps exited leaders, waits for each group to
-  empty, and settles each run into an outcome and a due kind (`settle`);
+* the **process phase** does no database I/O and sends no signal: it reaps exited leaders, waits for each job's process
+  tree to empty, and settles each run into an outcome and a due kind (`settle`);
 * the **ledger phase** releases settled runs, renews leases, then (not stopping) registers the registry at boot,
   reaps lost runs, lists due jobs oldest first and claims them up to `MAX_CHILDREN`, beats and prunes.
 
@@ -67,13 +67,14 @@ MAX_CHILDREN = jobs.RUNNER_MAX_CONCURRENT
 HEARTBEAT_PREFIX = f"{job_lease.RUNNER}/"
 
 
-def settle(reason: Stop | None, code: int | None, *, stopping: bool, db_heavy: bool) -> tuple[str, str]:
+def settle(reason: Stop | None, code: int | None, *, stopping: bool, db_heavy: bool,
+           slot_after_timeout: bool = False) -> tuple[str, str]:
     """(outcome, due kind) of a finished run. The runner's own stop decides before the exit code: a timeout is a
     timeout whatever the child exited (0, 75 and 143 included)."""
     if code is None:
         outcome, due = "failed", "backoff"
     elif reason == "timeout":
-        outcome, due = "timeout", "retry"
+        outcome, due = "timeout", "slot" if slot_after_timeout else "retry"
     elif code == 0:
         outcome, due = "ok", "slot"
     elif code == MORE_REMAINS_EXIT:
@@ -151,7 +152,7 @@ class Running:
 
 @dataclass
 class Finished:
-    """Reaped, group empty, not yet released: kept in memory through a database outage."""
+    """Reaped, process tree empty, not yet released: kept in memory through a database outage."""
 
     lease: job_lease.Lease
     outcome: str
@@ -275,6 +276,7 @@ class Runner:
         assert run.exit is not None and run.reaped_at is not None
         stop_at = self.guard.stop_at
         outcome, due = settle(watch.reason, run.exit.code, db_heavy=run.job.db_heavy,
+                              slot_after_timeout=run.job.slot_after_timeout,
                               stopping=stop_at is not None and stop_at <= run.reaped_at)
         error = cause(run.job, watch.reason, run.exit.code, peak_mb=watch.peak_mb, stragglers=left)
         self.finished.append(Finished(run.lease, outcome, due, error, run.exit.code, watch.peak_mb,

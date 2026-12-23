@@ -668,10 +668,12 @@ _BOOTED_EPOCH: int = int(time.time())
 # the set the drain lane serves — the worker only drains portals it knows how
 # to build. `web` (pasted sites) goes FIRST: the drain lane takes sources one after
 # another with a budget each, so a paste waits only for the drain interval, never for
-# nine other portals' budgets (docs/design/new-property-from-link.md §3.2).
+# nine other portals' budgets (docs/design/new-property-from-link.md §3.2). `file` (uploaded
+# documents) goes LAST (spec #2491): a document's drain reads our own bucket, never a site, and
+# the probe skips it (`_probed`: its index is our own table).
 REALTIME_SOURCES: tuple[str, ...] = (
     "web", "bazos", "bezrealitky", "ceskereality", "idnes",
-    "maxima", "mmreality", "realitymix", "remax", "sreality",
+    "maxima", "mmreality", "realitymix", "remax", "sreality", "file",
 )
 
 # The class MAPPING lives in scraper.portal_factory, shared with the sreality
@@ -954,6 +956,12 @@ def _build_portal(source: str, config: PortalConfig) -> Any:
     return portal_factory.build_portal(source, config)
 
 
+def _probed(source: str) -> bool:
+    """False for a portal whose index is a table of ours (`index_is_ours`): only our own write adds
+    to it, and that write arms the queue itself, so a newest-first probe has nothing to find."""
+    return not getattr(portal_factory.build_portal_class(source), "index_is_ours", False)
+
+
 def _skip_for_proxy(source: str) -> bool:
     """True when the portal REQUIRES the residential proxy and the env is unset —
     a direct request would only burn a WAF 403.
@@ -1172,11 +1180,15 @@ def _probe_sync(disabled: set[str], stop_event: asyncio.Event) -> dict[str, Any]
             if source in disabled or _skip_for_proxy(source) or _skip_for_browser(source):
                 totals["skipped"] += 1
                 continue
-            attempted.append(source)
             try:
+                if not _probed(source):
+                    continue
+                attempted.append(source)
                 agg = _run_probe_sync(source)
             except Exception as exc:  # noqa: BLE001 - one portal must not end the pass
                 LOG.exception("PROBE lane source=%s failed", source)
+                if source not in attempted:
+                    attempted.append(source)
                 raised[source] = f"{type(exc).__name__}: {exc}"
                 totals["errors"] += 1
                 continue
@@ -2110,6 +2122,32 @@ def _autodedup_store_present(conn: Any) -> bool:
     return bool(rows and rows[0][0])
 
 
+# The adverts each feed gave the committed passes of the last 24 hours, one entry per pass,
+# held in this process: the store keeps no per-pass history, and which feed fills the claim
+# decides what a pass costs. A restart starts it again, so `feeds_24h_hours` is how much of the
+# day this process has watched (from its first autodedup tick, capped at 24). Blind spot: a
+# pass that commits and then raises (the reconcile) hands back no summary and is not counted.
+AUTODEDUP_FEED_WINDOW_S = 86_400.0
+_AUTODEDUP_FEED_LOG: list[tuple[float, dict[str, int]]] = []
+_AUTODEDUP_FEED_SINCE: list[float] = []
+
+
+def _autodedup_feeds_24h(feeds: dict[str, Any] | None, now: float) -> dict[str, Any]:
+    if not _AUTODEDUP_FEED_SINCE:
+        _AUTODEDUP_FEED_SINCE.append(now)
+    if feeds:
+        _AUTODEDUP_FEED_LOG.append((now, {str(k): int(v) for k, v in feeds.items()}))
+    while _AUTODEDUP_FEED_LOG and _AUTODEDUP_FEED_LOG[0][0] < now - AUTODEDUP_FEED_WINDOW_S:
+        _AUTODEDUP_FEED_LOG.pop(0)
+    total: dict[str, int] = {}
+    for _at, counted in _AUTODEDUP_FEED_LOG:
+        for feed, count in counted.items():
+            total[feed] = total.get(feed, 0) + count
+    watched = min(now - _AUTODEDUP_FEED_SINCE[0], AUTODEDUP_FEED_WINDOW_S)
+    return {"feeds_24h": total, "feeds_24h_passes": len(_AUTODEDUP_FEED_LOG),
+            "feeds_24h_hours": round(watched / 3600, 1)}
+
+
 def _autodedup_outcome(
     started: float,
     *,
@@ -2126,6 +2164,10 @@ def _autodedup_outcome(
         "ran": False, "claimed": 0, "scored": 0, "grouped": 0, "merged": 0, "skipped": 0,
         "errors": 0, "seconds": round(time.monotonic() - started, 1),
     }
+    # On every path, so a skipped or refused tick still shows the day's mix.
+    committed = (summary.get("feeds") if summary is not None and not summary.get("skipped")
+                 and not summary.get("aborted") else None)
+    last.update(_autodedup_feeds_24h(committed, time.monotonic()))
     if skipped is not None:
         last.update(skipped=1, reason=skipped)
     elif refused is not None:
@@ -2185,7 +2227,8 @@ def _autodedup_outcome(
             reconcile=str(reconciled.get("skipped") or reconciled.get("stopped") or "ran")
             [:AUTODEDUP_REASON_CHARS],
             # A pass that rolled back — past its deadline, or a pair set that would not fit
-            # even a one-listing claim: nothing written, and the next pass claims half.
+            # even a one-listing claim: the next pass claims half. A deadline's rollback keeps
+            # the rejects the pass decided (E997, `ledger_salvaged`); nothing else is written.
             errors=1 if aborted else 0,
             deadline_exceeded=aborted == "deadline",
             bound_by=(summary.get("claim_bound") or {}).get("bound_by"),
@@ -2193,6 +2236,7 @@ def _autodedup_outcome(
             # and whether the pass had room and doubled the rate instead of blending it.
             pass_budget_s=(summary.get("claim_bound") or {}).get("pass_budget_s"),
             rate_doubled=bool(summary.get("rate_doubled")),
+            ramp_hold=summary.get("ramp_hold"),
             # E948: the claim cap a death halves ({cap, reason, limit_mb}; a bigger container
             # resets it, E948b), and the lease of a dead predecessor of this container this
             # pass released (None: there was none).
@@ -2234,6 +2278,14 @@ def _autodedup_outcome(
             pairs_to_decide_by_attempt=counts.get("pairs_to_decide_by_attempt"),
             ledger_skipped=counts.get("ledger_skipped"),
             ledger_written=counts.get("ledger_written"),
+            # E997: the rejects a deadline-stopped pass ledgered after its rollback (None: no
+            # salvage ran), and why none were when the salvage failed.
+            ledger_salvaged=summary.get("ledger_salvaged"),
+            ledger_salvage_error=summary.get("ledger_salvage_error"),
+            # What each forward feed left WAITING in its window this pass (arrivals, changes,
+            # flips; bounded by the window, so a count that large means "at least"): the
+            # adverts refreshed in a pass are not the arrivals read.
+            waiting=summary.get("waiting"),
             # E960: the probe-key neighbourhood the last attempt re-retrieved from the store's
             # keys and guard rows, and the adverts whose facts the pass read, by why (claim,
             # order, digest, decided, cluster, rail), summed over every attempt.
