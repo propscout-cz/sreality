@@ -882,13 +882,14 @@ def check_filter_spec(spec: "WatchdogFilterSpec") -> None:
 def _commit_one(conn: "psycopg.Connection", sql: str, params: dict[str, Any]) -> int:
     """One producer statement in its own transaction under the bound, committed at once: the KEY
     SHARE locks its INSERT takes on the properties it dispatches last one statement, never a whole
-    step, so a merge (autodedup's 5 s lock_timeout) never waits on a producer. SET LOCAL, never a
+    step, so a merge (autodedup's 5 s lock_timeout) waits one statement of row locks at most. SET LOCAL, never a
     session SET: connect() is the transaction-mode pooler, where a session GUC leaks to others.
 
     The notification-events lock, SHARED, as its own statement before the INSERT (the protocol is
     toolkit.property_carriers'): the identity includes property_id, which a merge changes, so the
     INSERT's snapshot must come after any merge holding the lock has committed, and a merge that
-    comes second must wait for this commit and mark the twin it then sees."""
+    comes second waits for this commit and marks the twin it then sees; this statement reads for
+    longer than the merge's 5 s, so such a merge gives up and is retried next pass (#2776)."""
     with conn.transaction(), conn.cursor() as cur:
         cur.execute(f"SET LOCAL statement_timeout = '{PRODUCER_STATEMENT_TIMEOUT}'")
         cur.execute(NOTIFICATION_EVENTS_SHARED_LOCK_SQL)
