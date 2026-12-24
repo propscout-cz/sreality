@@ -85,7 +85,7 @@ Run counts are the 14 days to 2026-10-25; minutes are run wall-clock extrapolate
 | `tagging_bakeoff.yml` | dispatch | 0 | 0 | Keep: attended operator tool | The tagging encoder experiment in three stages: manifest (run and arm rows plus presigned URLs), embed (RunPod GPU pod writing per-arm vectors into de |
 | `test.yml` | pull_request/push | 971 | 12,819 | Keep: CI (required checks) | W5 adds the `frontend` job (absorbing two workflows), moves pytest to ubuntu-slim if the gate holds, and adds PR-only cancel-in-progress. Push-to-main |
 | `text_extraction_bakeoff.yml` | dispatch | 0 | 0 | Keep: attended operator tool | The field-capture W7 bake-off. It grades which model may write a prose-only fact, using a panel labelled for free by the structured portals' own field |
-| `verify_pipeline.yml` | 15 * * * * | 65 | 224 | Keep: the hourly canary, unchanged | Must outlive Railway and pg_cron, and its red run is the operator's e-mail. About 156 billed min/month. Not moved to ubuntu-slim: under $3/month is no |
+| `verify_pipeline.yml` | 15 * * * * | 65 | 224 | Keep: the hourly canary (its `migration_drift` check moved to the worker, #2727) | Must outlive Railway and pg_cron, and its red run is the operator's e-mail. About 156 billed min/month. Not moved to ubuntu-slim: under $3/month is no |
 | `web_index_walk.yml` | 17 */6 * * * | 11 | 10 | W2–W4 move: job-runner registry job | The 'walk' for the indexless web portal (sites pasted by the operator). It runs one nomination query through the indexless presence_candidates seam, w |
 
 Born after this audit, all kept (2026-11-26): `engine_light.yml` (CI: fails an engine-sensitive PR without the merge

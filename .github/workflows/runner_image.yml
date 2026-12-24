@@ -76,6 +76,13 @@ jobs:
       - name: Chromium runs through the browser helper in the finished image, with no network
         run: docker run --rm --network none worker-image python -m scripts.browser_image_check
 
+      # The health lane's migration_drift check reads the migrations/ folder beside the scripts/ it imports (#2727):
+      # a .dockerignore line or a lost COPY would leave it Not measured on every pass, so the finished image must
+      # hold the whole drift window where the check looks, imported the way the worker imports it.
+      - name: The drift check finds its migrations in the finished image, with no network
+        run: |
+          docker run --rm --network none worker-image python -c 'from scripts.checks.platform import _MIGRATIONS_DIR as d; from scripts.migration_objects import load_migrations; from scripts.verify_pipeline import THRESHOLDS; n = THRESHOLDS["migration_drift_window"]; got = load_migrations(d, newest=n); assert len(got) == n, (str(d), len(got)); print("DRIFT reads", n, "migrations in", d, "up to", got[-1].filename)'
+
       - name: Image size
         run: docker image ls worker-image
 

@@ -1337,7 +1337,7 @@ def test_a_function_only_drop_gives_nothing_to_probe(tmp_path: Path, monkeypatch
 @pytest.mark.parametrize("folder", ["missing", "empty"])
 def test_with_no_migration_files_the_check_is_not_measured_and_sends_nothing(
         folder: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    """The worker image ships no migrations/ folder: zero files probed is zero verified."""
+    """A host without the migrations/ folder (the worker image ships it since #2727): zero files probed is zero verified."""
     if folder == "empty":
         (tmp_path / "migrations").mkdir()
     monkeypatch.setattr(plat, "_MIGRATIONS_DIR", tmp_path / "migrations")
