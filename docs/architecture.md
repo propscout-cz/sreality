@@ -1721,7 +1721,7 @@ on 2026-12-01, and until then a file of that name would override the applied set
     the bound to `scraper/job_runner.py`, +30 s at most, since a deploy waits on it);
   - `BACKEND_WATCH`: every repo tree the Dockerfile COPYs (not `COPY --from=` a stage) plus `/Dockerfile` and
     `/.dockerignore`, pinned to the COPY lines by a census, so a move PR never forgets a tree; `.railway/` stays out;
-    `/migrations/**` is in since #2727 (the image COPYs it for the worker's drift check; the runner reads none), so once applied a migration-only merge redeploys the runner; the worker's window is its DEPLOYED commit's, so a worker build that fails hides a merged migration until a worker build succeeds (the failed deploy is the sign);
+    `/migrations/**` is in since #2727 (the image COPYs it for the worker's drift check; the runner reads none), so once applied a migration-only merge redeploys the runner; the worker's window is its DEPLOYED commit's, so a worker build that fails hides a merged migration until a worker build succeeds (the failed deploy is the sign). The window is also one-sided the other way: a migration that DROPS an object, applied before the worker image holding its file is live, makes the EARLIER file that created the object read Watch "Partly applied" until that deploy (Problem only if it drops every object of that file); the cell clears on the next pass after the rollout, so the operator expects one short Watch, not a fault (7 of the last ~250 migrations would have shown it, none a Problem; migration 787, a column drop, will);
   - variables `EXTRAS`, `HF_HUB_OFFLINE: "1"` (no runtime download), `SUPABASE_DB_URL: sreality.env.SUPABASE_DB_URL`,
     `SUPABASE_DB_SESSION_URL` likewise (#2604: `ruian_buildings` refuses the transaction pooler), the R2 set, by reference (#2032: `R2_ACCOUNT_ID`, `R2_ACCESS_KEY_ID`, `R2_SECRET_ACCESS_KEY`, `R2_BUCKET_NAME`,
     each `sreality.env.<NAME>`) and `SCRAPER_PROXY_URL` (#2030: a proxied portal's walk; `tests/scraper/test_proxy_wiring.py`
@@ -3490,7 +3490,7 @@ renumber.** Navigate by area:
     `delisting` with the `coverage` gauge since wave 4, the engine alarm `dedup` since Health
     dashboard sprint wave 5, the `parsing` alarm with the `data_quality`, `location_town_coverage`
     and `text_extraction` gauges since wave 6, and `migration_drift` since #2727 (the image ships
-    `migrations/`, so a migration-only merge also redeploys the job runner), measured by the worker's health lane
+    `migrations/`, so once the operator's wizard apply adds it to the job runner's watch list a migration-only merge also redeploys the job runner), measured by the worker's health lane
     (`run_due` on a 60 s tick, a pass capped at 500 s, in which a gauge whose budget no longer fits
     waits for the next pass); `github-actions` — the URL probe, which stays there for good (it needs
     an address other than the scrapers'), measured by the hourly canary's `run_due`; `pg_cron` — the watcher's one

@@ -150,9 +150,9 @@ instead of the 29 h it took on 2026-08-25 (see the `database` skill). It cannot 
 merged-but-unapplied migration that only redefines existing objects (the migration-438 class,
 issue #1855). Hourly (cadence 3,600 s since wave 3, 21,600 s before), on the worker since #2727: it reads the
 `migrations/` folder beside `scripts/`, which the image ships since then (after every RUN, so a migration-only change
-invalidates one cached layer; the merge redeploys the job runner too, whose watch list names every tree copied; the
+invalidates one cached layer; once the operator's wizard apply adds the folder to the job runner's watch list, which names every tree copied, such a merge redeploys the job runner too; the
 `CI: runner image` check proves the finished worker image holds the window). A run that finds no files is `unknown`
-with `details.skipped` "no migration files on this host", never `ok`. Since wave 3 it lives in `scripts/checks/platform.py`, and its probe SQL
+with `details.skipped` "no migration files on this host", never `ok`. The worker reads its DEPLOYED commit's files: a migration that DROPS an object, applied before the worker image holding its file is live, makes the EARLIER file that created the object read Watch "Partly applied" until that deploy (Problem only if it drops every object of that file); the cell clears on the next pass after the rollout, so the operator expects one short Watch, not a fault (7 of the last ~250 migrations would have shown it, none a Problem; migration 787, a column drop, will). Since wave 3 it lives in `scripts/checks/platform.py`, and its probe SQL
 (`MIGRATION_OBJECT_PROBE_SQL`, `SAFE_IDENT`) in `scripts/migration_objects.py`, shared with
 `scripts/apply_migration_receipt.py`. Since Health dashboard sprint wave 6 it emits a cell per migration file
 in its window (the newest 25), named by its filename: OK applied, Problem when the file's objects are wholly
