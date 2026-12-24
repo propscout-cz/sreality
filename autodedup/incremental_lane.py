@@ -161,6 +161,7 @@ from autodedup.incremental_sql import (
     RT_FRESH_SCOPE_IDS_SQL,
     RT_FRESH_SCOPE_SCAN_SQL,
     RT_ENGINE_WRITE_SQL,
+    RT_FP_CUT_SQL,
     RT_FP_DD_SQL,
     RT_FP_READ_SQL,
     RT_FP_UPSERT_SQL,
@@ -861,6 +862,18 @@ class SqlStore:
         self._touched.add(int(listing_id))
         self._fp[int(listing_id)] = row
 
+    def put_cuts(self, ids: Sequence[int], cut: str) -> None:
+        stale = sorted(int(i) for i in ids
+                       if (self._fp.get(int(i)) is None or self._fp[int(i)].cut != cut))
+        if not stale:
+            return
+        self._barrier()
+        self._run(RT_FP_CUT_SQL, {"generation": self.generation, "ids": stale, "cut": cut})
+        for listing_id in stale:
+            row = self._fp.get(listing_id)
+            if row is not None:
+                self._fp[listing_id] = replace(row, cut=cut)
+
     def put_decision_digests(self, dds: Mapping[int, str]) -> None:
         ids = sorted(int(i) for i in dds)
         if not ids:
@@ -921,6 +934,7 @@ class SqlStore:
                 float(row[14]) if row[14] is not None else None,
                 str(row[15] or ""),
                 row[18],
+                cut=row[19],
             ) for row in self._query(RT_FP_READ_SQL,
                                      {"generation": self.generation, "ids": missing})}
             for listing_id in missing:
@@ -3779,8 +3793,8 @@ def run_incremental(conn_factory: Callable[[], Any], *,
     try:
         present = _rows(conn, RT_STORE_PRESENT_SQL)
         if not present or not present[0][0]:
-            raise SystemExit("autodedup realtime store absent — migration 539, 596, 604, 616 or "
-                             "769 not applied")
+            raise SystemExit("autodedup realtime store absent — migration 539, 596, 604, 616, "
+                             "769 or 784 not applied")
         if not _rows(conn, RT_CALIBRATION_PRESENT_SQL, {"generation": generation}):
             return {"skipped": "unseeded",
                     "reason": (f"generation {generation!r} has no calibration — seed it with "
@@ -4481,8 +4495,8 @@ def run_rt_seed(
     try:
         present = _rows(conn, RT_STORE_PRESENT_SQL)
         if not present or not present[0][0]:
-            raise SystemExit("autodedup realtime store absent — migration 539, 596, 604, 616 or "
-                             "769 not applied")
+            raise SystemExit("autodedup realtime store absent — migration 539, 596, 604, 616, "
+                             "769 or 784 not applied")
         existing = _rows(conn, RT_CALIBRATION_PRESENT_SQL, {"generation": generation})
         control = lane_settings(conn, [scope_setting_key(generation),
                                        seed_version_key(generation)])
