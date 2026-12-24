@@ -690,6 +690,33 @@ def _registry(declared: set[str], registered: list[str], *, up: _dt.timedelta | 
     return plat._registry_cell(conn, T, _NOW, declared=declared), conn
 
 
+def _registry_under(*limits: float) -> dict[str, Any]:
+    conn = _Conn({
+        plat._REGISTERED_SQL: [("x",)],
+        plat._HEARTBEAT_SQL: [(_ago(seconds=20), _NOW - _dt.timedelta(hours=2), {})],
+        plat._REPLICA_LIMITS_SQL: [(f"job-runner/{i}", limit) for i, limit in enumerate(limits)],
+    })
+    return plat._registry_cell(conn, T, _NOW, declared={"x"})
+
+
+def test_a_live_replica_under_less_memory_than_the_jobs_are_sized_for_is_a_watch(monkeypatch: pytest.MonkeyPatch) -> None:
+    """#2782: the census proves a fit against jobs.REPLICA_MEMORY_MB, so a replica Railway gives less must say so."""
+    monkeypatch.setattr(plat, "_REPLICA_MEMORY_MB", 11444)
+    cell = _registry_under(11444.1, 7629.4)
+    assert cell["status"] == "warn" and cell["value"] == 0
+    assert cell["message"].startswith("1 of 2 live replicas run under 7,629 MiB, below the 11,444 MiB the jobs are")
+    assert cell["facts"]["replica_memory_limit_mb"] == {"job-runner/0": 11444.1, "job-runner/1": 7629.4}
+    assert cell["facts"]["declared_replica_memory_mb"] == 11444
+
+
+@pytest.mark.parametrize("limits", [(11444.1, 11444.1), (22888.0,), ()])
+def test_replicas_at_or_above_the_declared_memory_or_none_live_say_nothing(
+        limits: tuple[float, ...], monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(plat, "_REPLICA_MEMORY_MB", 11444)
+    cell = _registry_under(*limits)
+    assert cell["status"] == "ok" and cell["message"] == "1 jobs declared on the job runner, all registered"
+
+
 def _held_registry(*missing: str) -> list[dict[str, Any]]:
     return [{"subject": "job-runner/registry", "status": "ok", "facts": {"missing": list(missing)}}]
 
@@ -703,7 +730,7 @@ def test_a_declared_job_with_no_row_past_the_grace_is_a_problem_once_the_previou
         "Railway's job-runner deployments")
     assert cell["facts"] | {"conditions": None} == {
         "declared": ["x"], "registered": [], "missing": ["x"], "undeclared": [], "worker_up_s": 7200.0,
-        "conditions": None}
+        "replica_memory_limit_mb": {}, "declared_replica_memory_mb": plat._REPLICA_MEMORY_MB, "conditions": None}
     assert [params for sql, params, _ in conn.sent if sql == plat._REGISTERED_SQL] == [{"runner": "job-runner"}]
     # Read once, it is Watch: in a deploy overlap the one heartbeat row can be the predecessor's, booted long ago.
     once, _ = _registry({"x"}, [], previous=_held_registry())

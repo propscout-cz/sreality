@@ -1269,6 +1269,18 @@ def test_the_boot_line_and_identity_carry_the_replica_limits(tmp_path: Path, mon
     [runner] = served
     assert {k: runner.identity[k] for k in ("memory_limit_mb", "cpus")} == {"memory_limit_mb": 7629.4, "cpus": 4}
     assert {"version", "holder"} <= set(runner.identity), "the beat's details carry the identity whole"
+    assert [r.getMessage() for r in caplog.records if r.levelname == "WARNING"] == [], "7629.4 is not below 7629"
+
+
+@pytest.mark.parametrize(("limit", "said"), [(7629.4, True), (11444.1, False), (11444.0, False), (None, False)])
+def test_a_limit_below_the_declared_replica_is_named_at_boot(limit: float | None, said: bool,
+                                                           monkeypatch: pytest.MonkeyPatch) -> None:
+    """#2782: equal, above, or no cgroup limit (a local run) says nothing."""
+    monkeypatch.setattr(job_runner.jobs, "REPLICA_MEMORY_MB", 11444)
+    short = job_runner.memory_shortfall(limit)
+    assert (short is not None) is said
+    if said:
+        assert short.startswith("memory_limit_mb=7629.4 is below jobs.REPLICA_MEMORY_MB=11444: ")
 
 
 def test_the_pg_ledger_stamps_its_deployment_on_every_beat(monkeypatch: pytest.MonkeyPatch) -> None:

@@ -27,7 +27,7 @@ from typing import Any
 from psycopg import errors as _pg_errors
 
 from autodedup.incremental_lane import LEASE_LOST as _LEASE_LOST, STOPPING as _STOPPING
-from scraper.jobs import RUNNER as _RUNNER, runner_jobs as _runner_jobs
+from scraper.jobs import REPLICA_MEMORY_MB as _REPLICA_MEMORY_MB, RUNNER as _RUNNER, runner_jobs as _runner_jobs
 from scripts.checks.clock import fetchall, fetchone
 from scripts.checks.common import (
     BEAT_FRESH_S as _BEAT_FRESH_S,
@@ -534,6 +534,13 @@ select job_name from scheduled_jobs
  where runner = %(runner)s and registry_at is not null and retired_at is null
  order by job_name
 """
+# Each live replica's cgroup limit, as its beats carry it (scraper/job_runner.serve); a replica gone over five minutes
+# is a past deployment's row, not a reading.
+_REPLICA_LIMITS_SQL = """
+select worker, (details ->> 'memory_limit_mb')::float8 from worker_heartbeats
+ where worker like %(prefix)s and beat_at > now() - interval '5 minutes' and details ->> 'memory_limit_mb' is not null
+ order by worker
+"""
 _REGISTRY = "job-runner/registry"
 
 
@@ -568,6 +575,14 @@ def _registry_cell(conn: Any, thresholds: dict[str, Any], now: _dt.datetime,
                                        "can be a deploy overlap's, whose heartbeat is the predecessor's)"))
     if undeclared and settled:
         conditions.append(("warn", f"registered by a runner on other code than this worker's: {', '.join(undeclared)}"))
+    limits = {row[0]: float(row[1]) for row in fetchall(conn, _REPLICA_LIMITS_SQL, {"prefix": f"{_RUNNER}/%"})}
+    short = {worker: limit for worker, limit in limits.items() if limit < _REPLICA_MEMORY_MB}
+    facts |= {"replica_memory_limit_mb": limits, "declared_replica_memory_mb": _REPLICA_MEMORY_MB}
+    if short:
+        conditions.append(("warn", f"{len(short)} of {len(limits)} live replicas run under {min(short.values()):,.0f} "
+                                   f"MiB, below the {_REPLICA_MEMORY_MB:,} MiB the jobs are sized for "
+                                   "(jobs.REPLICA_MEMORY_MB): Railway's limit is not the file's; run the wizard's "
+                                   "drift check"))
     if not settled and (missing or undeclared):
         ok = f"waiting for the runner's deploy (worker up {_ago(up)})"
     elif names:
