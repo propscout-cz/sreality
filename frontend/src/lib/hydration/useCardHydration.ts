@@ -22,7 +22,6 @@ import { type TaggedImageUrl } from '@/lib/imageTags';
 import { imageSrc } from '@/lib/imageUrl';
 import {
   fetchImagesForListingIds,
-  fetchListingCovers,
   fetchListingFloors,
   fetchPropertySourcesByPropertyIds,
   type ListingFloor,
@@ -37,45 +36,14 @@ import { hydrationKeys, sortedIds, type BrokerSubject } from './keys';
  * actively dragged from re-fetching them at all. */
 const DECORATION_STALE_MS = 5 * 60_000;
 
-export type CoverByListingId = ReadonlyMap<number, string>;
 export type BrokerByListingId = ReadonlyMap<number, ListingBroker>;
 export type BrokersByPropertyId = ReadonlyMap<number, PropertyBrokers>;
-/* Raw rows, not URLs — deliberately lossless where `covers` is not. The
+/* Raw rows, not URLs — deliberately lossless. The
  * comparables modal calls imageSrc itself and its map preview wants the same
  * rows, so narrowing here would just push a second shape onto every consumer.
  * `taggedImageUrls` below is the Browse-card projection. */
 export type PhotosByListingId = ReadonlyMap<number, ImagePublic[]>;
 export type FloorsByListingId = ReadonlyMap<number, ListingFloor>;
-
-/* One cover image per listing, from listing_cover_public (W4) — a server-side
- * DISTINCT ON that returns exactly one row per listing instead of every
- * photo for the client to discard down to one. The board shows a single 48px
- * thumbnail per card, so the row count now equals what actually renders.
- * Only the pipeline board renders covers, so they take the phone-size copy. */
-export function useListingCovers(listingIds: readonly number[]): {
-  covers: CoverByListingId;
-  isPending: boolean;
-} {
-  const ids = useMemo(() => sortedIds(listingIds), [listingIds]);
-  const q = useQuery({
-    queryKey: hydrationKeys.covers(ids),
-    queryFn: async ({ signal }) => {
-      const byListing = await fetchListingCovers(ids, { signal });
-      const out = new Map<number, string>();
-      for (const [listingId, image] of byListing) {
-        out.set(listingId, imageSrc(image, { w: 1080 }));
-      }
-      return out as CoverByListingId;
-    },
-    enabled: ids.length > 0,
-    placeholderData: keepPreviousData,
-    staleTime: DECORATION_STALE_MS,
-  });
-  return {
-    covers: q.data ?? EMPTY_COVERS,
-    isPending: ids.length > 0 && q.data === undefined,
-  };
-}
 
 /* The broker behind each ad, contact included (migration 419), in ONE round trip:
  * the property page's broker list and every advert row read this one map. No
@@ -135,7 +103,7 @@ export function usePropertyBrokers(subjects: readonly BrokerSubject[]): {
 }
 
 /* SEVERAL photos per listing — the Browse card carousel and the comparables
- * modal, as distinct from useListingCovers' one-thumbnail-per-card (W4).
+ * modal.
  *
  * W7a. This is the read Browse used to make INSIDE `fetchListingsForCards`'
  * queryFn: 24 cards' photos were awaited before a single card could paint, and
@@ -275,7 +243,6 @@ export function taggedImageUrls(
   }));
 }
 
-const EMPTY_COVERS: CoverByListingId = new Map();
 const EMPTY_BROKERS: BrokerByListingId = new Map();
 const EMPTY_PROPERTY_BROKERS: BrokersByPropertyId = new Map();
 const EMPTY_PHOTOS: PhotosByListingId = new Map();

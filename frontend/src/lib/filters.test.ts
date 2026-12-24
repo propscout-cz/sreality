@@ -816,6 +816,11 @@ describe('filtersToWatchdogSpec', () => {
     expect(unsupported).toContain('collections');
   });
 
+  it('keeps a fraction of a garden bound in the link', () => {
+    const f = fromSearchParams(toSearchParams({ ...DEFAULT_FILTERS, gardenAreaMin: 52.5, gardenAreaMax: 800.5 }));
+    expect([f.gardenAreaMin, f.gardenAreaMax]).toEqual([52.5, 800.5]);
+  });
+
   it('carries building material and garden bounds (lost by merge f2d7b359)', () => {
     const { spec, unsupported } = filtersToWatchdogSpec({
       ...DEFAULT_FILTERS,

@@ -165,6 +165,14 @@ account's iPhones (the installed PWA). Channels: the in-app feed, iPhone push, e
       sign-out, a replaced subscription, a failed registration), and the switch's off holds per account
       (`sreality.push.off`); one subscribe path, overlapping re-syncs share one run; the Notifications page is its own
       chunk (first-visit JS 327,566 B). Owed: the on-device proof, now from the feed row.
+- [x] **Feed filters (this PR, 2026-12-21; operator rulings the same day)** — the feed filters by watchdog, collection
+      and event kind on both frames: ONE filter (`api/notifications.FeedFilter`) read by the list and by mark-all-seen, so
+      "Mark read" marks what is shown (ruled); From and Type are the app's `FilterMenu` (moved out of `pipeline/`, a
+      bottom sheet in the phone frame), the filter lives in the URL (`lib/feedFilter`), and the watchdog list and a
+      monitored collection link to their own alerts (ruled). Deleted: offset paging, the feed total and its count query,
+      `seen=seen`, the SPA's ignored `change_kind` parameter. No migration. First-visit JS 329,371 B (budget 330,000).
+      Review follow-up (same day): the phone collection page links to its alerts too (⋯), a lit menu is ink on inset in
+      the phone frame, Shared and a Type never stand together, every own collection is offered, one "Mark all read".
 - [x] **The publication gate (this PR; migrations 668 + 669; operator rulings 2026-10-23 Q1–Q6; closes F13)** — a
       property is shown (Browse, the map, Stats) and told (the watchdog) only once published: `properties.settled_at`,
       stamped by the maintenance pass when its first photo is stored (or it has none) and the engine is done with its
@@ -212,6 +220,22 @@ account's iPhones (the installed PWA). Channels: the in-app feed, iPhone push, e
 - [ ] **Next:** W2b merges after the 48 h overlap (migration 655 first) · W6 after W2b (backup, then your
       "yes, apply it") · the on-device proof of W5 (your iPhone, a second account; after the VAPID key).
 
+#### One notification per market event (approved 2026-12-21)
+
+North star: one market event on one property is one notification per account; who caught it (a watchdog, a watched
+collection) is provenance listed on it, never part of its identity. Replaces the 2026-11-25 ruling "two watchdogs on
+one property = two alerts".
+- [x] **Wave 1 (migrations 785, 786; #2760, live 2026-12-22)**: `notification_dispatch_triggers`; every producer statement ends in one
+      tail that writes the event once and adds each source as a trigger; a New match's `event_ref` is its pass's second;
+      the merge carrier folds on the five-column identity and moves a repeat's triggers; 786 folds the past doubles and
+      builds `notification_dispatches_event_uq`. The feed's rules read triggers too (filters, the per-watchdog
+      count, REACHABLE: caught by a source that is not a retired watchdog), the feed row carries `triggers` in place
+      of the four source fields and the grey line lists them; the event row names no source, so it outlives the
+      first collection or watchdog that caught it.
+- [ ] **Wave 2 (the producers name 786's index: #2775), then destructive (migration 787, after gate #2759, due
+      2026-12-29; the operator's OK + a backup)**: drop
+      653's index and `notification_dispatches.subscription_id` / `collection_id` / `source_kind`.
+
 ### Phase U-NEW-PROPERTY: a property from a pasted ad link (in progress, 2026-10-20)
 
 Spec `docs/design/new-property-from-link.md` (PR #1913, approved 2026-10-20, six rulings in). North star: a
@@ -233,6 +257,31 @@ we do not crawl are the tenth portal `web`.
       `'on_demand'` arm of `portalPosture.ts`, the `# parser-only portal` arm in `api/routes/admin.py`, and the fake
       `'parser'` remax row in `tests/api/test_admin_portals.py`. Drop the kind (`portals.kind` itself stays, design
       §6), or keep the admin arm and rename its test case to "a portal with no baked default".
+### Phase U-FILE-PROPERTY: a property from a file (spec #2491, in progress 2026-11-17)
+
+North star: a document is an ordinary ad — the eleventh portal `file`, keyed on the file's sha256, its index the
+`documents` table, read by the one text grammar (W1a #2540), photos included (ruling 1 amended).
+- [ ] **W2 `feature/file-portal-2542`** (#2542, migration 782) — `scraper/file_{client,parser,main}.py`, the registry
+      rows, `POST /listings/ingest/file`, `GET /documents/{sha}`, `POST /documents/{sha}/end`; the walk on the job
+      runner, the probe skipping it (`index_is_ours`). Applies from the branch right before the merge, with the
+      coordinator's light.
+- [ ] **W3 `feature/file-dialog-2543`** (#2543, stacked on W2, no migration) — Nová nemovitost takes a dropped or
+      picked PDF (the link flow's steps, plus "Nahrávám soubor…" / "Čtu soubor…" and both refusals); the phone Odkaz
+      tab has an admin file pick; the property page names the PDF beside its "Soubor" chip (`lib/documents`);
+      `advertLink` opens `/dokument/:sha`, which fetches the PDF with the JWT; an admin ends a live file ad with
+      "Inzerát skončil" (one call, closes in a day or two). Every new piece is lazy-loaded.
+- [ ] **W5 `feature/pipeline-tip-2722`** (#2722, migration 783, stacked on W3): a tip, a private board card for a
+      property that has no ad yet (operator ruling 2026-12-02). "Nová nemovitost" gains a third way in, "Přidat tip".
+      Any signed-in user may create tips, up to 2,000 per account for life (a 409 past that). The link and the PDF stay
+      admin-only, so for anyone else the dialog opens on the tip form alone. Only the type is required; deal,
+      price, broker (search or typed), place (suggest or typed) and a note are optional. One route births the ad-less property (`birth_tip_property()`, rule 15's second birth path), writes
+      the tip and adds the card, all in one transaction. The card reads "Tip" and its label opens the tip to edit or
+      delete it. Nothing serves the property and no Health cell counts it; a merge with the ad's property keeps the
+      tip and the card. The board's Sdílení block moved to a lazy chunk to make room in the first visit.
+      Apply migration 783 just before the merge: between the apply and the deploy, Health's curation-sync trigger
+      cell expects 14 and reads 15.
+- [ ] **Next:** W4 #2544 (the building-attachments deletion) · gate #2545 · `file`'s census bless after its first
+      week #2546.
 ### Phase U-MERGE-LETTERS: merge mode as one statement of letters (live 2026-10-21 06:10Z, PR #1926 = 3e6a904d)
 - **Done (PR #1926, no migration):** Browse's merge mode marks cards with letters — a letter key marks the focused
   card (the pointer focuses the card it is over; Tab / Shift+Tab move card to card; ← → page the photos),

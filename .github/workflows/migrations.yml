@@ -291,7 +291,7 @@ jobs:
         run: pytest tests/test_collection_shares_live.py -q
 
       # Pipeline sharing (migration 641) lets a recipient ACT AS the owner through one identity
-      # function: a read share reaches the board's three tables on GET only, an edit share all eleven
+      # function: a read share reaches the board's tables on GET only, an edit share all twelve
       # curation tables with each write stamped once in delegated_edits, and a header naming an owner
       # who shared nothing reads nothing. Only the replayed policies under `authenticated` can show it.
       - name: A pipeline share acts as the owner on curation, and only as far as its mode (migration 641)
@@ -308,6 +308,16 @@ jobs:
           TEST_DATABASE_URL: postgresql://postgres:postgres@localhost:5432/postgres
           DB_RAILS_REQUIRED: "1"
         run: pytest tests/test_pipeline_stage_role_live.py -q
+
+      # A tip (migration 783, #2722): the route births a property with no ad, writes the tip and adds
+      # the card in one transaction; the birth refuses any login but the tenant pool's, so these log in
+      # as it. The tip stays on its own board, the property is never served or counted by Health, and a
+      # merge carries the tip and the card to the ad's property.
+      - name: A tip is a private card on a property with no ad, never served (migration 783)
+        env:
+          TEST_DATABASE_URL: postgresql://postgres:postgres@localhost:5432/postgres
+          DB_RAILS_REQUIRED: "1"
+        run: pytest tests/test_783_property_tips_live.py -q
 
       # The curation clock (migration 696) moves only at COMMIT, through twelve deferred constraint triggers: only a
       # real schema committing as each writer (a tenant, a delegate, the service role, a cascade, a signup) shows one
@@ -894,6 +904,15 @@ jobs:
           DB_RAILS_REQUIRED: "1"
         run: pytest tests/test_rt_rescore_live.py -q
 
+      # E1007, EXECUTED: the sliced read of a neighbourhood's stored pairs returns every pair
+      # touching the listings asked for exactly once, at any slice size.
+      - name: The stored pairs of a neighbourhood are read once each in slices (E1007)
+        timeout-minutes: 5
+        env:
+          TEST_DATABASE_URL: postgresql://postgres:postgres@localhost:5432/postgres
+          DB_RAILS_REQUIRED: "1"
+        run: pytest tests/test_rt_pairs_touching_live.py -q
+
       # The Judge page (migration 576), EXECUTED: which pairs its population holds (every judged
       # pair, oss excluded, and every sealed sample pair), each pair's headline, what each of the
       # four reasons picks and where the cap of 100 cuts, and that the cursor pages the one
@@ -947,6 +966,16 @@ jobs:
           TEST_DATABASE_URL: postgresql://postgres:postgres@localhost:5432/postgres
           DB_RAILS_REQUIRED: "1"
         run: pytest tests/test_735_watchdog_notify_kinds_live.py -q
+
+      # Migrations 785, 786: one market event on one property is one notification per account -- a price step a
+      # watchdog and two collections catch is one event with three triggers, two watchdogs of one pass tell one
+      # New match, and 786's marking folds the doubles written before it.
+      - name: One notification per market event
+        timeout-minutes: 5
+        env:
+          TEST_DATABASE_URL: postgresql://postgres:postgres@localhost:5432/postgres
+          DB_RAILS_REQUIRED: "1"
+        run: pytest tests/test_785_one_event_per_market_event_live.py -q
 
       # The broker book (migration 692): one row per (property, canonical broker), kept by the
       # property maintenance pass on every path that changes one -- a delist, a revival, a merge and

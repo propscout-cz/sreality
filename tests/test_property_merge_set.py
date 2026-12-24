@@ -392,12 +392,12 @@ def test_a_merge_takes_the_notification_events_lock_before_any_row_lock():
 
 
 def _alerted() -> _Ledger:
-    """3 survives 7. Account A's collection 5 alerted 'new' on both (one identity but the
-    property), a price drop on 7, and 'inactive' on each at its own epoch; account B's
-    collection 6 'new' on 7 only; a watchdog 'new' on each, different subscriptions."""
+    """3 survives 7. Account A was told a 'new' on both (one identity but the property: who
+    caught it is no part of it), a price drop on 7, and 'inactive' on each at its own epoch;
+    account B a 'new' on 7 only; and A a 'new' on each from two other passes."""
     a, b = "acc-a", "acc-b"
-    cm = {"account_id": a, "source_kind": "collection_monitor", "collection_id": 5}
-    wd = {"account_id": a, "source_kind": "watchdog", "change_kind": "new"}
+    cm = {"account_id": a}
+    wd = {"account_id": a, "change_kind": "new"}
     return _Ledger(
         {1: 3, 2: 7},
         dispatches={
@@ -406,10 +406,9 @@ def _alerted() -> _Ledger:
             "r-drop": {"property_id": 7, **cm, "change_kind": "price_drop", "event_ref": "99"},
             "s-gone": {"property_id": 3, **cm, "change_kind": "inactive", "event_ref": "1760000500"},
             "r-gone": {"property_id": 7, **cm, "change_kind": "inactive", "event_ref": "1760000100"},
-            "b-new": {"property_id": 7, "account_id": b, "source_kind": "collection_monitor",
-                      "collection_id": 6, "change_kind": "new"},
-            "s-sub": {"property_id": 3, **wd, "subscription_id": "sub-1"},
-            "r-sub": {"property_id": 7, **wd, "subscription_id": "sub-2"},
+            "b-new": {"property_id": 7, "account_id": b, "change_kind": "new"},
+            "s-sub": {"property_id": 3, **wd, "event_ref": "pass-1"},
+            "r-sub": {"property_id": 7, **wd, "event_ref": "pass-2"},
         },
     )
 
@@ -418,7 +417,7 @@ def test_a_merge_marks_the_alert_the_survivor_holds_and_deletes_none(monkeypatch
     """F6, F13, F21: every alert of 7 moves to 3 in ONE statement and none is deleted. Only an
     exact twin, the survivor's row of the same identity, is marked its duplicate; another
     epoch's 'inactive' (which the old collapse deleted as a 'twin'), another account's or
-    another watchdog's alert moves as itself."""
+    another pass's alert moves as itself. A repeat's triggers then join the row it repeats."""
     keep_real(monkeypatch, carriers.Dispatches())
     db = _alerted()
     _merge(db, [3, 7], source="operator", decided_by=OP)
@@ -426,8 +425,8 @@ def test_a_merge_marks_the_alert_the_survivor_holds_and_deletes_none(monkeypatch
         "s-new": (3, None), "r-new": (3, "s-new"), "r-drop": (3, None), "s-gone": (3, None),
         "r-gone": (3, None), "b-new": (3, None), "s-sub": (3, None), "r-sub": (3, None)}
     statements = [s for s, _p in db.log if "notification_dispatches" in s]
-    assert statements == [" ".join(carriers.Dispatches.REPOINT_SQL.split())]
-    assert db.sql("UPDATE notification_dispatches r") == [{"retired": 7, "survivor": 3}]
+    assert statements == [" ".join(s.split()) for s in carriers.Dispatches.sql[1:]]
+    assert db.sql("UPDATE notification_dispatches r SET property_id") == [{"retired": 7, "survivor": 3}]
     assert not db.sql("DELETE FROM notification_dispatches")
 
 
@@ -439,8 +438,7 @@ def test_a_second_new_after_two_fresh_properties_merge_is_closed():
     survivor (still under a day old) conflicts on it instead of telling it again."""
     from api.notifications import EVENT_IDENTITY
 
-    wd = {"account_id": "acc-a", "source_kind": "watchdog", "subscription_id": "sub-1",
-          "change_kind": "new"}
+    wd = {"account_id": "acc-a", "change_kind": "new"}
     both = _Ledger({1: 3, 2: 7}, dispatches={"s": {"property_id": 3, **wd},
                                              "r": {"property_id": 7, **wd}})
     with pytest.MonkeyPatch.context() as mp:
@@ -452,8 +450,7 @@ def test_a_second_new_after_two_fresh_properties_merge_is_closed():
         (3, None), (3, "s")]
     [held] = retired_only.dispatches.values()
     assert (held["property_id"], held["duplicate_of"]) == (3, None)
-    survivor_new = {"account_id": "acc-a", "source_kind": "watchdog", "subscription_id": "sub-1",
-                    "collection_id": None, "change_kind": "new", "property_id": 3,
+    survivor_new = {"account_id": "acc-a", "change_kind": "new", "property_id": 3,
                     "event_ref": None, "actor_account_id": None}
     assert {c: held[c] for c in EVENT_IDENTITY} == survivor_new
 
@@ -462,8 +459,7 @@ def test_a_set_marks_against_what_an_earlier_step_moved(monkeypatch):
     """Each retired property is its own step, so 9's alert finds the twin 7's step just put on
     the survivor (3 held none), and the earlier step's row is the one that stands."""
     keep_real(monkeypatch, carriers.Dispatches())
-    cm = {"account_id": "acc-a", "source_kind": "collection_monitor", "collection_id": 5,
-          "change_kind": "new"}
+    cm = {"account_id": "acc-a", "change_kind": "new"}
     db = _Ledger({1: 3, 2: 7, 4: 9}, dispatches={"r7": {"property_id": 7, **cm},
                                                  "r9": {"property_id": 9, **cm}})
     _merge(db, [3, 7, 9], source="operator", decided_by=OP)

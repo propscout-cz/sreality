@@ -122,8 +122,16 @@ with `tabular-nums` on EVERY number.
   it sits in an InfoHint. Every estimate
   figure's card frame is ONE `estimation/EstimateCard.tsx`: plain rule = an outside authority, copper wash = ours,
   dashed = absent.
-- **Comparables table** (the Valuo card): the first column is the comparable's first photo (fixed ~72×54 box, lazy;
-  a broken image is a dashed empty box) opening the app's existing gallery; numbers mono tabular; a realised sale
+- **Row photo** (`components/RowPhoto.tsx`; operator ask 2026-12-21): a property in a LIST ROW draws its photo
+  through this one frame, never a thumbnail of the page's own. 4:3; it pages through every photo of the ad in place
+  (chevrons and the counter on the row's hover, ← → from the row); three steps, each double the last (72 / 144 /
+  288 px), behind the one `RowPhotoSizeToggle`, each list remembering its own. Where the photo opens something (the sold-sale dialog, Valuo's gallery) it is
+  `RowPhotoButton`: one button under the chevrons. The deal board draws it in its own card geometry (its three card
+  sizes stay its own switch). Adopted: Notifications, the deal board, registered sales, Valuo's comparables. On the phone a row's photo is
+  `phone/RowPhotoStrip` (the feed card's swipe strip in the row's box; no switch): the pipeline, viewings and
+  Notifications rows. No list reads a single cover any more.
+- **Comparables table** (the Valuo card): the first column is the comparable's photos in the row photo (above; Valuo's small
+  copy at the small step; a broken or missing image is a dashed box) opening the app's existing gallery; numbers mono tabular; a realised sale
   price is tagged "prodáno"; the table scrolls inside its own box at narrow widths, never the page. While our
   recalculation is offered (`lib/valuo.ts` `recalcBase`) a tick sits before each photo and the copper "Náš přepočet" card
   above the table keeps ONE height in every state (a sentence, a figure, a figure with its band), so the rows never
@@ -149,7 +157,7 @@ with `tabular-nums` on EVERY number.
   - `sticky` pins the strip under the Shell bar (`top-14`, `z-20`: above the cards' z-10 controls, below the bar's
     z-30); a scroll target under it uses `scroll-mt-28` (bar 57px + strip 44px + air).
   - Out of scope: the phone pipeline's stage strip, and the view switches (`MapViewToggle`, `SizeToggle`,
-    Notifications' pills), which are pick-one bars (§ Option groups).
+    Notifications' All / Unread), which are pick-one bars (§ Option groups).
 
 ## Option groups (binding, operator rulings 2026-10-27: "filter buttons reuse the same elements across the app")
 - **A pick-one is ONE joined bar, `SegmentedBar`** (`components/controls.tsx`): any group where one option is chosen,

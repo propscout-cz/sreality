@@ -1,4 +1,4 @@
-"""Platform checks: jobs, capacity, llm and curation_sync (the worker's health lane), migration_drift (GitHub).
+"""Platform checks: jobs, capacity, llm, curation_sync and migration_drift, all on the worker's health lane.
 
 `check_jobs` judges every scheduled machine once, one cell per job: each GitHub workflow on
 main by its production runs (a `schedule` run, or a `push` on main), the canary's poller that
@@ -8,9 +8,9 @@ judges whether the database and the worker's memory keep up, against references 
 cannot erode. `check_llm` judges whether each provider is
 serving, per provider and per job, and whether fleet spend is sane. `check_curation_sync` judges
 whether every committed curation change still moves the curation clock. `check_migration_drift`
-asks the live catalog whether the newest merged migrations exist; it reads a checkout, so it
-stays on GitHub. Each check takes the harness's `thresholds`, sends every statement through the
-per-check clock and imports neither the harness nor the worker; one that could measure nothing
+asks the live catalog whether the newest merged migrations exist, reading the migrations/ folder
+the image ships beside scripts/ (#2727). Each check takes the harness's `thresholds`, sends every
+statement through the per-check clock and imports neither the harness nor the worker; one that could measure nothing
 is `unknown` with `details.skipped`, and an arm it could not read is named in
 `details.not_measured` while the others are still judged.
 """
@@ -57,7 +57,8 @@ _STATEMENTS_UNREADABLE = (*_EXTENSION_UNREADABLE, _pg_errors.ObjectNotInPrerequi
 # One outage, two wordings: OpenAI's 429 says "You have no credits remaining", Anthropic's
 # "credit balance" (the patterns llm_errors used, carried verbatim; auth failures match neither).
 _CREDIT_ERROR_PATTERNS = ("%credit balance%", "%no credits remaining%")
-# The checkout's migrations/ folder. The worker image ships none, so a run there probes nothing.
+# The migrations/ folder beside scripts/: the checkout's, or the image's /app/migrations (the worker imports scripts/
+# from /app, the working directory `python -m` puts ahead of site-packages); with none, a run probes nothing.
 _MIGRATIONS_DIR = Path(__file__).resolve().parents[2] / "migrations"
 
 
@@ -983,7 +984,7 @@ def check_llm(conn: Any, thresholds: dict[str, Any]) -> dict[str, Any]:
 
 # --- curation_sync: does every committed curation change move the clock? -------------------
 #
-# Curation sync (docs/design/curation-sync.md § 3.9, migrations 696 and 715): fourteen deferred constraint triggers are the
+# Curation sync (docs/design/curation-sync.md § 3.9, migrations 696, 715, 783, 785): sixteen deferred constraint triggers are the
 # curation clock's only writer, so a trigger disabled by a hygiene migration, or a bump that stopped landing, leaves
 # every open window showing stale curation with no error anywhere. Two cells are should-never-happen:
 #   triggers     Problem unless exactly CURATION_CLOCK_TRIGGERS triggers on bump_curation_clock() are enabled and
@@ -1214,7 +1215,7 @@ def check_migration_drift(conn: Any, thresholds: dict[str, Any]) -> dict[str, An
             "check_key": "migration_drift", "status": "unknown", "value": None,
             "details": {"window": newest, "skipped": detail},
             "message": (f"Migration drift is Not measured: {detail}, so no merged migration "
-                        "was probed (the probe reads a repository checkout's migrations/)."),
+                        "was probed (the probe reads the migrations/ folder beside scripts/)."),
         }
 
     def safe(objects: list[Any]) -> list[Any]:

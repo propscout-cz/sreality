@@ -614,10 +614,8 @@ function MapAreaSection({
   onChange: (next: MapCircle | null) => void;
   placeCircle: () => MapCircle;
 }) {
-  const setRadius = (radius: number | null) => {
-    if (!circle || radius == null) return;
-    const radius_m = Math.min(CIRCLE_RADIUS.max, Math.max(CIRCLE_RADIUS.min, Math.round(radius)));
-    if (radius_m !== circle.radius_m) onChange({ ...circle, radius_m });
+  const setRadius = (radius_m: number | null) => {
+    if (circle && radius_m != null && radius_m !== circle.radius_m) onChange({ ...circle, radius_m });
   };
   return (
     <Section label={label}>
@@ -645,6 +643,8 @@ function MapAreaSection({
               value={circle.radius_m}
               onChange={setRadius}
               integer
+              min={CIRCLE_RADIUS.min}
+              max={CIRCLE_RADIUS.max}
               suffix="m"
               className="w-24 shrink-0"
             />

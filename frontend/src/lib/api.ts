@@ -19,7 +19,6 @@ import type { AgentProposal, AgentRun, AgentRunRow, AgentRunStatus, AgentRunStep
 import { isAuthRetryableFetchError } from '@supabase/supabase-js';
 import type {
   Attachment,
-  BuildingAttachment,
   BuildingRun,
   Collection,
   CollectionKind,
@@ -43,19 +42,17 @@ import type {
   SkillRefinement,
   Tag,
   TagColor,
-  DispatchChangeKind,
-  NotificationSourceKind,
   NotificationUnreadCount,
   WatchdogDispatch,
   WatchdogDispatchesResponse,
   WatchdogFilterSpec,
   WatchdogKind,
-  WatchdogSeenFilter,
   WatchdogSubscription,
   FilterPreset,
   FilterPresetGroup,
 } from './types';
 import type { BoardRow } from './brokerBoard';
+import type { FeedFilter } from './feedFilter';
 import type { DistrictChip, PresetSpec } from './filters';
 import type { SavedSetLayout } from './savedSetLayout';
 import { supabase } from './supabase';
@@ -329,6 +326,10 @@ export const apiPut = <T>(
 export const apiDelete = <T>(path: string, signal?: AbortSignal): Promise<T> =>
   request<T>(path, { method: 'DELETE', signal });
 
+/* Any verb, with `actAs`, for a lazy module's own wrappers (lib/tips), so those
+ * wrappers ship in that module's chunk rather than in the first visit. */
+export { request as apiRequest };
+
 /* GET for bytes (an image an <img> cannot fetch itself, since it sends no JWT). */
 export const apiGetBlob = (
   path: string,
@@ -548,8 +549,9 @@ export const updateBuildingInputs = (
   });
 
 /* ONE file per multipart POST (the caller fans out for a multi-file pick); the server answers
- * with the row it stored. Every attachment upload, a property's or a building run's. */
-const uploadFile = <T>(
+ * with the row it stored, or its state: an attachment upload, and a PDF that becomes an ad
+ * (lib/documents `ingestFile`). */
+export const uploadFile = <T>(
   path: string,
   file: File,
   fields: Record<string, string | number | null | undefined> = {},
@@ -562,27 +564,6 @@ const uploadFile = <T>(
   }
   return request<T>(path, { ...opts, method: 'POST', form });
 };
-
-export const uploadBuildingAttachment = (
-  buildingId: number,
-  file: File,
-): Promise<BuildingAttachment> =>
-  uploadFile(`/buildings/${buildingId}/attachments`, file, {}, { query: { source: 'ui' } });
-
-export const deleteBuildingAttachment = (
-  buildingId: number,
-  attachmentId: number,
-): Promise<{ ok: true }> =>
-  request<{ ok: true }>(
-    `/buildings/${buildingId}/attachments/${attachmentId}`,
-    { method: 'DELETE' },
-  );
-
-export const fetchBuildingAttachmentBlob = (
-  buildingId: number,
-  attachmentId: number,
-): Promise<Blob> =>
-  requestBlob(`/buildings/${buildingId}/attachments/${attachmentId}/raw`);
 
 /* The property page's download: a PDF of the ad, the canonical ad's stored photos and the
  * acting identity's own photos (moje-fotky/), zipped by the API — R2 sends no CORS header,
@@ -2760,34 +2741,34 @@ export const markWatchdogDispatchSeen = (
 
 /* ----- Unified notifications feed (Sprint C) ---------------------------- */
 
-export interface ListNotificationsParams {
-  source_kind?: NotificationSourceKind | 'all';
-  change_kind?: DispatchChangeKind;
-  collection_id?: number;
-  seen?: WatchdogSeenFilter;
-  limit?: number;
-  /* Keyset cursor: the prior page's next_cursor. */
-  cursor?: string;
-}
+/* The query string both feed routes read (api/routes/notifications `_feed_filter`), a list as
+ * a repeated key: the one spelling of lib/feedFilter's filter on the wire. */
+export const feedQuery = (f: FeedFilter): Record<string, QueryValue> => ({
+  source_kind: f.source,
+  subscription_id: f.watchdog,
+  collection_id: f.collection,
+  change_kind: f.type,
+  seen: f.unread ? 'unseen' : undefined,
+});
 
-/* The one feed: watchdog matches, collection-monitor change events and shares,
- * newest first, keyset-paged on (dispatched_at, id). */
+/* The one feed under its one filter (lib/feedFilter): watchdog matches, collection-monitor
+ * change events and shares, newest first, keyset-paged on (dispatched_at, id). */
 export const listNotifications = (
-  params: ListNotificationsParams = {},
+  filter: FeedFilter,
+  page: { limit: number; cursor?: string },
 ): Promise<WatchdogDispatchesResponse> =>
   request<WatchdogDispatchesResponse>('/notifications/dispatches', {
-    query: params as Record<string, QueryValue>,
+    query: { ...feedQuery(filter), ...page },
   });
 
 export const getNotificationUnreadCount = (): Promise<NotificationUnreadCount> =>
   request<NotificationUnreadCount>('/notifications/unread-count');
 
-export const markAllNotificationsSeen = (
-  source_kind: NotificationSourceKind | 'all' = 'all',
-): Promise<{ updated: number }> =>
+/* Marks read exactly the rows the feed shows under `filter`. */
+export const markAllNotificationsSeen = (filter: FeedFilter): Promise<{ updated: number }> =>
   request<{ updated: number }>('/notifications/mark-all-seen', {
     method: 'POST',
-    query: { source_kind },
+    query: feedQuery(filter),
   });
 
 /* ----- Push (notifications push program W4/W5b) -------------------------

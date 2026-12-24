@@ -113,6 +113,7 @@ _PLOT_NOTE = ("ruling 3: never a plot on a byt; on komerční declined when it e
 
 
 _FACTS = "the page's labelled facts (scraper.text_grammar)"
+_DOC_FACTS = "the document's labelled lines (scraper.text_grammar)"
 
 
 # sreality paints the sale STATUS over the condition / building-type NAME on a reserved or
@@ -568,6 +569,50 @@ CONTRACT: dict[str, dict[str, Cell]] = {
         "ownership": _cell("text", note=_FACTS),
         "ad_reference": _cell("none", gap=None),
     },
+    # --- file: a document an operator uploads (a PDF exposé) ------------------
+    # web's shape: the deterministic parse (pypdf's text layer read by the shared text grammar:
+    # the title, the text and its labelled lines) writes its verdicts at the TOP LEVEL of
+    # raw_json, the five `structured` cells read those keys, and every other fact is a `text`
+    # cell the grammar fills from the document's labelled lines.
+    "file": {
+        "category_main": _cell("structured", "category_main",
+                               note="the byt/dům/pozemek/komerční/garáž word of a labelled type, "
+                                    "else of the title, the first line or the file name"),
+        "category_type": _cell("structured", "category_type",
+                               note="the prodej/pronájem word of a labelled type, else of the "
+                                    "title, the first line or the file name"),
+        "price_czk": _cell("structured", "price_czk",
+                           note="scraper.text_grammar: a labelled price, then scraper.price_text "
+                                "over the title + text"),
+        "price_unit": _cell("derived"),
+        "area_m2": _cell("structured", "area_m2",
+                         note="scraper.text_grammar: the labelled measures, else scraper.area "
+                              "over the title + text"),
+        "area_basis": _cell("derived"),
+        "disposition": _cell("structured", "disposition", note="scraper.vocabulary.disposition"),
+        "floor": _cell("text", note="scraper.text_grammar: a labelled storey, else scraper.floor "
+                                    "over the title + text",
+                       convention="word", gate=_UNGATED),
+        "total_floors": _cell("text", gate=_UNGATED),
+        "has_balcony": _cell("text", note=_DOC_FACTS, gate=_UNGATED),
+        "has_parking": _cell("text", note=_DOC_FACTS, gate=_UNGATED),
+        "has_lift": _cell("text", note=_DOC_FACTS, gate=_UNGATED),
+        "building_type": _cell("text", note=_DOC_FACTS, gate=_UNGATED),
+        "condition": _cell("text", note=_DOC_FACTS, gate=_UNGATED),
+        "energy_rating": _cell("text", note=_DOC_FACTS, gate=_UNGATED),
+        "estate_area": _cell("text", note=_DOC_FACTS),
+        "usable_area": _cell("text", note=_DOC_FACTS),
+        "garden_area": _cell("text", note=_DOC_FACTS),
+        "category_sub_cb": _cell("none", gap=None),
+        "subtype": _cell("none", gap=None),
+        "furnished": _cell("text", note=_DOC_FACTS),
+        "terrace": _cell("text", note=_DOC_FACTS),
+        "cellar": _cell("text", note=_DOC_FACTS),
+        "garage": _cell("text", note=_DOC_FACTS),
+        "parking_lots": _cell("none", gap=None),
+        "ownership": _cell("text", note=_DOC_FACTS),
+        "ad_reference": _cell("none", gap=None),
+    },
 }
 
 # Census keys no cell reads, with the reason. The A2 gate refuses a key above the floor
@@ -764,6 +809,18 @@ IGNORED: dict[str, dict[str, str]] = {
                      "canonical URL)",
         "facts": "the page's (label, value) pairs the text grammar read, kept as evidence; read "
                  "by the parse",
+    },
+    "file": {
+        "title": "the text lane's substrate", "description": "listings.description",
+        "image_urls": "images phase", "broker": "broker attribution (toolkit.broker_sources)",
+        "floor": "the parse's scraper.floor reading, written to listings.floor; the text cell "
+                 "owns the column",
+        "total_floors": "the parse's scraper.floor reading, written to listings.total_floors; "
+                        "the text cell owns the column",
+        "facts": "the document's (label, value) lines the text grammar read, kept as evidence; "
+                 "read by the parse",
+        "filename": "the uploaded file's name; evidence, no column (identity is the sha256)",
+        "sha256": "identity (source_id_native)",
     },
 }
 

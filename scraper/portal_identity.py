@@ -12,6 +12,11 @@ form. The browser mirror does not learn `web` (the SPA sends every URL to the se
 a host under one of the nine portals' domains that is not one of their exact hosts stays
 refused — `auto.bazos.cz` or `m.sreality.cz` as a `web` ad would be a second identity for
 a portal's own page.
+
+A document an operator uploads is the eleventh portal, `file` (spec #2491): its ad has no URL
+on any site, so `resolve_url` never names it. The upload route sets the source and the id
+(the file's sha256), and the ad's stored `source_url` is the document's own address in the app
+(`document_url`).
 """
 
 from __future__ import annotations
@@ -29,6 +34,9 @@ NOT_ONE_AD_CS = "Tento odkaz nevede na jeden inzerát."
 UNKNOWN_HOST_CS = "Tuto stránku zatím nečteme."
 
 WEB = "web"
+FILE = "file"
+# The SPA's public origin: a `file` ad's page is its document there (`/dokument/<sha256>`).
+APP_ORIGIN = "https://app.propscout.cz"
 
 # source -> (the exact hosts its ads live on, the detail-id rule on the URL PATH). Exact, not
 # by domain suffix: the host is also the host the drain FETCHES, and a sibling subdomain is
@@ -49,8 +57,9 @@ PORTALS: dict[str, tuple[tuple[str, ...], re.Pattern[str]]] = {
     "realitymix": (("www.realitymix.cz", "realitymix.cz"), re.compile(r"-([0-9]{4,})\.html$")),
 }
 _BY_HOST = {host: source for source, (hosts, _rule) in PORTALS.items() for host in hosts}
-# Every source the canon names: the nine crawled portals, then `web` (any other site).
-SOURCES: tuple[str, ...] = (*PORTALS, WEB)
+# Every source the canon names: the nine crawled portals, then `web` (any other site), then
+# `file` (an uploaded document, keyed on its sha256).
+SOURCES: tuple[str, ...] = (*PORTALS, WEB, FILE)
 # The registrable domains the nine live on (every host above is `<label>.<tld>` or a
 # subdomain of one). A host on one of them that is not an exact portal host is refused,
 # never read as `web`.
@@ -96,12 +105,20 @@ def native_id(source: str, href: str | None) -> str | None:
         return None
     if source == WEB:
         return canonical_url(href)
+    rule = PORTALS.get(source)
+    if rule is None:
+        return None
     try:
         path = urlsplit(href).path
     except ValueError:
         return None
-    m = PORTALS[source][1].search(path)
+    m = rule[1].search(path)
     return m.group(1) if m else None
+
+
+def document_url(sha256: str) -> str:
+    """A `file` ad's identity page: its document's address in the app."""
+    return f"{APP_ORIGIN}/dokument/{sha256}"
 
 
 def canonical_url(url: str) -> str | None:

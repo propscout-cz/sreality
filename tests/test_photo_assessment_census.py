@@ -69,6 +69,6 @@ def test_what_the_model_is_sent_has_no_argument_of_the_caller_but_the_property()
 
 
 def test_its_reads_name_no_operator_attachment() -> None:
-    """Attachments (building_attachments) are an account's own; a photo set is `images` alone."""
+    """Attachments are an account's own; a photo set is `images` alone."""
     source = (ROOT / OWNER).read_text(encoding="utf-8")
     assert "attachment" not in source.lower().replace("no operator attachment", "")

@@ -22,6 +22,7 @@ from tests._live_property import (
     OP,
     REQUIRED_DB,
     _account,
+    _caught,
     _advert,
     _collection,
     _property,
@@ -324,7 +325,9 @@ def _dispatch(cur: Any, coll: int, pid: int, listing_id: int, kind: str, *,
         "VALUES ('collection_monitor', %s, %s, %s, %s, %s, %s, %s) RETURNING id",
         (coll, pid, listing_id, kind, price, prev, event_ref),
     )
-    return cur.fetchone()[0]
+    dispatch = cur.fetchone()[0]
+    _caught(cur)
+    return dispatch
 
 
 def _seed_dispatches(cur: Any, accounts: tuple[uuid.UUID, uuid.UUID]) -> dict[str, Any]:
@@ -347,8 +350,8 @@ def _seed_dispatches(cur: Any, accounts: tuple[uuid.UUID, uuid.UUID]) -> dict[st
 
 
 def _dispatches(cur: Any, colls: list[int]) -> dict[uuid.UUID, tuple[int, uuid.UUID | None]]:
-    cur.execute("SELECT id, property_id, duplicate_of FROM notification_dispatches "
-                "WHERE collection_id = ANY(%s)", (colls,))
+    cur.execute("SELECT id, property_id, duplicate_of FROM notification_dispatches WHERE account_id IN "
+                "(SELECT c.account_id FROM collections c WHERE c.id = ANY(%s))", (colls,))
     return {nid: (int(pid), dup) for nid, pid, dup in cur.fetchall()}
 
 
@@ -385,38 +388,45 @@ def test_a_tap_on_a_merged_duplicate_lands_on_the_survivors_alert(cur, accounts)
 
 
 def test_a_second_new_after_two_fresh_properties_merge_never_fires(cur, accounts):
-    """A watchdog alerted 'new' on R only (S matched later, or never). After the merge R's row
-    holds S's 'new' identity, so the producer's next pass over S, the survivor and still fresh,
-    conflicts on migration 653's index and writes nothing; another watchdog's 'new' on S still
-    lands. Where the watchdog had alerted on both, the feed (VISIBLE) shows one."""
+    """Two watchdogs were told one pass's New match on R, one of them on S too. After the merge R's
+    row is marked a repeat of S's (the identity names no watchdog), so the producer's next pass over
+    S, the survivor and still fresh, conflicts on migration 786's index and writes nothing. Both
+    watchdogs stand on the one row the feed (VISIBLE) shows; the repeat holds none."""
     from api.notifications import ON_EVENT_CONFLICT, VISIBLE_SQL
 
     a, _b = accounts
     subs = []
-    for _ in range(3):
+    for _ in range(2):
         cur.execute("INSERT INTO notification_subscriptions (account_id, name, filter_spec) "
                     "VALUES (%s, 'lp', '{}'::jsonb) RETURNING id", (a,))
         subs.append(cur.fetchone()[0])
-    once, other, both = subs
+    once, both = subs
     s, r, s_advert, r_advert = _pair(cur)
     new = ("INSERT INTO notification_dispatches "
-           "  (subscription_id, source_kind, property_id, listing_id, change_kind, "
-           "   trigger_price_czk, event_ref) "
-           "VALUES (%s, 'watchdog', %s, %s, 'new', NULL, NULL) " + ON_EVENT_CONFLICT)
-    for sub, pid, advert in ((once, r, r_advert), (both, s, s_advert), (both, r, r_advert)):
+           "  (subscription_id, source_kind, property_id, listing_id, change_kind, event_ref) "
+           "VALUES (%s, 'watchdog', %s, %s, 'new', 'pass-1') " + ON_EVENT_CONFLICT + " RETURNING id")
+    caught = ("INSERT INTO notification_dispatch_triggers (dispatch_id, account_id, subscription_id) "
+              "VALUES (%s, %s, %s)")
+    rows = {}
+    for sub, pid, advert in ((once, r, r_advert), (both, s, s_advert)):
         cur.execute(new, (sub, pid, advert))
-        _require(cur.rowcount == 1, "a seed 'new' did not land")
+        told = cur.fetchone()
+        _require(told is not None, "a seed 'new' did not land")
+        rows[pid] = told[0]
+    cur.execute(new, (both, r, r_advert))
+    assert cur.fetchone() is None, "a second watchdog wrote the pass's New match on R again"
+    for pid, sub in ((r, once), (r, both), (s, both)):
+        cur.execute(caught, (rows[pid], a, sub))
 
     _merged(cur, s, r)
     cur.execute(new, (once, s, s_advert))
-    assert cur.rowcount == 0, "the survivor's 'new' was told a second time"
-    cur.execute(new, (other, s, s_advert))
-    assert cur.rowcount == 1, "the identity refused another watchdog's alert"
-    cur.execute("SELECT d.subscription_id, count(*) FILTER (WHERE " + VISIBLE_SQL + "), count(*) "
-                "FROM notification_dispatches d WHERE d.subscription_id = ANY(%s) GROUP BY 1",
-                (subs,))
-    assert {sub: (int(seen), int(rows)) for sub, seen, rows in cur.fetchall()} == {
-        once: (1, 1), other: (1, 1), both: (1, 2)}
+    assert cur.fetchone() is None, "the survivor's 'new' was told a second time"
+    cur.execute("SELECT d.id, d.duplicate_of, " + VISIBLE_SQL + ", "
+                "  (SELECT array_agg(t.subscription_id ORDER BY t.subscription_id) "
+                "     FROM notification_dispatch_triggers t WHERE t.dispatch_id = d.id) "
+                "FROM notification_dispatches d WHERE d.id = ANY(%s)", (list(rows.values()),))
+    assert {row[0]: row[1:] for row in cur.fetchall()} == {
+        rows[s]: (None, True, sorted(subs)), rows[r]: (rows[s], False, None)}
 
 
 # --- the deal pipeline ------------------------------------------------------------------

@@ -154,3 +154,130 @@ def test_completeness_reports_members_without_both_rows_and_excuses_only_degener
         ("katastralni_uzemi", 3, [9_900_016, 9_900_017, 9_900_018]),
         ("obec", 1, [9_900_013]),
     ]
+
+
+def _stage_units(conn, stage, level: str, codes: range) -> None:
+    from location_data import ruian_load
+
+    ruian_load.create_staging(conn, stage)
+    with conn.cursor() as cur:
+        cur.execute(f"TRUNCATE {stage.units}")
+        cur.execute(
+            f"INSERT INTO {stage.units} (level, code, name, name_norm, is_placeholder) "
+            "SELECT %s, g, g::text, g::text, true FROM generate_series(%s, %s) g",
+            (level, codes.start, codes.stop - 1),
+        )
+
+
+def _open_codes(conn, level: str, codes: range) -> set[int]:
+    with conn.cursor() as cur:
+        cur.execute(
+            "SELECT code FROM ruian_admin_units WHERE level = %s::ruian_level "
+            "AND code >= %s AND code < %s AND valid_to IS NULL",
+            (level, codes.start, codes.stop),
+        )
+        return {int(code) for code, in cur.fetchall()}
+
+
+def test_a_unit_that_left_the_csvs_is_closed_and_a_broken_csv_closes_nothing(conn):
+    from location_data import ruian_load
+
+    v1 = _version(conn, "gone-v1", V1_DATE)
+    v2 = _version(conn, "gone-v2", V2_DATE)
+    v3 = _version(conn, "gone-v3", datetime.date(2026, 9, 30))
+    codes = range(9_920_000, 9_920_400)
+    for code in codes:
+        _unit(conn, "katastralni_uzemi", code, v1, v1)
+    abolished = codes[-1]
+
+    half = ruian_load.Staging.for_version(v2)
+    _stage_units(conn, half, "katastralni_uzemi", range(codes.start, codes.start + 200))
+    with pytest.raises(loader_db.LoadAborted, match="unit_retire_fraction"):
+        ruian_load.upsert_units(conn, half, v2, V2_DATE)
+    assert _open_codes(conn, "katastralni_uzemi", codes) == set(codes)
+
+    _stage_units(conn, half, "katastralni_uzemi", range(codes.start, abolished))
+    quarter, town = _unit(conn, "cast_obce", 9_930_001, v1, v1), _unit(conn, "obec", 9_930_002, v1, v1)
+    assert quarter and town
+    with conn.cursor() as cur:
+        cur.execute("SAVEPOINT scopes")
+        cur.execute(
+            "INSERT INTO app_settings (key, value) VALUES ('autodedup_apply_scope', %s::jsonb) "
+            "ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value",
+            ('{"blocks": ["quarter:9930001", "town:1", "nonsense"]}',))
+        cur.execute(
+            "INSERT INTO autodedup.settings (key, value) VALUES ('rt_scope:rt', %s::jsonb) "
+            "ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value",
+            ('[{"code": 9930002, "grain": "obec"}, {"code": 3201, "grain": "okres"}]',))
+    with pytest.raises(loader_db.LoadAborted,
+                       match=r"unit_in_dedup_scope.*cast_obce:9930001.*obec:9930002"):
+        ruian_load.upsert_units(conn, half, v2, V2_DATE)
+    assert _open_codes(conn, "katastralni_uzemi", codes) == set(codes)
+    with conn.cursor() as cur:
+        cur.execute("ROLLBACK TO SAVEPOINT scopes")
+        cur.execute("UPDATE ruian_admin_units SET valid_to = %s WHERE code IN (9930001, 9930002)",
+                    (V1_DATE + datetime.timedelta(days=1),))
+    ruian_load.upsert_units(conn, half, v2, V2_DATE)
+    assert _open_codes(conn, "katastralni_uzemi", codes) == set(codes)
+    members = {level: n for level, n, _sample in rb.missing_geometry(conn, v2)}
+    assert members == {"katastralni_uzemi": len(codes) - 1}
+
+    assert ruian_load.close_units_gone(conn, v1) == []
+    assert ruian_load.close_units_gone(conn, v2) == [("katastralni_uzemi", abolished)]
+    assert _open_codes(conn, "katastralni_uzemi", codes) == set(codes) - {abolished}
+    with conn.cursor() as cur:
+        cur.execute(
+            "SELECT valid_to, last_version_id FROM ruian_admin_units "
+            "WHERE level = 'katastralni_uzemi' AND code = %s", (abolished,))
+        assert cur.fetchall() == [(V2_DATE, v1)]
+    assert ruian_load.close_units_gone(conn, v2) == []
+
+    back = ruian_load.Staging.for_version(v3)
+    _stage_units(conn, back, "katastralni_uzemi", codes)
+    ruian_load.upsert_units(conn, back, v3, datetime.date(2026, 9, 30))
+    assert _open_codes(conn, "katastralni_uzemi", codes) == set(codes)
+    assert ruian_load.close_units_gone(conn, v3) == []
+
+
+def _square(level: str, code: int, west: float, east: float) -> rb.BoundaryFeature:
+    box = shapely_geometry.box(west, 50.00, east, 50.01)
+    return rb.BoundaryFeature(level=level, code=code, name=f"Unit {code}",
+                              wkb=shapely_geometry.MultiPolygon([box]).wkb)
+
+
+def test_a_unit_the_pack_merged_into_its_neighbour_is_absorbed_and_a_hole_is_not(conn):
+    """#2726: the CSVs still list units the pack no longer draws. Only a KÚ whose ground this
+    version's other KÚ cover is absorbed (excused, recorded); a hole, a half-covered KÚ, a KÚ
+    covered only by an obec, and an obec are all still missing."""
+    v1 = _version(conn, "absorbed-v1", V1_DATE)
+    v2 = _version(conn, "absorbed-v2", V2_DATE)
+    ku, obce = _layer("katastralni_uzemi"), _layer("obec")
+    k = "katastralni_uzemi"
+    for code in (9_900_021, 9_900_022, 9_900_023, 9_900_024, 9_900_025, 9_900_026):
+        _unit(conn, k, code, v1, v2)
+    for code in (9_900_027, 9_900_028, 9_900_029):
+        _unit(conn, "obec", code, v1, v2)
+    rb.load_feature(conn, _square(k, 9_900_021, 14.00, 14.01), ku, v1)
+    rb.load_feature(conn, _square(k, 9_900_022, 14.01, 14.02), ku, v1)   # merged into 021
+    rb.load_feature(conn, _square(k, 9_900_023, 14.50, 14.51), ku, v1)   # a hole: nobody draws it
+    rb.load_feature(conn, _square(k, 9_900_024, 14.60, 14.61), ku, v1)
+    rb.load_feature(conn, _square(k, 9_900_025, 14.61, 14.62), ku, v1)   # 024 takes half of it
+    rb.load_feature(conn, _square(k, 9_900_026, 14.70, 14.71), ku, v1)   # only an obec covers it
+    rb.load_feature(conn, _square("obec", 9_900_027, 14.80, 14.81), obce, v1)
+    rb.load_feature(conn, _square("obec", 9_900_028, 14.81, 14.82), obce, v1)  # merged into 027
+    rb.load_feature(conn, _square(k, 9_900_021, 14.00, 14.02), ku, v2)
+    rb.load_feature(conn, _square(k, 9_900_024, 14.60, 14.615), ku, v2)
+    rb.load_feature(conn, _square("obec", 9_900_029, 14.69, 14.72), obce, v2)
+    rb.load_feature(conn, _square("obec", 9_900_027, 14.80, 14.82), obce, v2)
+
+    assert rb.missing_geometry(conn, v2) == [
+        (k, 4, [9_900_022, 9_900_023, 9_900_025, 9_900_026]), ("obec", 1, [9_900_028])]
+    assert rb.record_absorbed(conn, v2) == [(k, 9_900_022, [9_900_021])]
+    assert rb.missing_geometry(conn, v2) == [
+        (k, 3, [9_900_023, 9_900_025, 9_900_026]), ("obec", 1, [9_900_028])]
+    with conn.cursor() as cur:
+        cur.execute("SELECT entity_code, detail FROM registry_load_discrepancies "
+                    "WHERE registry_version_id = %s AND discrepancy = 'boundary_absorbed'", (v2,))
+        assert cur.fetchall() == [(9_900_022, {"covered_share": 1.0, "into": [9_900_021]})]
+    # A re-run (a resumed load) finds it again and the row's key absorbs the repeat.
+    assert rb.record_absorbed(conn, v2) == [(k, 9_900_022, [9_900_021])]

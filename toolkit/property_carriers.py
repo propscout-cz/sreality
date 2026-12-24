@@ -145,17 +145,19 @@ class Dispatches:
     one whose event the survivor already holds (the same identity on the survivor, a row that is
     not itself a repeat) is also marked `duplicate_of` that row, the earliest, so VISIBLE hides it
     and a producer re-running over the survivor conflicts instead of telling it twice. A retired
-    row the survivor holds no twin of keeps whatever `duplicate_of` it had.
+    row the survivor holds no twin of keeps whatever `duplicate_of` it had. Who caught a marked
+    repeat (its notification_dispatch_triggers rows, migration 785) then moves to the row it repeats:
+    triggers sit on the row a tap opens, each source once, and that row is seen if a repeat was.
 
-    `IDENTITY` is migration 653's unique index without `property_id` (the column a merge
-    changes): `api.notifications.EVENT_IDENTITY`, which a test pins it to. `account_id` is in
-    it, so the match never crosses an account. Alerts write no carry rows (rule 18), so a detach
-    or a split leaves them where they are (program § 3.2)."""
+    `IDENTITY` is the event identity without `property_id` (the column a merge changes):
+    `api.notifications.EVENT_IDENTITY`, which a test pins it to. `account_id` is in it, so the
+    match never crosses an account; no source is, so two watchdogs' alerts for one event fold.
+    Alerts write no carry rows (rule 18), so a detach or a split leaves them where they are
+    (program § 3.2)."""
 
     name = "notification_dispatches"
     columns = (("notification_dispatches", "property_id"),)
-    IDENTITY: tuple[str, ...] = ("account_id", "source_kind", "subscription_id", "collection_id",
-                                 "change_kind", "event_ref", "actor_account_id")
+    IDENTITY: tuple[str, ...] = ("account_id", "change_kind", "event_ref", "actor_account_id")
     # The subquery reads the statement's snapshot, in which no survivor row moves, so a retired
     # row never pairs with another retired row.
     REPOINT_SQL = (
@@ -166,12 +168,49 @@ class Dispatches:
         + " ORDER BY s.dispatched_at, s.id LIMIT 1), r.duplicate_of) "
         "WHERE r.property_id = %(retired)s"
     )
-    sql = (NOTIFICATION_EVENTS_LOCK_SQL, REPOINT_SQL)
+    # A repeat of a row REPOINT just marked repeats that row's lead: one hop, which a tap resolves.
+    FLATTEN_SQL = (
+        "UPDATE notification_dispatches r SET duplicate_of = q.duplicate_of FROM notification_dispatches q "
+        "WHERE r.duplicate_of = q.id AND q.duplicate_of IS NOT NULL AND q.property_id = %(survivor)s"
+    )
+    # The lead was seen if a repeat of it was: the user did see that event.
+    SEEN_SQL = (
+        "UPDATE notification_dispatches s SET seen_at = x.seen_at FROM ("
+        "SELECT r.duplicate_of AS lead, min(r.seen_at) AS seen_at FROM notification_dispatches r "
+        "WHERE r.property_id = %(survivor)s AND r.duplicate_of IS NOT NULL AND r.seen_at IS NOT NULL "
+        "GROUP BY r.duplicate_of) x WHERE s.id = x.lead AND s.seen_at IS NULL"
+    )
+    # A MOVE, never an INSERT: a source deleted meanwhile is just not there, and an UPDATE of
+    # dispatch_id re-checks no source foreign key (but for a row an earlier step of this set moved).
+    # One row per lead and source moves; a source the lead already has stays for LEAVE.
+    MOVE_TRIGGERS_SQL = (
+        "UPDATE notification_dispatch_triggers t SET dispatch_id = m.lead FROM ("
+        "SELECT DISTINCT ON (r.duplicate_of, x.subscription_id, x.collection_id) "
+        "x.dispatch_id, x.subscription_id, x.collection_id, r.duplicate_of AS lead "
+        "FROM notification_dispatch_triggers x JOIN notification_dispatches r ON r.id = x.dispatch_id "
+        "WHERE r.property_id = %(survivor)s AND r.duplicate_of IS NOT NULL "
+        "AND NOT EXISTS (SELECT 1 FROM notification_dispatch_triggers h WHERE h.dispatch_id = r.duplicate_of "
+        "AND h.subscription_id IS NOT DISTINCT FROM x.subscription_id "
+        "AND h.collection_id IS NOT DISTINCT FROM x.collection_id) "
+        "ORDER BY r.duplicate_of, x.subscription_id, x.collection_id, x.created_at, x.dispatch_id) m "
+        "WHERE t.dispatch_id = m.dispatch_id AND t.subscription_id IS NOT DISTINCT FROM m.subscription_id "
+        "AND t.collection_id IS NOT DISTINCT FROM m.collection_id"
+    )
+    # What is left on a repeat is a source its lead already has: the one DELETE of the merge path
+    # (provenance the lead holds; no alert is deleted).
+    LEAVE_TRIGGERS_SQL = (
+        "DELETE FROM notification_dispatch_triggers t USING notification_dispatches r "
+        "WHERE r.id = t.dispatch_id AND r.property_id = %(survivor)s AND r.duplicate_of IS NOT NULL"
+    )
+    sql = (NOTIFICATION_EVENTS_LOCK_SQL, REPOINT_SQL, FLATTEN_SQL, SEEN_SQL, MOVE_TRIGGERS_SQL,
+           LEAVE_TRIGGERS_SQL)
 
     def on_merge(self, cur: psycopg.Cursor, step: MergeStep) -> list[Carried]:
         # The merge entry already holds it (the protocol above); re-taking it is a no-op.
         cur.execute(NOTIFICATION_EVENTS_LOCK_SQL)
         cur.execute(self.REPOINT_SQL, {"retired": step.retired, "survivor": step.survivor})
+        for statement in self.sql[2:]:
+            cur.execute(statement, {"survivor": step.survivor})
         return []
 
 
@@ -263,6 +302,9 @@ PROPERTY_CARRIERS: tuple[Carrier, ...] = (
     # One link per (account, property), no `at`: no carry row, so a detach leaves it where it is,
     # and a collision keeps the survivor's link (migration 599).
     CurationTable("property_artifact_links", ("account_id",)),
+    # A tip (migration 783): every row moves, with no carry row, so a split leaves it where it is.
+    # Its own property had no ad, so no split could ever give that property ads back.
+    CurationTable("property_tips"),
     Dispatches(),
     Pipeline(),
     Dismissals(),

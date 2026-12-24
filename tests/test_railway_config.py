@@ -86,8 +86,8 @@ def test_the_window_waits_for_a_status_from_every_service_the_iac_file_declares(
 
 def _wizard_node_script(function: str) -> str:
     """The `node -e '…'` program inside one wizard function."""
-    body = WIZARD.read_text(encoding="utf-8").split(f"\n{function}() {{\n", 1)[1].split("\n}\n", 1)[0]
-    return body.split("node -e '", 1)[1].rsplit("' ", 1)[0]
+    body = WIZARD.read_text(encoding="utf-8").split(f"\n{function}() {{\n", 1)[1]
+    return body.split("node -e '", 1)[1].split("\n' ", 1)[0]
 
 
 @pytest.mark.parametrize(("posted", "code"), [
@@ -108,6 +108,46 @@ def test_the_merge_statuses_are_final_only_once_every_service_posted(tmp_path: P
     status.write_text(json.dumps({"statuses": [{"context": c, "state": v} for c, v in posted.items()]}))
     contexts = ["vite - sreality", "API - sreality", "realtime-worker - sreality", "realtime-worker - job-runner"]
     run = subprocess.run([node, "-e", _wizard_node_script("railway_statuses"), str(status), *contexts],
+                         capture_output=True, text=True, timeout=60, check=False)
+    assert run.returncode == code, run.stdout + run.stderr
+
+
+def _check(name: str, conclusion: str, started: str) -> dict[str, str]:
+    return {"workflowName": "CI: engine light" if name == "engine-light" else "CI: tests", "name": name,
+            "conclusion": conclusion, "status": "COMPLETED", "startedAt": started}
+
+
+@pytest.mark.parametrize(("runs", "code"), [
+    ([_check("pytest", "SUCCESS", "2026-12-19T21:54:19Z"),
+      _check("engine-light", "FAILURE", "2026-12-19T21:54:20Z"),
+      _check("engine-light", "SUCCESS", "2026-12-19T22:04:26Z")], 0),
+    ([_check("pytest", "SUCCESS", "2026-12-19T21:54:19Z"),
+      _check("engine-light", "SUCCESS", "2026-12-19T21:54:20Z"),
+      _check("engine-light", "FAILURE", "2026-12-19T22:04:26Z")], 1),
+    ([_check("pytest", "FAILURE", "2026-12-19T21:54:19Z"),
+      _check("engine-light", "SUCCESS", "2026-12-19T22:04:26Z")], 1),
+    ([_check("pytest", "SUCCESS", "2026-12-19T21:54:19Z"),
+      {"workflowName": "CI: engine light", "name": "engine-light", "conclusion": "", "status": "IN_PROGRESS",
+       "startedAt": "2026-12-19T22:04:26Z"},
+      _check("engine-light", "SUCCESS", "2026-12-19T21:54:20Z")], 1),
+    ([_check("pytest", "SUCCESS", "2026-12-19T21:54:19Z"),
+      _check("engine-light", "SUCCESS", "2026-12-19T21:54:20Z"),
+      {"workflowName": "CI: engine light", "name": "engine-light", "conclusion": "", "status": "QUEUED",
+       "startedAt": None}], 1),
+    ([{"context": "vite - sreality", "state": "SUCCESS"}, {"context": "API - sreality", "state": "SUCCESS"}], 0),
+    ([{"context": "vite - sreality", "state": "SUCCESS"}, {"context": "vite - sreality", "state": "PENDING"}], 1),
+    ([], 1),
+])
+def test_a_check_that_ran_twice_is_judged_by_its_latest_run(tmp_path: Path, runs: list[dict[str, str | None]],
+                                                            code: int) -> None:
+    """The engine light fails on the push and passes once the coordinator labels the PR: both runs stay on the
+    commit. The later one is the answer, in either direction, and a different check's red still stops the window."""
+    node = shutil.which("node")
+    if node is None:
+        pytest.skip("no node")
+    checks = tmp_path / "pr-checks.json"
+    checks.write_text(json.dumps({"statusCheckRollup": runs}))
+    run = subprocess.run([node, "-e", _wizard_node_script("checks_green"), str(checks), ""],
                          capture_output=True, text=True, timeout=60, check=False)
     assert run.returncode == code, run.stdout + run.stderr
 
@@ -249,17 +289,35 @@ def test_a_backend_service_watches_the_whole_image_or_nothing(service: str) -> N
     assert set(re.findall(r"watchPatterns: (\S+?)\b", iac_entry(service))) <= {"BACKEND_WATCH"}
 
 
+def test_the_image_ships_the_migrations_the_drift_check_reads() -> None:
+    """#2727: the worker's health lane measures migration_drift, which reads the migrations/ folder beside scripts/
+    (scripts/checks/platform._MIGRATIONS_DIR). The image copies it after every RUN, so a migration-only change
+    invalidates no cached layer but that one, and .dockerignore keeps it; CI proves the finished worker image holds the drift window, offline."""
+    final = (ROOT / "Dockerfile").read_text(encoding="utf-8").rsplit("\nFROM ", 1)[1]
+    assert final.index("\nCOPY migrations/ ./migrations/\n") > final.rindex("\nRUN "), "after the install and bake layers"
+    ignored = (ROOT / ".dockerignore").read_text(encoding="utf-8").split()
+    assert [p for p in ignored if p.strip("/").split("/")[0] == "migrations"] == []
+    assert "/migrations/**" in iac_constant("BACKEND_WATCH")
+    workflow = yaml.safe_load((ROOT / ".github" / "workflows" / "runner_image.yml").read_text(encoding="utf-8"))
+    check, = [s["run"] for s in workflow["jobs"]["worker-image"]["steps"] if "_MIGRATIONS_DIR" in s.get("run", "")]
+    assert "docker run --rm --network none worker-image python -c" in check
+    assert "load_migrations(d, newest=n)" in check and 'THRESHOLDS["migration_drift_window"]' in check
+    assert "assert len(got) == n" in check and "||" not in check, "a verdict, and nothing swallows its exit status"
+
+
 def test_the_runner_reads_the_workers_secrets_by_reference() -> None:
     """#2025-R3: the runner stores no secret of its own; it references the worker's SUPABASE_DB_URL and its R2 set
     (#2032: clip downloads photos; #2028: location_intake reads archived bodies back, and without R2 it mines no page
-    and says so only in its log), so a rotation changes one place (and redeploys the runner after the worker)."""
+    and says so only in its log) and its SCRAPER_PROXY_URL (#2030: a proxied portal's walk), so a rotation changes one
+    place (and redeploys the runner after the worker)."""
     runner = iac_entry("jobRunner")
     env = re.search(r"\benv: \{ (.*?) \},", runner, re.S)
     assert env, "the runner declares its variables inline"
     declared = re.findall(r"(\w+): ", env.group(1))
     assert len(declared) == len(set(declared))
     plain = {"EXTRAS", "HF_HUB_OFFLINE"}
-    assert set(declared) == plain | {"SUPABASE_DB_URL", "SUPABASE_DB_SESSION_URL", *image_storage.R2_ENV_VARS}
+    assert set(declared) == plain | {"SUPABASE_DB_URL", "SUPABASE_DB_SESSION_URL", "SCRAPER_PROXY_URL",
+                                     *image_storage.R2_ENV_VARS}
     worker_kept = re.search(r"\bkept\((.*?)\)", iac_entry("worker"), re.S)
     assert worker_kept, "the worker keeps its secrets"
     kept_names = set(re.findall(r'"(\w+)"', worker_kept.group(1)))
