@@ -271,6 +271,37 @@ def test_the_sql_store_leaves_alone_the_neighbours_the_twin_leaves_alone() -> No
     assert unmoved, "no neighbour was left alone: the comparison compared nothing"
 
 
+def test_a_row_from_before_the_guard_columns_is_filled_by_the_pass_that_recomputes_it() -> None:
+    """E1008: a row written before migration 769 has no `source`, so the rule recomputes it at
+    every pass. The pass that does writes the two guard columns, the rule leaves the row alone
+    from then on, and the store ends where a store whose rows always had them ends."""
+    unmoved = filled = 0
+    for seed in range(6):
+        ds, settings, calibration, order = _sql_world(seed)
+        memory = MemoryStore()
+        drain(memory, ds, settings, calibration, order, batch=3)
+        conn = FakePg()
+        half = len(order) // 2
+        drain(SqlStore(conn, GEN, store_floor=0.0, **LEDGER_KEY), ds, settings, calibration,
+              order[:half], batch=3)
+        conn.listings = {i: {"source": listing.source, "area_basis": listing.area_basis}
+                         for i, listing in ds.listings.items()}
+        bare = [row for (gen, _i), row in conn.rt_fp.items() if gen == GEN]
+        for row in bare:
+            row["source"] = row["area_basis"] = None
+        passes = drain(SqlStore(conn, GEN, store_floor=0.0, **LEDGER_KEY), ds, settings,
+                       calibration, order[half:], batch=3)
+        filled += sum(row["source"] is not None for row in bare)
+        assert all(row["source"] == conn.listings[i]["source"]
+                   and row["area_basis"] == conn.listings[i]["area_basis"]
+                   for (gen, i), row in conn.rt_fp.items()
+                   if gen == GEN and row["source"] is not None)
+        assert {(lo, hi): sorted(row["probes"]) for (gen, lo, hi), row in conn.pairs.items()
+                if gen == GEN} == {key: sorted(row.probes) for key, row in memory.pairs.items()}
+        unmoved += sum(p.unmoved for p in passes)
+    assert filled and unmoved, "no bare row was recomputed, or none was left alone after it"
+
+
 def test_a_re_cut_with_no_sweep_decides_the_same_at_every_pass_with_the_rule_and_without(
         monkeypatch: pytest.MonkeyPatch) -> None:
     """A re-cut moves exploded keys and price deciles under every listing without touching one,

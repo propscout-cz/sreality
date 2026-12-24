@@ -162,6 +162,7 @@ from autodedup.incremental_sql import (
     RT_FRESH_SCOPE_SCAN_SQL,
     RT_ENGINE_WRITE_SQL,
     RT_FP_CUT_SQL,
+    RT_FP_GUARD_FILL_SQL,
     RT_FP_DD_SQL,
     RT_FP_READ_SQL,
     RT_FP_UPSERT_SQL,
@@ -865,14 +866,25 @@ class SqlStore:
     def put_cuts(self, ids: Sequence[int], cut: str) -> None:
         stale = sorted(int(i) for i in ids
                        if (self._fp.get(int(i)) is None or self._fp[int(i)].cut != cut))
-        if not stale:
+        # E1008. The rows this pass read keep the guard it retrieved under; the next pass
+        # reads the filled row.
+        bare = sorted(int(i) for i in ids
+                      if (self._fp.get(int(i)) is None
+                          or self._fp[int(i)].guard.source is None))
+        if not stale and not bare:
             return
         self._barrier()
-        self._run(RT_FP_CUT_SQL, {"generation": self.generation, "ids": stale, "cut": cut})
+        if stale:
+            self._run(RT_FP_CUT_SQL, {"generation": self.generation, "ids": stale, "cut": cut})
         for listing_id in stale:
             row = self._fp.get(listing_id)
             if row is not None:
                 self._fp[listing_id] = replace(row, cut=cut)
+        for start in range(0, len(bare), FACT_CHUNK):
+            _in_time(self.deadline, self.stopping)
+            self._run(RT_FP_GUARD_FILL_SQL, {
+                "generation": self.generation, "ids": bare[start:start + FACT_CHUNK],
+                "cursor": CURSOR_CHANGED})
 
     def put_decision_digests(self, dds: Mapping[int, str]) -> None:
         ids = sorted(int(i) for i in dds)

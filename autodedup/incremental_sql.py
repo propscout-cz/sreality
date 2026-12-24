@@ -1033,6 +1033,33 @@ update autodedup.rt_fp f
    and f.cut is distinct from %(cut)s::text
 """
 
+# E1008: the two guard columns of a row written before migration 769, for a neighbour the pass
+# just recomputed. E1002 releases only a row that has them, the rescore sweep (E991) reaches an
+# inactive advert in months, and a neighbour's facts are not in the pass's hands (E960); so they
+# are read here, off the columns a refresh reads them from (`fingerprint.build_fingerprint`:
+# `listings.source`, `listings.area_basis`). Not a row whose advert has a snapshot the changed
+# feed has not passed: its other guard columns are older than that change, and its claim writes
+# all of them. `block_key` and `ref_codes` stay NULL (the key says which block the POSTINGS
+# were keyed under, and the drift sweep reads it), and so does `updated_at`: the rescore sweep
+# still owes the row its re-read.
+RT_FP_GUARD_FILL_SQL = """
+update autodedup.rt_fp f
+   set source     = l.source,
+       area_basis = l.area_basis
+  from public.listings l
+ where f.generation = %(generation)s::text
+   and f.listing_id = any(%(ids)s::bigint[])
+   and f.source is null
+   and l.id = f.listing_id
+   and not exists (
+         select 1
+           from public.listing_snapshots s
+          where s.listing_id = f.listing_id
+            and s.id > coalesce((select c.last_snapshot_id
+                                   from autodedup.scan_cursor c
+                                  where c.name = %(cursor)s::text), 0))
+"""
+
 RT_FP_DD_SQL = """
 update autodedup.rt_fp f
    set dd = w.dd
