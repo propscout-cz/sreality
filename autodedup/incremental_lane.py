@@ -629,7 +629,8 @@ HELD_CHUNK: int = 50_000
 # with the store (~3,300 listings and ~40,000 images with a ~kB CLIP vector each by the eighth
 # pass of a dense scope), so unsliced the galleries' reads were the statements that grew towards
 # STATEMENT_TIMEOUT_MS. Every cohort statement is a plain `= any(ids)` filter ordered within a
-# listing, so slices of whole listings read exactly what the whole array would.
+# listing, so slices of whole listings read exactly what the whole array would. The stored
+# pairs of that neighbourhood are read in the same slices (`SqlStore.pairs_touching`, E1007).
 FACT_CHUNK: int = 500
 # How many pairs one reject-ledger statement carries (E943): a lookup or a write of a full
 # 150k-pair pass is eight statements of ~1 MB of bound arrays each, not one that grows with it.
@@ -730,9 +731,15 @@ class SqlStore:
     claim."""
 
     def __init__(self, conn: Any, generation: str = GENERATION, *, calibration_digest: str,
-                 store_floor: float = 0.02, model_version: str | None = None) -> None:
+                 store_floor: float = 0.02, model_version: str | None = None,
+                 deadline: float | None = None,
+                 stopping: Callable[[], bool] | None = None) -> None:
         self.conn = conn
         self.generation = generation
+        # The pass's deadline and shutdown signal, read before each slice of `pairs_touching`
+        # as `SqlFacts._slices` reads them (E931, E1007).
+        self.deadline = deadline
+        self.stopping = stopping
         # WHICH SCORER TOOK THE DECISION, stamped on every row this store writes (E90a). The
         # columns existed and the lane wrote `evidence["_model"]` into them — a key nothing has
         # ever set — so all 15,923 rows of the live generation `rt` carry a NULL model_version
@@ -960,11 +967,17 @@ class SqlStore:
         wanted = sorted({int(i) for i in ids})
         if not wanted:
             return {}
+        # E1007: in slices. Whole, this was the one statement of a pass that grew with its
+        # neighbourhood: 61 s for 16,230 listings (222,139 pairs) on 2026-12-23, half of
+        # STATEMENT_TIMEOUT_MS, and cancelled three times in the loaded hour before it.
         out: dict[tuple[int, int], PairRow] = {}
-        for row in self._query(RT_PAIRS_TOUCHING_SQL,
-                               {"generation": self.generation, "ids": wanted}):
-            pair = self._pair_row(row)
-            out[(pair.lo, pair.hi)] = pair
+        for start in range(0, len(wanted), FACT_CHUNK):
+            _in_time(self.deadline, self.stopping)
+            for row in self._query(RT_PAIRS_TOUCHING_SQL, {
+                    "generation": self.generation, "ids": wanted,
+                    "chunk": wanted[start:start + FACT_CHUNK]}):
+                pair = self._pair_row(row)
+                out[(pair.lo, pair.hi)] = pair
         return out
 
     def pairs_within(self, members: Iterable[int]) -> list[PairRow]:
@@ -3855,7 +3868,8 @@ def run_incremental(conn_factory: Callable[[], Any], *,
                     "generation": generation, "predecessor_released": predecessor,
                     "claim_cap": cap, "spent_usd": 0.0, **pass_memory()}
         store = SqlStore(conn, generation, calibration_digest=calibration.digest(),
-                         store_floor=settings.store_floor, model_version=model.version)
+                         store_floor=settings.store_floor, model_version=model.version,
+                         deadline=deadline, stopping=stopping)
         facts = SqlFacts(conn, deadline=deadline, stopping=stopping)
         engine = engine_digest(settings, model)
         engine_since = _engine_since(conn, generation, control.get(engine_key(generation)),

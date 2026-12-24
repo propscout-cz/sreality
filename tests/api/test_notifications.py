@@ -586,6 +586,9 @@ from api.notifications import (
 
 # What a watchdog tells unless its owner changed it (migration 735's column default).
 _DEFAULT_KINDS = ["new", "price_drop"]
+# Who a producer statement tells is the trigger row it writes (migration 785), never a column of the event.
+_TELLS_WATCHDOG = "INSERT INTO notification_dispatch_triggers (dispatch_id, account_id, subscription_id)"
+_TELLS_COLLECTION = "INSERT INTO notification_dispatch_triggers (dispatch_id, account_id, collection_id)"
 
 
 def _slicing(started_at: datetime, sliced_at: datetime | None = None,
@@ -807,8 +810,11 @@ def test_a_start_takes_the_slice_and_tells_only_what_was_published_after_it() ->
     assert "FROM properties_public l WHERE l.is_active AND " in sql
     assert "WHERE p.settled_at > now() - %(new_window)s::interval " in sql
     assert f"AND {visible_since_sql('p')} > %(active_since)s::timestamptz " in sql
-    assert ("AND d.change_kind = 'new' AND d.duplicate_of IS NULL "
-            "AND d.dispatched_at >= %(active_since)s::timestamptz)") in sql
+    # "Already told since the start" is this watchdog's trigger on a New match, whoever wrote the event.
+    assert ("NOT EXISTS (SELECT 1 FROM notification_dispatch_triggers nt JOIN notification_dispatches d "
+            "ON d.id = nt.dispatch_id WHERE nt.subscription_id = %(subscription_id)s::uuid "
+            "AND d.property_id = s.property_id AND d.change_kind = 'new' AND d.duplicate_of IS NULL "
+            "AND nt.created_at >= %(active_since)s::timestamptz)") in sql
     assert "UPDATE watchdog_slices SET started_at = %(active_since)s, sliced_at = now()" in sql
     assert params["new_window"] == "24 hours" and params["active_since"] == since
     assert params["subscription_id"] == str(sub_id)
@@ -817,7 +823,8 @@ def test_a_start_takes_the_slice_and_tells_only_what_was_published_after_it() ->
     assert params["category_type"] == "pronajem"
     assert params["district_codes_obec"] == [554782]
     assert "l.obec_id = ANY(%(district_codes_obec)s)" in sql
-    assert "'watchdog'" in sql and f"{ON_EVENT_CONFLICT} RETURNING 1" in sql
+    assert _TELLS_WATCHDOG in sql and f"FROM told t {ON_EVENT_CONFLICT} RETURNING id" in sql
+    assert params["entry_ref"].isdigit(), "the pass's own second, one for every watchdog of the pass"
     assert conn.transactions == 2, "the forget, then one transaction per watchdog"
     executed = " ".join(statements)
     for gone in ("last_matched_first_seen_at", "max(first_seen_at)", "UPDATE notification_subscriptions",
@@ -863,9 +870,10 @@ def test_a_later_pass_diffs_the_slice_and_names_why_each_entry_entered() -> None
         "WHERE x.merged_into = e.property_id",
         "AND CASE WHEN back.told THEN true WHEN back.returned THEN coalesce(sig.reason = 'price', false) "
         "ELSE sig.reason IS NOT NULL OR %(always_told)s END",
-        "CASE WHEN back.told THEN 'reactivated' ELSE 'new' END",
+        "CASE WHEN back.told THEN 'reactivated' ELSE 'new' END AS change_kind",
         f"CASE WHEN back.told THEN floor(extract(epoch FROM p.back_on_market_at))::bigint::text "
-        f"ELSE {nf._ENTRY_REF} END, CASE WHEN NOT back.told THEN coalesce(sig.reason, 'other') END",
+        f"ELSE {nf._ENTRY_REF} END AS event_ref, "
+        "CASE WHEN NOT back.told THEN coalesce(sig.reason, 'other') END AS match_reason",
         "(SELECT r.returned, r.returned AND %(tells_return)s AS told FROM "
         "(SELECT coalesce(p.back_on_market_at > %(since)s::timestamptz, false) AS returned) r) back",
         "UPDATE watchdog_slices SET sliced_at = now()",
@@ -944,7 +952,7 @@ def test_lifecycle_noop_when_nothing_monitored_and_no_watchdog_tells_it() -> Non
 def test_collection_monitor_emits_the_five_clean_kinds() -> None:
     """One set-based INSERT per detector across all monitored collections — inactive,
     reactivated and new_source in step lifecycle, price_drop / price_rise (one CASE) in
-    step price; every dispatch is source_kind='collection_monitor', idempotent on the one
+    step price; every event's trigger names its collection, idempotent on the one
     identity. broker_change is reserved, not emitted."""
     script: list[tuple[Any, list[tuple[Any, ...]], int]] = [
         (lambda s: "FROM collections WHERE monitoring_enabled = true" in s, [(2,)], 0),
@@ -962,7 +970,7 @@ def test_collection_monitor_emits_the_five_clean_kinds() -> None:
     ]
     assert len(inserts) == 4
     joined = " ".join(sql for sql, _ in inserts)
-    assert "'collection_monitor'" in joined and "'watchdog'" not in joined
+    assert joined.count(_TELLS_COLLECTION) == 4 and _TELLS_WATCHDOG not in joined
     for kind in ("'price_drop'", "'price_rise'", "'inactive'", "'reactivated'", "'new_source'"):
         assert kind in joined
     assert "'cm:'" not in joined                   # no key grammar since W3
@@ -1086,13 +1094,13 @@ def test_a_watchdog_tells_only_the_kinds_it_is_set_to() -> None:
     conn = _FakeConn([
         (lambda s: "FROM notification_subscriptions WHERE is_active" in s, rows, 2),
         (lambda s: "FROM collections WHERE monitoring_enabled = true" in s, [(0,)], 0),
-        (lambda s: "INSERT INTO notification_dispatches" in s and "'watchdog'" in s, [], 1),
+        (lambda s: "INSERT INTO notification_dispatches" in s and _TELLS_WATCHDOG in s, [], 1),
     ])
     nf.match_changes_once(conn)  # type: ignore[arg-type]
     stats = nf.match_lifecycle_once(conn)  # type: ignore[arg-type]
     assert stats["events_inserted"] == 3 and stats["subscriptions_evaluated"] == 2
     watchdog = [(s, p) for s, p in conn.executed
-                if "INSERT INTO notification_dispatches" in s and "'watchdog'" in s]
+                if "INSERT INTO notification_dispatches" in s and _TELLS_WATCHDOG in s]
     mine = {sub: [(s, p) for s, p in watchdog if p["subscription_id"] == str(sub)] for sub in (lister, slicer)}
     assert [p["kinds"] for s, p in mine[lister] if "canonical_steps" in s] == [["price_rise"]]
     lifecycle = [s for s, _ in mine[lister] if "canonical_steps" not in s]
@@ -1241,6 +1249,8 @@ def test_every_producer_writes_only_the_columns_the_migrations_keep() -> None:
     for match in columns:
         named = {c.strip() for c in match.group(1).split(",")}
         assert named <= _DISPATCH_COLUMNS, named - _DISPATCH_COLUMNS
+        # Who caught it is a trigger row (migration 785); the event names no source (787).
+        assert not named & {"subscription_id", "collection_id", "source_kind"}, named
     from tests.migration_defs import MIGRATIONS
     post = " ".join((MIGRATIONS / "656_notifications_w6_prune.sql").read_text().split())
     kept = re.search(r"v_cols is distinct from array\[([^\]]*)\]", post)
@@ -1269,25 +1279,26 @@ def test_dispatch_select_labels_a_share_from_its_actor_and_live_name_never_store
     assert "message" not in sql and "message" not in _DISPATCH_FROM
     assert (f"CASE WHEN d.actor_account_id IS NOT NULL THEN {shares.party_label('d.actor_account_id')} "
             "END AS actor_email") in sql
-    assert ("CASE d.change_kind WHEN 'shared_collection' THEN c.name WHEN 'shared_dashboard' THEN "
+    assert ("CASE d.change_kind WHEN 'shared_collection' THEN (SELECT sc.name FROM collections sc "
+            "WHERE sc.id::text = d.event_ref) WHEN 'shared_dashboard' THEN "
             "(SELECT sd.name FROM stats_dashboards sd WHERE sd.id::text = d.event_ref) END AS share_name") in sql
     assert "CASE WHEN d.change_kind = 'shared_pipeline' THEN d.event_ref END AS share_mode" in sql
 
 
 def test_dispatch_select_names_what_a_share_opens() -> None:
-    """A share's bell row opens its collection, the owner's pipeline or the dashboard: the kind is
-    its change_kind's suffix (`shared_<collection|pipeline|dashboard>`, migration 652) and its id
-    is the row's own column, the one api/shares.py writes it to (F24: no key is parsed): the
-    collection id, the owner (the actor), the dashboard id (the event_ref). Every other producer
-    reads NULL for both. No row is left labelled 'shared' to fall back for: migration 653
-    relabels any 652's re-run missed before it builds the identity."""
+    """A share's bell row opens its collection, the owner's pipeline or the dashboard: a share is the
+    event with no property, the kind is its change_kind's suffix (`shared_<collection|pipeline|dashboard>`,
+    migration 652) and its id is the row's own column, the one api/shares.py writes it to (F24: no key is
+    parsed): the owner (the actor), else the event_ref (the collection id since migration 786, the dashboard
+    id). Every other producer reads NULL for both. No row is left labelled 'shared' to fall back for:
+    migration 653 relabels any 652's re-run missed before it builds the identity."""
     import inspect
 
     from api import notifications as nf
 
-    assert ("CASE WHEN d.source_kind = 'share' THEN split_part(d.change_kind, '_', 2) END AS share_kind, "
-            "CASE d.change_kind WHEN 'shared_collection' THEN d.collection_id::text "
-            "  WHEN 'shared_pipeline' THEN d.actor_account_id::text "
+    assert ("CASE WHEN starts_with(d.change_kind, 'shared_') THEN split_part(d.change_kind, '_', 2) END AS share_kind, "
+            "CASE d.change_kind WHEN 'shared_pipeline' THEN d.actor_account_id::text "
+            "  WHEN 'shared_collection' THEN d.event_ref "
             "  WHEN 'shared_dashboard' THEN d.event_ref END AS share_ref") in nf._DISPATCH_SELECT
     assert "dedupe_key" not in nf._DISPATCH_SELECT + nf._DISPATCH_FROM
     assert "split_part(d.dedupe_key" not in inspect.getsource(nf)
@@ -1340,7 +1351,7 @@ def test_the_list_and_mark_all_seen_read_the_one_feed_filter() -> None:
     with the same parameters, so neither can filter on something the other does not."""
     import uuid
 
-    from api.notifications import VISIBLE_SQL, FeedFilter, list_dispatches
+    from api.notifications import VISIBLE_SQL, FeedFilter, caught_by_sql, list_dispatches
 
     sub = uuid.UUID("00000000-0000-0000-0000-0000000000a1")
     feed = FeedFilter(
@@ -1349,13 +1360,13 @@ def test_the_list_and_mark_all_seen_read_the_one_feed_filter() -> None:
     )
     where, params = feed.where()
     assert where == (
-        f"{VISIBLE_SQL} AND (d.source_kind = ANY(%(source_kind)s::text[])"
-        " OR d.subscription_id = ANY(%(subscription_id)s::uuid[])"
-        " OR (d.source_kind = 'collection_monitor' AND d.collection_id = ANY(%(collection_id)s::bigint[])))"
+        f"{VISIBLE_SQL} AND (starts_with(d.change_kind, 'shared_')"
+        f" OR {caught_by_sql(' AND nt.subscription_id = ANY(%(subscription_id)s::uuid[])')}"
+        f" OR {caught_by_sql(' AND nt.collection_id = ANY(%(collection_id)s::bigint[])')})"
         " AND d.change_kind = ANY(%(change_kind)s::text[]) AND d.seen_at IS NULL"
     )
     assert params == {
-        "source_kind": ["share"], "subscription_id": [str(sub)], "collection_id": [7],
+        "subscription_id": [str(sub)], "collection_id": [7],
         "change_kind": ["price_drop", "inactive"],
     }
     assert FeedFilter().where() == (VISIBLE_SQL, {})
@@ -1392,6 +1403,8 @@ def test_both_feed_routes_read_the_filter_off_the_same_query_string() -> None:
         assert client.post(f"/notifications/mark-all-seen?{query}").status_code == 200
         assert client.get("/notifications/dispatches?change_kind=shared_collection").status_code == 422
         assert client.post("/notifications/mark-all-seen?source_kind=all").status_code == 422
+        assert client.get(f"/notifications/dispatches?collection_id={2**63}").status_code == 422
+        assert client.get("/notifications/dispatches?collection_id=0").status_code == 422
     assert seen[0] == seen[1] and seen[0].collection_id == (7, 9) and str(seen[0].subscription_id[0]) == sub
     assert seen[0].source_kind == ("share",) and seen[0].change_kind == ("inactive",) and seen[0].seen == "unseen"
 
@@ -1400,23 +1413,26 @@ def test_both_feed_routes_read_the_filter_off_the_same_query_string() -> None:
 
 
 def test_visible_is_reachable_and_not_retracted_on_every_role() -> None:
-    """REACHABLE: not a marked repeat, not dismissed by the event's OWN account, not from a retired
-    watchdog; VISIBLE adds: not a retracted 'new'. The account is named, never left to the caller's
+    """REACHABLE: not a marked repeat, not dismissed by the event's OWN account, caught by a source
+    that is not a retired watchdog; VISIBLE adds: not a retracted 'new'. The account is named, never left to the caller's
     policy: W4's fan-out reads on the service role, which bypasses RLS, so
     `property_dismissals_public` (no account column) would there hide every account's alert once
     anyone dismissed the property; the retraction reads `properties`, which every signed-in caller
     reads whole (migration 349), so it too answers the same on both. The push ledger embeds the
     one fragment by reference."""
     from api import push_delivery as pd
-    from api.notifications import REACHABLE_SQL, RETRACTED_SQL, VISIBLE_SQL
+    from api.notifications import REACHABLE_SQL, RETRACTED_SQL, VISIBLE_SQL, caught_by_sql
 
     arms = [a.strip() for a in REACHABLE_SQL.split(" AND ", 1)]
     assert arms[0] == "d.duplicate_of IS NULL"
     assert ("NOT EXISTS (SELECT 1 FROM property_dismissals pd WHERE pd.property_id = d.property_id "
             "AND pd.account_id = d.account_id AND pd.lifted_at IS NULL)") in REACHABLE_SQL
-    assert REACHABLE_SQL.endswith(
-        "AND (d.subscription_id IS NULL OR EXISTS (SELECT 1 FROM notification_subscriptions ws "
-        "WHERE ws.id = d.subscription_id AND ws.retired_at IS NULL))")
+    # A share has no property and no trigger; any other event needs a source that still stands.
+    assert REACHABLE_SQL.endswith(f"AND (starts_with(d.change_kind, 'shared_') OR {caught_by_sql()})")
+    assert caught_by_sql(" AND x") == (
+        "EXISTS (SELECT 1 FROM notification_dispatch_triggers nt WHERE nt.dispatch_id = d.id "
+        "AND NOT EXISTS (SELECT 1 FROM notification_subscriptions ws "
+        "WHERE ws.id = nt.subscription_id AND ws.retired_at IS NOT NULL) AND x)")
     assert "property_dismissals_public" not in VISIBLE_SQL
     assert VISIBLE_SQL == f"{REACHABLE_SQL} AND NOT {RETRACTED_SQL}"
     assert pd.VISIBLE_SQL is VISIBLE_SQL
@@ -1446,10 +1462,14 @@ def test_every_in_app_read_count_and_update_carries_visible() -> None:
     get_subscription(conn, "s-1")  # type: ignore[arg-type]
     list_subscriptions(conn)  # type: ignore[arg-type]
     shown = [s for s, _ in conn.executed if "notification_dispatches" in s]
+    # mark-all-seen touches many rows a merge may be re-pointing: it goes behind the merge.
+    from toolkit.property_carriers import NOTIFICATION_EVENTS_SHARED_LOCK_SQL
+    assert [s for s, _ in conn.executed].count(NOTIFICATION_EVENTS_SHARED_LOCK_SQL) == 2
+    before = len(conn.executed)
     mark_dispatch_seen(conn, "d-1")  # type: ignore[arg-type]
     # mark-seen's first statement only resolves the id it was handed (to the row a merge marked it
     # a duplicate of); the row it stamps and returns is REACHABLE-checked.
-    tapped = [s for s, _ in conn.executed[len(shown):]
+    tapped = [s for s, _ in conn.executed[before:]
               if "notification_dispatches" in s and s != resolve]
     assert len(shown) == 7 and len(tapped) == 2
     for sql in shown:
@@ -1517,7 +1537,8 @@ def test_mark_seen_follows_a_duplicate_to_the_row_it_duplicates() -> None:
 def test_back_on_the_market_is_one_fact_for_both_producers() -> None:
     """Migration 754: a return is the property's own fact (`back_on_market_at`, stamped only after a day or
     more away), so the collection and the watchdog tell it from one detector, identified by that return's
-    epoch; neither reads an alert it sent, so a merge's duplicates cannot anchor or hide one."""
+    epoch; neither detects off an alert it sent, so a merge's duplicates cannot anchor or hide one
+    (the one read of the table finds the event's row to add the source to, never whether to tell)."""
     from api import notifications as nf
     from tests.migration_defs import MIGRATIONS
 
@@ -1526,7 +1547,8 @@ def test_back_on_the_market_is_one_fact_for_both_producers() -> None:
         assert ("FROM properties b WHERE b.back_on_market_at > now() - %(monitor_window)s::interval "
                 "AND b.status = 'active' AND b.is_active") in sql
         assert "floor(extract(epoch FROM e.back_on_market_at))::bigint::text" in sql
-        assert sql.count("notification_dispatches") == 1, "the INSERT alone"
+        told = sql.split("told AS (", 1)[1].split("), events AS (", 1)[0]
+        assert "notification_dispatch" not in sql.split("told AS (", 1)[0] + told, "detection reads no alert"
     assert nf._watchdog_statements(["reactivated"], nf.LIFECYCLE_KINDS) == [nf._WATCHDOG_REACTIVATED_SQL]
     assert nf._watchdog_statements(["new", "reactivated"], nf.LIFECYCLE_KINDS) == [], \
         "a watchdog with a slice tells a return as the property re-enters it, under the slice's exemptions"
@@ -1700,7 +1722,7 @@ def test_match_changes_once_counts_a_refused_spec_as_invalid(
             ],
             2,
         ),
-        (lambda s: "INSERT INTO notification_dispatches" in s and "'watchdog'" in s, [], 1),
+        (lambda s: "INSERT INTO notification_dispatches" in s and _TELLS_WATCHDOG in s, [], 1),
         (lambda s: "INSERT INTO notification_dispatches" in s, [], 2),
     ]
     stats = match_changes_once(_FakeConn(script))  # type: ignore[arg-type]
@@ -1746,7 +1768,7 @@ def test_both_watchdog_producers_tell_only_a_published_property() -> None:
     match_once(conn)  # type: ignore[arg-type]
     match_changes_once(conn)  # type: ignore[arg-type]
     inserts = [s for s, _ in conn.executed if "INSERT INTO notification_dispatches" in s]
-    watchdog = [s for s in inserts if "'watchdog'" in s]
+    watchdog = [s for s in inserts if _TELLS_WATCHDOG in s]
     sliced = [s for s in watchdog if "watchdog_slice_members" in s and not s.startswith("WITH slice AS")]
     # The fake serves both rows to every step: two slices, then each one's price step.
     assert len(watchdog) == 4 and len(sliced) == 1
@@ -1759,7 +1781,7 @@ def test_the_retraction_arm_hides_a_new_its_property_now_predates() -> None:
     """Ruling 5: a 'new' told as newly listed (or written before migration 735, when every one was)
     is hidden exactly when the property it now names was first seen more than NEW_WINDOW before the
     alert was told; a New match for any other reason names an older property by design. And a 'new'
-    its watchdog already told, unretracted, about the same property inside NEW_WINDOW: merge twins
+    every watchdog that caught it already told, unretracted, about the same property inside NEW_WINDOW: merge twins
     (the executed cases: tests/test_735_watchdog_notify_kinds_live.py). Derived, no placeholder
     (every statement embedding VISIBLE keeps its own parameters)."""
     from api.notifications import NEW_WINDOW, RETRACTED_SQL, VISIBLE_SQL
@@ -1769,11 +1791,14 @@ def test_the_retraction_arm_hides_a_new_its_property_now_predates() -> None:
              "WHERE rp.id = {a}.property_id AND rp.settled_at <= {a}.dispatched_at - interval '24 hours'))")
     assert RETRACTED_SQL == (
         f"(d.change_kind = 'new' AND ({stale.format(a='d')}"
-        " OR EXISTS (SELECT 1 FROM notification_dispatches tw WHERE tw.account_id = d.account_id"
-        " AND tw.subscription_id = d.subscription_id AND tw.collection_id IS NULL"
+        " OR NOT EXISTS (SELECT 1 FROM notification_dispatch_triggers own WHERE own.dispatch_id = d.id"
+        " AND NOT EXISTS (SELECT 1 FROM notification_dispatches tw"
+        " JOIN notification_dispatch_triggers twt ON twt.dispatch_id = tw.id"
+        " AND twt.subscription_id = own.subscription_id"
+        " WHERE tw.account_id = d.account_id"
         " AND tw.change_kind = 'new' AND tw.property_id = d.property_id AND tw.duplicate_of IS NULL"
         " AND tw.dispatched_at < d.dispatched_at AND tw.dispatched_at > d.dispatched_at - interval '24 hours'"
-        f" AND NOT {stale.format(a='tw')})))")
+        f" AND NOT {stale.format(a='tw')}))))")
     assert "%" not in VISIBLE_SQL
 
 
@@ -1798,7 +1823,7 @@ def test_match_changes_once_emits_price_drop_for_matching_subs() -> None:
             [(sub_id, {"category_main": "byt", "category_type": "pronajem"}, since, ["price_drop"])],
             1,
         ),
-        (lambda s: "INSERT INTO notification_dispatches" in s and "'watchdog'" in s, [], 2),
+        (lambda s: "INSERT INTO notification_dispatches" in s and _TELLS_WATCHDOG in s, [], 2),
         (lambda s: "INSERT INTO notification_dispatches" in s, [], 1),
     ]
     conn = _FakeConn(script)
@@ -1814,10 +1839,10 @@ def test_match_changes_once_emits_price_drop_for_matching_subs() -> None:
     fragment = " ".join(nf._CANONICAL_PRICE_STEPS.split())
     kind = "CASE WHEN e.price_czk < e.prev_price_czk THEN 'price_drop' ELSE 'price_rise' END"
     for sql, params in (watchdog, collection):
-        assert f"{fragment} INSERT" in sql
+        assert f"{fragment}, told AS (" in sql
         assert f"WHERE e.scraped_at > m.since AND {kind} = ANY(m.kinds)" in sql
         assert params["price_window"] == "7 days"
-        assert sql.endswith(ON_EVENT_CONFLICT)
+        assert sql.endswith(f"){nf._TOLD_COUNT}")
     sql, params = watchdog
     assert params["kinds"] == ["price_drop"], "it tells drops only"
     assert params["active_since"] == since and params["category_type"] == "pronajem"
@@ -1835,7 +1860,7 @@ def test_match_changes_once_with_no_live_watchdog_runs_only_the_collection_half(
                      "subscriptions_failed": 0, "changes_inserted": 0,
                      "collection_changes_inserted": 0}
     inserts = [s for s, _ in conn.executed if "INSERT INTO notification_dispatches" in s]
-    assert len(inserts) == 1 and "'collection_monitor'" in inserts[0]
+    assert len(inserts) == 1 and _TELLS_COLLECTION in inserts[0]
 
 
 
@@ -1955,16 +1980,23 @@ def _select_list(select: str) -> str:
 
 
 def _rendered(sql: str, row: dict[str, Any], params: dict[str, Any]) -> dict[str, Any]:
-    """column -> value the INSERT's SELECT list renders for one fixture row."""
+    """column -> value a producer's `told` renders for one fixture row (a subquery is left unrendered)."""
     sql = " ".join(sql.split())
-    head, select = sql.split("INSERT INTO notification_dispatches (", 1)[1].split(") SELECT ", 1)
-    columns = [c.strip() for c in head.split(",")]
-    expr = _Expr([*_tokens(_select_list(select)), "FROM"], row, params)
-    values = []
-    for n, _ in enumerate(columns):
-        values.append(expr.concat())
-        expr.take("," if n < len(columns) - 1 else "FROM")
-    return dict(zip(columns, values))
+    select = _select_list(sql.split("told AS ( SELECT ", 1)[1])
+    items, depth, start = [], 0, 0
+    for i, ch in enumerate(select):
+        depth += (ch == "(") - (ch == ")")
+        if ch == "," and depth == 0:
+            items.append(select[start:i])
+            start = i + 1
+    items.append(select[start:])
+    out: dict[str, Any] = {}
+    for item in items:
+        expr, _, alias = item.strip().rpartition(" AS ")
+        if not expr:
+            expr, alias = alias, alias.rsplit(".", 1)[-1]
+        out[alias] = None if expr.startswith("(SELECT") else _Expr([*_tokens(expr), "FROM"], row, params).concat()
+    return out
 
 
 _SUB = "46a6005f-dc32-4d94-9ced-4d262b57ef6b"
@@ -2032,79 +2064,153 @@ def test_every_producer_renders_the_identity_its_pre_w3_row_carries(
 ) -> None:
     from api import notifications as nf
 
-    out = _rendered(getattr(nf, statement), row, {"subscription_id": _SUB})
+    sql = " ".join(getattr(nf, statement).split())
+    out = _rendered(sql, {"account_id": "acct", **row}, {"subscription_id": _SUB})
     key = _pre_w3(kind, row)
     seg = key.split(":")
     assert out["event_ref"] == event_ref == _backfilled_652(kind, key, row)
-    if seg[0] == "wd":
-        assert (out["source_kind"], out["subscription_id"]) == ("watchdog", seg[1])
-    else:
-        assert (out["source_kind"], str(out["collection_id"])) == ("collection_monitor", seg[1])
+    # The source is the trigger's, never a column of the event (migration 787).
+    column = "subscription_id" if seg[0] == "wd" else "collection_id"
+    assert str(out["source_id"]) == seg[1]
+    assert f"INSERT INTO notification_dispatches ({nf._EVENT_COLUMNS}) SELECT t.account_id, " in sql
+    assert f"INSERT INTO notification_dispatch_triggers (dispatch_id, account_id, {column}) " in sql
     assert out["change_kind"] == seg[2]
     assert out["property_id"] == row["property_id"]
     if kind in ("new", "inactive", "reactivated"):
         assert str(out["property_id"]) == seg[3], "the key's property is the row's"
-    # The rest of the identity is the trigger's (account_id) or NULL: a detector has no actor,
-    # and a row has one source, so the other source column is NULL (source_ck).
-    other = "collection_id" if seg[0] == "wd" else "subscription_id"
-    assert {c for c in nf.EVENT_IDENTITY if c not in out} == {"account_id", "actor_account_id", other}
+    # The rest of the identity is NULL: a detector has no actor.
+    assert {c for c in nf.EVENT_IDENTITY if c not in out} == {"actor_account_id"}
 
 
-def _conflict_target(sql: str) -> tuple[str, ...]:
-    m = re.search(r"ON CONFLICT \(([^)]*)\) WHERE duplicate_of IS NULL DO NOTHING$", sql)
-    assert m, sql[-200:]
-    return tuple(c.strip() for c in m.group(1).split(","))
-
-
-def test_every_insert_conflicts_on_the_one_identity_and_writes_no_key() -> None:
-    """Each producer statement and the share grant end in ON CONFLICT (EVENT_IDENTITY) WHERE
-    duplicate_of IS NULL DO NOTHING, the partial unique index migration 653 builds, and none
-    writes the retired key or the snapshot column (a price row's snapshot is its event_ref)."""
+def test_every_producer_writes_the_event_once_and_its_source_as_a_trigger() -> None:
+    """Each producer statement tells through the one tail (`_tell`): the event INSERT ends in ON_EVENT_CONFLICT,
+    so an event another source already told is not written again, and the source joins the event's row, the
+    earliest one not a marked repeat, written by this statement or before it. The share grant conflicts on the
+    same identity. None writes the retired key or the snapshot column (a price row's snapshot is its event_ref)."""
     from api import notifications as nf
     from api import shares
 
     statements = [nf._WATCHDOG_PRICE_SQL, nf._WATCHDOG_SLICE_PRICE_SQL, nf._MONITOR_PRICE_SQL,
                   nf._MONITOR_INACTIVE_SQL, nf._MONITOR_REACTIVATED_SQL, nf._WATCHDOG_INACTIVE_SQL,
-                  nf._MONITOR_NEW_SOURCE_SQL, nf._WATCHDOG_NEW_SOURCE_SQL, nf._WATCHDOG_SLICE_NEW_SOURCE_SQL,
-                  shares._INSERT_SHARE_DISPATCH_SQL]
-    # A slice pass's New matches are one CTE of a longer statement: the same conflict, then RETURNING.
-    for sql in (nf._SLICE_SEED_SQL, nf._SLICE_PASS_SQL):
-        told = " ".join(sql.split()).split("told AS ( ", 1)[1].split(" RETURNING 1", 1)[0]
-        assert told.startswith("INSERT INTO notification_dispatches (")
-        assert _conflict_target(told) == nf.EVENT_IDENTITY and told.count("ON CONFLICT") == 1
-        assert "event_ref" in told.split(")", 1)[0] and "dedupe_key" not in sql
+                  nf._WATCHDOG_REACTIVATED_SQL, nf._MONITOR_NEW_SOURCE_SQL, nf._WATCHDOG_NEW_SOURCE_SQL,
+                  nf._WATCHDOG_SLICE_NEW_SOURCE_SQL, nf._SLICE_SEED_SQL, nf._SLICE_PASS_SQL]
+    same = ("{x}.account_id = t.account_id AND {x}.change_kind = t.change_kind AND {x}.property_id = t.property_id "
+            "AND {x}.event_ref IS NOT DISTINCT FROM t.event_ref")
     for sql in statements:
         sql = " ".join(sql.split())
+        assert sql.count("INSERT INTO notification_dispatches (") == 1, sql
         head = sql.split("INSERT INTO notification_dispatches (", 1)[1].split(")", 1)[0]
         columns = {c.strip() for c in head.split(",")}
-        assert "event_ref" in columns, sql
-        assert not columns & {"dedupe_key", "trigger_snapshot_id"}, sql
+        assert set(nf.EVENT_IDENTITY) - {"actor_account_id"} <= columns, sql
         assert "dedupe_key" not in sql and "trigger_snapshot_id" not in sql, sql
-        assert _conflict_target(sql) == nf.EVENT_IDENTITY
-        assert sql.count("ON CONFLICT") == 1
-    assert "actor_account_id" in " ".join(shares._INSERT_SHARE_DISPATCH_SQL.split())
+        assert f"FROM told t {nf.ON_EVENT_CONFLICT} RETURNING id, " in sql
+        assert sql.count("INSERT INTO notification_dispatch_triggers (") == 1
+        assert (f"SELECT e.id, e.dispatched_at FROM events e WHERE {same.format(x='e')} UNION ALL "
+                f"SELECT d.id, d.dispatched_at FROM notification_dispatches d WHERE {same.format(x='d')} "
+                "AND d.actor_account_id IS NULL AND d.duplicate_of IS NULL ) x "
+                "ORDER BY x.dispatched_at, x.id LIMIT 1) lead "
+                "WHERE true ON CONFLICT (dispatch_id, subscription_id, collection_id) DO NOTHING RETURNING 1") in sql
+        assert sql.endswith("SELECT (SELECT count(*) FROM events)"), "it answers the events it wrote"
+    share = " ".join(shares._INSERT_SHARE_DISPATCH_SQL.split())
+    assert share.endswith(nf.ON_EVENT_CONFLICT) and "actor_account_id" in share and "event_ref" in share
+    assert nf.ON_EVENT_CONFLICT == ("ON CONFLICT (account_id, change_kind, property_id, event_ref, actor_account_id) "
+                                    "WHERE duplicate_of IS NULL DO NOTHING"), "786's index, named"
+    assert "notification_dispatch_triggers" not in share, "a share has an actor, never a trigger"
 
 
-def test_event_identity_is_the_index_migration_653_builds() -> None:
-    """EVENT_IDENTITY, in index order, is notification_dispatches_identity_uq: NULLS NOT DISTINCT
-    (a NULL source, property or event_ref is one value) and partial on the unmarked rows."""
+def test_event_identity_is_the_index_migration_786_builds() -> None:
+    """EVENT_IDENTITY, in index order, is notification_dispatches_event_uq: NULLS NOT DISTINCT (a NULL
+    property, event_ref or actor is one value) and partial on the unmarked rows. No source is in it."""
     from api import notifications as nf
     from tests.migration_defs import MIGRATIONS
 
-    sql = " ".join((MIGRATIONS / "653_notifications_w3_event_identity.sql").read_text().split())
-    m = re.search(r"create unique index concurrently if not exists notification_dispatches_identity_uq "
+    assert not {"source_kind", "subscription_id", "collection_id"} & set(nf.EVENT_IDENTITY)
+    sql = " ".join((MIGRATIONS / "786_notification_event_identity.sql").read_text().split())
+    m = re.search(r"create unique index concurrently if not exists notification_dispatches_event_uq "
                   r"on public\.notification_dispatches \(([^)]*)\) nulls not distinct "
                   r"where duplicate_of is null;", sql)
-    assert m, "653 no longer builds the identity index this test reads"
+    assert m, "786 no longer builds the identity index this test reads"
     assert tuple(c.strip() for c in m.group(1).split(",")) == nf.EVENT_IDENTITY
-    # The repeat marking (a) partitions on the same eight columns, so it marks exactly what the
-    # index would refuse.
-    part = re.search(r"partition by ([^)]*?) order by dispatched_at, id\)", sql)
-    assert part and tuple(c.strip() for c in part.group(1).split(",")) == nf.EVENT_IDENTITY
+    # The repeat marking partitions on the same five columns, so it marks exactly what the index would refuse.
+    part = re.search(r"first_value\(d\.id\) over \(partition by ([^)]*?) order by d\.dispatched_at, d\.id\)", sql)
+    assert part and tuple(c.strip().removeprefix("d.") for c in part.group(1).split(",")) == nf.EVENT_IDENTITY
     # And the $post$ check names them in the same order.
     post = re.search(r"v_cols is distinct from array\[([^\]]*)\]", sql)
     assert post and tuple(c.strip(" '") for c in post.group(1).split(",")) == nf.EVENT_IDENTITY
+    # Each watchdog of a pass shares the pass's second, so two that a property enters together tell one event.
+    assert nf._ENTRY_REF == "%(entry_ref)s::text"
 
+
+# The event row's source columns (785 moved who caught an event to its trigger rows; 787 stops writing them).
+_LEGACY_SOURCE = ("subscription_id", "collection_id", "source_kind")
+_DISPATCHES = r"(?:public\.)?notification_dispatches\b"
+_SQL_WORDS = frozenset({"where", "set", "on", "join", "left", "inner", "right", "full", "cross", "natural", "lateral",
+                        "using", "values", "group", "order", "limit", "returning", "for", "as", "and", "or", "union",
+                        "select", "from", "default", "is", "in"})
+
+
+def _sql_strings(path: Any) -> list[str]:
+    """Every string a file holds, whitespace-folded: a .py file's literals as its parser joins them (an f-string's
+    holes read `{}`), any other file whole."""
+    import ast
+
+    if path.suffix != ".py":
+        return [" ".join(path.read_text().split())]
+    out = []
+    for node in ast.walk(ast.parse(path.read_text())):
+        if isinstance(node, ast.JoinedStr):
+            out.append("".join(v.value if isinstance(v, ast.Constant) else "{}" for v in node.values))
+        elif isinstance(node, ast.Constant) and isinstance(node.value, str):
+            out.append(node.value)
+    return [" ".join(t.split()) for t in out]
+
+
+def _legacy_source_uses(texts: list[str]) -> list[str]:
+    """What `texts` (one file's SQL) read or write of the event row's source columns: through an alias the file
+    binds to notification_dispatches or the bare table, in an INSERT's column list or an UPDATE's SET."""
+    aliases = {m.group(1) for t in texts for m in re.finditer(_DISPATCHES + r"(?:\s+AS)?\s+(\w+)", t, re.I)
+               if m.group(1).lower() not in _SQL_WORDS} | {"notification_dispatches"}
+    legacy = "|".join(_LEGACY_SOURCE)
+    hits: list[str] = []
+    for t in texts:
+        hits += [m.group(0) for a in sorted(aliases) for m in re.finditer(rf"\b{a}\.(?:{legacy})\b", t)]
+        for m in re.finditer(rf"INSERT INTO {_DISPATCHES}\s*\(([^)]*)\)", t, re.I):
+            hits += [c.strip() for c in m.group(1).split(",") if c.strip() in _LEGACY_SOURCE]
+        for m in re.finditer(rf"UPDATE {_DISPATCHES}(?:\s+\w+)?\s+SET\s+(.*?)(?:\bFROM\b|\bWHERE\b|$)", t, re.I):
+            hits += re.findall(rf"\b(?:{legacy})\s*=", m.group(1))
+    return hits
+
+
+def test_no_code_reads_or_writes_the_event_rows_source_columns() -> None:
+    """Who caught an event is its trigger rows (migration 785): nothing in api/, toolkit/ or scripts/ reads or
+    writes notification_dispatches.subscription_id, .collection_id or .source_kind (787 lets a row go without them;
+    a later migration drops them). Each file's SQL is read as written and, for a module naming the table, as it
+    renders it (the producers compose theirs from f-strings). Nothing is allowed to remain."""
+    import importlib
+    from pathlib import Path
+
+    root = Path(__file__).resolve().parents[2]
+    found: dict[str, list[str]] = {}
+    for top in ("api", "toolkit", "scripts"):
+        for path in sorted((root / top).rglob("*")):
+            if path.suffix not in {".py", ".sql", ".sh"} or "__pycache__" in path.parts:
+                continue
+            texts = _sql_strings(path)
+            if not any(re.search(_DISPATCHES, t) for t in texts):
+                continue
+            rel = path.relative_to(root)
+            if path.suffix == ".py":
+                module = importlib.import_module(".".join(rel.with_suffix("").parts))
+                texts += [" ".join(v.split()) for v in vars(module).values() if isinstance(v, str)]
+            found[rel.as_posix()] = _legacy_source_uses(texts)
+    assert {"api/notifications.py", "api/shares.py", "api/push_delivery.py", "toolkit/property_carriers.py"} <= set(found)
+    assert {path: hits for path, hits in found.items() if hits} == {}
+    # It sees the shape it retires: the feed's read, a producer's INSERT and a SET.
+    assert _legacy_source_uses([
+        "SELECT d.source_kind FROM notification_dispatches d",
+        "INSERT INTO notification_dispatches (subscription_id, change_kind) VALUES (%s, %s)",
+        "UPDATE notification_dispatches SET collection_id = 1 WHERE true",
+    ]) == ["d.source_kind", "subscription_id", "collection_id ="]
 
 def test_the_change_kinds_the_producers_write_are_the_check_652_allows() -> None:
     """Every change_kind a producer renders or a share writes is in migration 652's CHECK, and 652

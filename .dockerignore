@@ -8,7 +8,6 @@ tests
 .env.*
 README.md
 CLAUDE.md
-migrations
 .dockerignore
 Dockerfile
 .railway

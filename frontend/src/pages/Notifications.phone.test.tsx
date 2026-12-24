@@ -40,11 +40,7 @@ vi.mock('@/lib/queries', async (importOriginal) => ({
 
 const row: WatchdogDispatch = {
   id: 'd1',
-  source_kind: 'collection_monitor',
-  subscription_id: null,
-  subscription_name: null,
-  collection_id: 7,
-  collection_name: 'Vinohrady investice',
+  triggers: [{ kind: 'collection_monitor', id: '7', name: 'Vinohrady investice' }],
   property_id: 999,
   listing_id: 501,
   change_kind: 'price_drop',
@@ -77,12 +73,10 @@ const row: WatchdogDispatch = {
 const share: WatchdogDispatch = {
   ...row,
   id: 'd2',
-  source_kind: 'share',
+  triggers: [],
   change_kind: 'shared_collection',
   share_kind: 'collection',
   share_ref: '42',
-  collection_id: 42,
-  collection_name: 'Vinohrady',
   property_id: null,
   listing_id: null,
   display_label: null,
@@ -244,6 +238,22 @@ describe('<Notifications> at phone width', () => {
       fireEvent.click(within(sheet).getByRole('button', { name: 'Done' }));
       await waitFor(() => expect(screen.queryByRole('dialog', { name: menu })).toBeNull());
     }
+  });
+
+  /* Colour on the phone's own screens means a stage: a lit menu and an active filter are ink on inset. */
+  it('draws a lit menu and its active filter without copper', async () => {
+    renderPhone();
+    await screen.findByRole('link', { name: /^Price drop Praha 2/ });
+    fireEvent.click(screen.getByRole('button', { name: 'Type' }));
+    const sheet = await screen.findByRole('dialog', { name: 'Type' });
+    fireEvent.click(within(sheet).getByRole('button', { name: 'Price drop' }));
+    fireEvent.click(within(sheet).getByRole('button', { name: 'Done' }));
+    const lit = await screen.findByRole('button', { name: /^Type · 1/ });
+    expect(lit).toHaveClass('bg-[var(--color-inset)]', 'text-[var(--color-ink)]');
+    expect(lit.className).not.toContain('copper');
+    const chip = within(screen.getByRole('list', { name: 'Active filters' })).getByRole('listitem');
+    expect(chip).toHaveClass('bg-[var(--color-inset)]');
+    expect(chip.className).not.toContain('copper');
   });
 
   it('wraps a price whole, never opening a line on its separator', async () => {

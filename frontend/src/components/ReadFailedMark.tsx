@@ -16,28 +16,33 @@ const VARIANT_CLASS = {
     'inline-flex items-center gap-1.5 rounded-[var(--radius-sm)] border border-[var(--color-brick)]/40 bg-[var(--color-brick-soft)] px-3 py-1.5 text-[0.8rem] text-[var(--color-brick)]',
 } as const;
 
+const CZECH = { failed: 'se nepodařilo načíst', retry: 'Zkusit znovu' };
+
 export default function ReadFailedMark({
   what,
   onRetry,
   variant = 'overlay',
+  words = CZECH,
 }: {
   /* The thing that failed, as the sentence's subject: "Pipeline", "Kolekce"… */
   what: string;
   onRetry: () => void;
   /* `overlay` over a card photo, `header` spelled out. */
   variant?: keyof typeof VARIANT_CLASS;
+  /* An English page's own words. */
+  words?: typeof CZECH;
 }) {
   const spelled = variant === 'header';
   return (
     <button
       type="button"
       onClick={onRetry}
-      title={`${what} se nepodařilo načíst — zkusit znovu`}
+      title={`${what} ${words.failed} — ${words.retry.toLowerCase()}`}
       className={VARIANT_CLASS[variant]}
     >
       <AlertIcon className="h-3.5 w-3.5 shrink-0" />
-      <span className={spelled ? undefined : 'sr-only'}>{what} se nepodařilo načíst. </span>
-      <span className={spelled ? 'underline underline-offset-2' : 'sr-only'}>Zkusit znovu</span>
+      <span className={spelled ? undefined : 'sr-only'}>{what} {words.failed}. </span>
+      <span className={spelled ? 'underline underline-offset-2' : 'sr-only'}>{words.retry}</span>
     </button>
   );
 }

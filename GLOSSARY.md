@@ -453,8 +453,8 @@ or last seen, and how often or how much its price changed.
 _Avoid_: speed filter, TOM filter (alone)
 
 **Notification**:
-One notice in an account's feed: one property event from one watchdog or one watched collection,
-or one share. It names the watchdog or collection it came from.
+One notice in an account's feed: one property event, however many of the account's watchdogs and
+watched collections caught it, or one share. It names every watchdog and collection that caught it.
 _Avoid_: alert (alone), message, dispatch (in prose)
 
 **Property event**:

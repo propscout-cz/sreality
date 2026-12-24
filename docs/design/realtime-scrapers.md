@@ -570,8 +570,8 @@ lane_budget_s=HEALTH_PASS_BUDGET_SECONDS)`, never a copy.
   `pipeline_check_results` rows, 10,000 by `ctid` per statement until none is left. The attempt is
   stamped first, so a prune that raises waits a day, never a minute; a restart's prune finds only
   what aged out since the last one.
-- **Lazy import.** `verify_pipeline` is imported inside the pass. The image carries `scripts/`, but
-  `migrations/` is dockerignored, which is why `migration_drift` stays on GitHub.
+- **Lazy import.** `verify_pipeline` is imported inside the pass. The image carries `scripts/`, and
+  since #2727 `migrations/`, which `migration_drift` reads, so that check runs here too.
 - Heartbeat `details.health.last` = `{measured: [keys], pruned: n}` (`pruned` is null on a pass
   that did not prune). The watcher (`health_liveness()`, migration 620) judges the lane from its
   own pass in this heartbeat entry (the `health_lane` cell, migration 621: no completed pass for 10

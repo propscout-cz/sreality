@@ -174,7 +174,7 @@ crash killed the batch before its counters were written. Order the two so the sc
 never behind the code: apply, verify with a SELECT, then merge.
 
 `verify_pipeline`'s **`migration_drift`** check (2026-08-27) now catches the gap within one
-hourly canary tick, one cell per migration file since Health wave 6, and pushes an alarm. It probes the LIVE CATALOG for what the newest 25
+hour (the worker's health lane since #2727), one cell per migration file since Health wave 6, and pushes an alarm. It probes the LIVE CATALOG for what the newest 25
 migrations declare or drop, parsed by `scripts/migration_objects.py`. It deliberately does NOT read
 `supabase_migrations.schema_migrations`: that ledger's `name` is whatever the applier passed,
 so it matches the repo filename sometimes (`444_listings_discovered_at`) and not others
@@ -307,17 +307,6 @@ front page); `= 'byt'` → **6 buffers / 0.174 ms**, no Sort node. The client si
 three tests in its `.test.ts`. Genuine multi-selects still sort — that is a server-side
 relation question, not this one. When reading a slow `browse_list` plan, check the operator
 before anything else: a `Sort` node above the index scan is this defect's signature.
-
-**`listing_cover_public` is fast ONLY when filtered by `listing_id`.** It reduces `images`
-to one cover per listing with `DISTINCT ON (listing_id)` and then joins the CLIP-tag lateral
-to that already-reduced set (migration 416) — 44 rows / ~788 buffers for a 44-id board, versus
-901 rows / 901 lateral probes / 3,995 buffers reading `images_public` the old way. But the
-`DISTINCT ON` key is `listing_id` while the view also projects `id` and `sreality_id`: a
-predicate on either of those is evaluated ABOVE the `Unique` node, so the whole 10.4M-row
-scan runs first and the query returns `57014` under `authenticated`'s 8 s `statement_timeout`.
-Filter this view by `listing_id`, always. Its sreality-keyed sibling
-(`fetchImagesByListingIds` in `frontend/src/lib/queries.ts`) exists for the frozen-comparable
-id space and is NOT interchangeable — worth knowing before W7a collapses the image loaders.
 
 **Never hand-retype `rebuild_browse_list()`.** It blue-green
 DROP+CREATEs `browse_list` every tick, including the `GRANT SELECT ... TO authenticated` (never

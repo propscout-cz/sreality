@@ -561,8 +561,8 @@ def _dispatch(db: FakePg, sql: str, p: Mapping[str, Any]) -> list[tuple]:  # noq
             if g != gen:
                 continue
             if sql == S.RT_PAIRS_TOUCHING_SQL:
-                ids = set(p["ids"])
-                if lo not in ids and hi not in ids:
+                ids, chunk = set(p["ids"]), set(p["chunk"])
+                if not (lo in chunk or (hi in chunk and lo not in ids)):
                     continue
             elif sql == S.RT_PAIRS_WITHIN_SQL:
                 ids = set(p["ids"])

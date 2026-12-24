@@ -26,11 +26,7 @@ import type {
 
 const baseDispatch: WatchdogDispatch = {
   id: 'd1',
-  source_kind: 'watchdog',
-  subscription_id: 's1',
-  subscription_name: 'Praha 2+kk',
-  collection_id: null,
-  collection_name: null,
+  triggers: [{ kind: 'watchdog', id: 's1', name: 'Praha 2+kk' }],
   property_id: 999,
   listing_id: 501,
   change_kind: 'new',
@@ -63,14 +59,10 @@ const baseDispatch: WatchdogDispatch = {
 const share: WatchdogDispatch = {
   ...baseDispatch,
   id: 'd4',
-  source_kind: 'share',
+  triggers: [],
   change_kind: 'shared_collection',
   actor_email: 'owner@example.com',
   share_name: 'Vinohrady',
-  subscription_id: null,
-  subscription_name: null,
-  collection_id: 42,
-  collection_name: 'Vinohrady',
   share_kind: 'collection',
   share_ref: '42',
   property_id: null,
@@ -142,7 +134,7 @@ import {
   markAllNotificationsSeen,
   markWatchdogDispatchSeen,
 } from '@/lib/api';
-import { EVERY_ALERT } from '@/lib/feedFilter';
+import type { FeedFilter } from '@/lib/feedFilter';
 import { useUnreadCount } from '@/lib/unreadCount';
 import { familyTargets } from '@/lib/curationSync';
 import { fetchImagesForListingIds } from '@/lib/queries';
@@ -150,6 +142,8 @@ import { revalidate } from '@/lib/revalidate';
 import { bareImage } from '@/lib/types';
 import { expectNoNestedInteractive } from '@/test/a11y';
 import Notifications from './Notifications';
+
+const EVERY_ALERT: FeedFilter = { source: [], watchdog: [], collection: [], type: [], unread: false };
 
 /* The cache holds the first page as the infinite list stores it, and the API
  * answers the mount's refetch with that same page. */
@@ -339,17 +333,44 @@ describe('<Notifications> listing rows', () => {
      what kind of source told it first. */
   it('name their source by its kind, then its name', () => {
     const monitored: WatchdogDispatch = {
-      ...baseDispatch, id: 'd3', source_kind: 'collection_monitor', subscription_id: null,
-      subscription_name: null, collection_id: 7, collection_name: 'Vinohrady', property_id: 77,
-      change_kind: 'price_drop', display_label: 'Praha 2',
+      ...baseDispatch, id: 'd3', triggers: [{ kind: 'collection_monitor', id: '7', name: 'Vinohrady' }],
+      property_id: 77, change_kind: 'price_drop', display_label: 'Praha 2',
     };
-    const gone: WatchdogDispatch = { ...baseDispatch, id: 'd5', subscription_name: null, property_id: 78, display_label: 'Kladno' };
+    const gone: WatchdogDispatch = {
+      ...baseDispatch, id: 'd5', triggers: [{ kind: 'watchdog', id: 's1', name: null }], property_id: 78,
+      display_label: 'Kladno',
+    };
     renderPage({ ...feed, data: [baseDispatch, monitored, gone] });
     expect(within(screen.getByRole('link', { name: /^New match Praha 5/ })).getByText('Watchdog · Praha 2+kk'))
       .toBeInTheDocument();
     expect(within(screen.getByRole('link', { name: /^Price drop Praha 2/ })).getByText('Collection · Vinohrady'))
       .toBeInTheDocument();
     expect(within(screen.getByRole('link', { name: /^New match Kladno/ })).getByText('Watchdog')).toBeInTheDocument();
+  });
+
+  /* One market event is one row (rule 16): every watchdog and collection that caught it is
+     named on its grey line, in the order the API sends them (first catch first). */
+  it('name every source that caught the event, in wire order', () => {
+    const both: WatchdogDispatch = {
+      ...baseDispatch, id: 'd7', change_kind: 'price_drop', property_id: 79, display_label: 'Beroun',
+      triggers: [
+        { kind: 'watchdog', id: 's2', name: 'Domy - Praha a Střední Čechy' },
+        { kind: 'collection_monitor', id: '9', name: 'monitoring' },
+      ],
+    };
+    const reversed: WatchdogDispatch = {
+      ...both, id: 'd8', property_id: 80, display_label: 'Kolín',
+      triggers: [...both.triggers].reverse(),
+    };
+    renderPage({ ...feed, data: [both, reversed] });
+    const line = within(screen.getByRole('link', { name: /^Price drop Beroun/ }))
+      .getByText('Watchdog · Domy - Praha a Střední Čechy').closest('p')!;
+    expect(line.textContent).toBe('Watchdog · Domy - Praha a Střední Čechy · Collection · monitoring');
+    /* On the phone a wrapped line never opens on the separator. */
+    const sep = within(line).getByText('·', { exact: false, selector: 'span.max-md\\:hidden' });
+    expect(sep.textContent).toBe(' · ');
+    expect(within(screen.getByRole('link', { name: /^Price drop Kolín/ })).getByText('Collection · monitoring')
+      .closest('p')!.textContent).toBe('Collection · monitoring · Watchdog · Domy - Praha a Střední Čechy');
   });
 
   it('render a row with nothing to open as a button that only marks it read', async () => {
@@ -370,12 +391,12 @@ describe('<Notifications> filters', () => {
     return screen.findByRole('group', { name: menu });
   };
 
-  it('offers each whole source, every watchdog and the collections I monitor', async () => {
+  it('offers each whole source, every watchdog and every collection of mine, monitored or not', async () => {
     renderPage();
     const from = await open('From');
     await within(from).findByRole('button', { name: 'Shortlist' });
     expect(within(from).getAllByRole('button').map((b) => b.textContent)).toEqual([
-      'All collections', 'Shortlist', 'All watchdogs', 'Praha 2+kk', 'Domy Brno', 'Shared with me',
+      'All collections', 'Shortlist', 'Archiv', 'All watchdogs', 'Praha 2+kk', 'Domy Brno', 'Shared with me',
     ]);
     expect(within(from).queryByRole('button', { name: 'System' })).toBeNull();
   });
@@ -385,16 +406,16 @@ describe('<Notifications> filters', () => {
     const from = await open('From');
     fireEvent.click(await within(from).findByRole('button', { name: 'Praha 2+kk' }));
     fireEvent.click(within(from).getByRole('button', { name: 'Shortlist' }));
-    await waitFor(() => expect(lastFilter()).toEqual({ ...EVERY_ALERT, watchdogs: [W1], collections: [7] }));
+    await waitFor(() => expect(lastFilter()).toEqual({ ...EVERY_ALERT, watchdog: [W1], collection: [7] }));
     expect(screen.getByRole('button', { name: /^From · 2/ })).toBeInTheDocument();
 
     fireEvent.click(within(from).getByRole('button', { name: 'All watchdogs' }));
     await waitFor(() =>
-      expect(lastFilter()).toEqual({ ...EVERY_ALERT, sources: ['watchdog'], collections: [7] }));
+      expect(lastFilter()).toEqual({ ...EVERY_ALERT, source: ['watchdog'], collection: [7] }));
     expect(within(from).getByRole('button', { name: 'Praha 2+kk' })).toHaveAttribute('aria-pressed', 'false');
 
     fireEvent.click(within(from).getByRole('button', { name: 'Domy Brno' }));
-    await waitFor(() => expect(lastFilter()).toEqual({ ...EVERY_ALERT, watchdogs: [W2], collections: [7] }));
+    await waitFor(() => expect(lastFilter()).toEqual({ ...EVERY_ALERT, watchdog: [W2], collection: [7] }));
   });
 
   it('asks for the picked event kinds in stored order, under the labels the alerts carry', async () => {
@@ -405,20 +426,20 @@ describe('<Notifications> filters', () => {
     ]);
     fireEvent.click(within(type).getByRole('button', { name: 'Left the market' }));
     fireEvent.click(within(type).getByRole('button', { name: 'Price drop' }));
-    await waitFor(() => expect(lastFilter()).toEqual({ ...EVERY_ALERT, kinds: ['price_drop', 'inactive'] }));
+    await waitFor(() => expect(lastFilter()).toEqual({ ...EVERY_ALERT, type: ['price_drop', 'inactive'] }));
   });
 
   it('names every choice that is on under the bar, each with its own remove', async () => {
-    renderPage(feed, `/notifications?source=share&watchdog=${W1}&type=inactive`);
+    renderPage(feed, `/notifications?source=collection_monitor&watchdog=${W1}&type=inactive`);
     const active = await screen.findByRole('list', { name: 'Active filters' });
     await within(active).findByText('Watchdog · Praha 2+kk');
     expect(within(active).getAllByRole('listitem').map((li) => li.textContent)).toEqual([
-      'Shared with me', 'Watchdog · Praha 2+kk', 'Left the market',
+      'All collections', 'Watchdog · Praha 2+kk', 'Left the market',
     ]);
-    expect(lastFilter()).toEqual({ ...EVERY_ALERT, sources: ['share'], watchdogs: [W1], kinds: ['inactive'] });
+    expect(lastFilter()).toEqual({ ...EVERY_ALERT, source: ['collection_monitor'], watchdog: [W1], type: ['inactive'] });
 
     fireEvent.click(within(active).getByRole('button', { name: 'Remove filter Watchdog · Praha 2+kk' }));
-    await waitFor(() => expect(lastFilter()).toEqual({ ...EVERY_ALERT, sources: ['share'], kinds: ['inactive'] }));
+    await waitFor(() => expect(lastFilter()).toEqual({ ...EVERY_ALERT, source: ['collection_monitor'], type: ['inactive'] }));
   });
 
   it('keeps a picked watchdog or collection the lists no longer hold as a clearable #id', async () => {
@@ -432,17 +453,36 @@ describe('<Notifications> filters', () => {
   });
 
   it('drops what the API would refuse from a hand-edited link, never failing the feed', async () => {
-    renderPage(feed, '/notifications?watchdog=nope&collection=x,7&type=shared_collection,new&source=system&read=unread');
+    renderPage(feed, '/notifications?watchdog=nope&collection=x,1e21,-3,7.5,7&type=shared_collection,new&source=system&read=unread');
     await waitFor(() =>
-      expect(lastFilter()).toEqual({ ...EVERY_ALERT, collections: [7], kinds: ['new'], unread: true }));
+      expect(lastFilter()).toEqual({ ...EVERY_ALERT, collection: [7], type: ['new'], unread: true }));
   });
 
-  it('marks read what the filter shows, and the button says so', async () => {
+  /* A share is no property event: the two never stand together, the last pick wins. */
+  it('lets go of Shared when a type is picked, and of the types when Shared is', async () => {
+    renderPage(feed, '/notifications?source=share,watchdog');
+    const type = await open('Type');
+    fireEvent.click(within(type).getByRole('button', { name: 'Price drop' }));
+    await waitFor(() =>
+      expect(lastFilter()).toEqual({ ...EVERY_ALERT, source: ['watchdog'], type: ['price_drop'] }));
+    fireEvent.click(screen.getByRole('button', { name: /^Type/ }));
+
+    const from = await open('From');
+    fireEvent.click(within(from).getByRole('button', { name: 'Shared with me' }));
+    await waitFor(() => expect(lastFilter()).toEqual({ ...EVERY_ALERT, source: ['watchdog', 'share'] }));
+  });
+
+  it('reads a link that holds both Shared and a type as the type alone', async () => {
+    renderPage(feed, '/notifications?source=share&type=price_drop');
+    await waitFor(() => expect(lastFilter()).toEqual({ ...EVERY_ALERT, type: ['price_drop'] }));
+  });
+
+  it('marks read what the filter shows, under the one button', async () => {
     vi.mocked(useUnreadCount).mockReturnValue({ visible: true, count: 2 });
     renderPage(feed, `/notifications?watchdog=${W1}`);
-    fireEvent.click(screen.getByRole('button', { name: 'Mark these read' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Mark all read' }));
     await waitFor(() =>
-      expect(markAllNotificationsSeen).toHaveBeenCalledWith({ ...EVERY_ALERT, watchdogs: [W1] }));
+      expect(markAllNotificationsSeen).toHaveBeenCalledWith({ ...EVERY_ALERT, watchdog: [W1] }));
   });
 
   it('marks everything read under no filter, and under Unread alone', async () => {
@@ -501,8 +541,6 @@ describe('<Notifications> share rows', () => {
       id: 'd5',
       share_name: null,
       share_mode: 'edit' as const,
-      collection_id: null,
-      collection_name: null,
       change_kind: 'shared_pipeline' as const,
       share_kind: 'pipeline' as const,
       share_ref: '0b0b0b0b-0000-4000-8000-000000000002',
@@ -523,8 +561,6 @@ describe('<Notifications> share rows', () => {
       ...share,
       id: 'd6',
       share_name: 'Ceny Praha',
-      collection_id: null,
-      collection_name: null,
       change_kind: 'shared_dashboard' as const,
       share_kind: 'dashboard' as const,
       share_ref: '6f1c2d3e-0000-4000-8000-000000000001',
@@ -541,8 +577,9 @@ describe('<Notifications> share rows', () => {
   });
 
   it('renders a share it cannot open as text alone, with no link', () => {
-    renderPage({ ...feed, data: [{ ...share, share_kind: null, share_ref: null }] });
-    expect(screen.getByRole('button', { name: /^Shared collection Something was shared with you\./ })).toBeInTheDocument();
+    renderPage({ ...feed, data: [{ ...share, share_ref: null }] });
+    expect(screen.getByRole('button', { name: /^Shared collection owner@example\.com shared the collection "Vinohrady"/ }))
+      .toBeInTheDocument();
     expect(screen.queryByRole('link')).toBeNull();
   });
 
