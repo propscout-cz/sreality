@@ -742,6 +742,8 @@ class SqlStore:
         # as `SqlFacts._slices` reads them (E931, E1007).
         self.deadline = deadline
         self.stopping = stopping
+        # E1008: the rows whose guard columns `put_cuts` filled in this pass.
+        self.guards_filled = 0
         # WHICH SCORER TOOK THE DECISION, stamped on every row this store writes (E90a). The
         # columns existed and the lane wrote `evidence["_model"]` into them — a key nothing has
         # ever set — so all 15,923 rows of the live generation `rt` carry a NULL model_version
@@ -882,9 +884,9 @@ class SqlStore:
                 self._fp[listing_id] = replace(row, cut=cut)
         for start in range(0, len(bare), FACT_CHUNK):
             _in_time(self.deadline, self.stopping)
-            self._run(RT_FP_GUARD_FILL_SQL, {
+            self.guards_filled += len(self._query(RT_FP_GUARD_FILL_SQL, {
                 "generation": self.generation, "ids": bare[start:start + FACT_CHUNK],
-                "cursor": CURSOR_CHANGED})
+                "cursor": CURSOR_CHANGED}))
 
     def put_decision_digests(self, dds: Mapping[int, str]) -> None:
         ids = sorted(int(i) for i in dds)
