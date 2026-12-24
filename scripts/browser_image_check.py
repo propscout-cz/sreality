@@ -6,7 +6,8 @@ proves the teardown: once the fetcher is closed, this process holds no child, li
 
 `--page FILE --pages N` then loads FILE N times on one browser, as one exit IP's session does, and prints the memory
 the check's process tree holds: information for a browser walk's `memory_mb`, never a verdict. Chromium runs as its
-own process group (Playwright launches it detached), so the job runner's `peak_rss_mb` never counts it.
+own process group (Playwright launches it detached); the job runner's `peak_rss_mb` counts it since #2689. The check
+reports PSS and the runner records summed RSS, so a browser walk's `peak_rss_mb` reads above the figure here.
 """
 
 from __future__ import annotations
