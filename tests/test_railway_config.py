@@ -247,7 +247,7 @@ def test_the_runner_drain_outlasts_its_own_fallback() -> None:
 
 def test_the_runner_replica_is_the_registrys_replica() -> None:
     """The co-tenancy census sizes jobs against jobs.REPLICA_MEMORY_MB, which must be the limit Railway sets: it
-    counts decimal bytes, so 8 GB is 8e9 B, 7,629 MiB in the cgroup. No job asks for more CPUs than a replica has."""
+    counts decimal bytes, so 12 GB is 12e9 B, 11,444 MiB in the cgroup. No job asks for more CPUs than a replica has."""
     memory, cpus = iac_constant("RUNNER_MEMORY_BYTES"), iac_constant("RUNNER_CPUS")
     assert memory // 2**20 == jobs.REPLICA_MEMORY_MB, f"{memory} B is {memory // 2**20} MiB"
     assert [j.name for j in jobs.declared() if j.cpus > cpus] == []
