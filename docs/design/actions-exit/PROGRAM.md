@@ -108,14 +108,14 @@ production.
   when the last one moves; and, computed from the workflow files with no hand-kept ledger, every job runs on
   exactly one host.
 - **One service** (`python -m scraper.job_runner run`, exec form: a shell as PID 1 forwards no SIGTERM), **two
-  identical replicas**, 8 GB / 4 vCPU each,
+  identical replicas**, 12 GB / 4 vCPU each (8 GB until #2031),
   `restartPolicy ALWAYS`, built from the same Dockerfile, whose `ARG EXTRAS` shipped with
   #2060 (no default; unset installs `api`): the runner sets `EXTRAS: "api,clip,geo"` in its `.railway/railway.ts`
   env (`api,browser,clip,geo` since #2031), so CPU torch, the pinned CLIP weights (revision 3d74acf9) and the geo
   wheels live in this image only.
   `watchPatterns` cover the trees jobs import. **As built (#2025):** service `job-runner` in the realtime-worker
   project (no new project); `drainingSeconds` 250, outlasting the runner's own 180 s drain by its last tick and
-  forget (243 s); 8 GB is 8e9 B = 7,629 MiB (`jobs.REPLICA_MEMORY_MB`); the watch patterns are every tree the
+  forget (243 s); 12 GB is 12e9 B = 11,444 MiB (`jobs.REPLICA_MEMORY_MB`; 8e9 B = 7,629 MiB until #2031); the watch patterns are every tree the
   Dockerfile copies (a census); the torch and CLIP layer is keyed on the checkpoint pin alone and proven offline in
   the build and in `CI: runner image`. Its one secret is a reference to the worker service's `SUPABASE_DB_URL`
   (ruling #2025-R3's default, not a shared variable): one value to rotate, and a worker rotation redeploys it.
