@@ -562,9 +562,10 @@ def test_the_changed_feed_skips_a_listings_first_snapshot_and_still_crosses_it()
         return [item.listing_id for item in items if item.feed == "changed"]
 
     work = SqlWork(db, SCOPE, GEN, revive_slice=0, enter_slice=0, evidence_slice=0)
-    assert changed(work, 5) == [5], "a share of one: 92, never the arrival at 90"
+    # A limit of three: the two arrivals and one change fill it, so no room is left (E1009).
+    assert changed(work, 3) == [5], "a share of one: 92, never the arrival at 90"
     assert db.cursors[CURSOR_CHANGED]["last_snapshot_id"] == 92, "stops at the row it took"
-    assert changed(work, 5) == [6]
+    assert changed(work, 3) == [6]
     assert db.cursors[CURSOR_CHANGED]["last_snapshot_id"] == 93
     db.cursors.pop(CURSOR_CHANGED)
     db.snapshots[2:] = []
