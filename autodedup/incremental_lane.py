@@ -1506,6 +1506,8 @@ class SqlWork:
     as many passes as the corpus has arrivals to reach the handful that matter. When more rows
     survive than the claim's share, the list is cut and the cursor stops at the last row taken,
     so the invariant survives the optimisation: no cursor passes a row this pass did not decide.
+    The invariant is per ADVERT: a second snapshot of an advert the changed feed already holds
+    in this claim is crossed without a slot, because the pass reads that advert once (E1009).
 
     `scope` has no default on purpose. An unscoped `SqlWork` is the whole-corpus lane the
     operator refused, and the cheapest way to keep it unwritten is to keep it unconstructible."""
@@ -1837,16 +1839,25 @@ class SqlWork:
         # property whose advert changed or closed shows the old grouping until it is read; the
         # sweep re-reads what a pass already decided. A change's row is a SNAPSHOT: one of an
         # advert this feed already holds in this claim is the same read, so it costs no slot
-        # and the cursor crosses it. No statement, as above.
+        # and the cursor crosses it. No statement, as above. Their room is what the limit
+        # still holds once the sweep's floor and the re-claims have theirs, so this top-up
+        # never makes a claim larger than the limit; and the re-claims' slots are kept on a
+        # retry too (E1005 refused them, the same deadline is running): the slots a refusal
+        # freed go to the arrivals and the sweep as before, never to the costliest rows.
         c_ids, c_stamps, c_cursors, changed_end = changed_left
         f_ids, f_stamps, flip_stamp_end, flip_id_end = flipped_left
-        room = max(0, limit - len(items) - stale)
+        retiring = {item.listing_id for item in items if item.retire}
+        kept = (sum(1 for i in self.stale_claims if i not in retiring)
+                + (max(1, limit // 10) if self.rescore is not None and self.rescore_slice
+                   else 0))
+        room = max(0, limit - len(items) - kept)
         held = {item.listing_id for item in items if item.feed == "changed"}
-        f_extra = min(len(f_ids), room - min(room - room // 2, len(set(c_ids) - held)))
+        # An odd room's extra slot is the delistings': theirs is the longer backlog.
+        f_extra = min(len(f_ids), room - min(room // 2, len(set(c_ids) - held)))
         c_extra = 0
         for listing_id, stamp in zip(c_ids, c_stamps):
             if listing_id not in held:
-                if len(items) + stale + f_extra >= limit:
+                if len(items) + kept + f_extra >= limit:
                     break
                 held.add(listing_id)
                 items.append(WorkItem(int(listing_id), "changed", _epoch(stamp), None))
@@ -1869,9 +1880,9 @@ class SqlWork:
         # are (`redecide`): its retrieval runs under the new
         # settings (C4c's window candidates reach an advert nothing else re-claims) and every
         # pair it holds is decided again. It takes what the feeds above left of the limit, never
-        # less than a tenth (E1009: a fifth until the feeds above could take the whole limit; the
-        # floor rides on top of the limit, and a re-read must not cost a pass a fifth more while
-        # a change waits).
+        # less than a tenth (E1009: a fifth until then). The changes and the delistings leave it
+        # that tenth inside the limit; only the arrivals can fill the limit, and the floor then
+        # rides on top of it, as it always did.
         if self.rescore is not None and self.rescore_slice:
             # The stale re-claims below ride on the same pass: the sweep leaves them their room
             # (`stale`, counted above, where the arrivals' top-up left it too), so a pass holds

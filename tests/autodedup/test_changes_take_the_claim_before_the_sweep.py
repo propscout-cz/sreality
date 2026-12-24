@@ -104,18 +104,19 @@ def test_changes_and_delistings_share_the_room_and_each_cursor_stops_at_its_last
     record = _sweep(db, range(1, 41))
     work = _work(db, rescore=record)
     items = work.claim(50)
-    assert _feeds(items) == {"changed": 25, "flipped": 25, "rescore": 5}, (
-        "a fifth each, half the thirty left each, and the sweep's tenth on top")
-    assert work.waiting == {"new": 0, "changed": 75, "flipped": 75}
+    assert _feeds(items) == {"changed": 22, "flipped": 23, "rescore": 5}, (
+        "a fifth each, the 25 left once the sweep has its tenth (the odd slot the delistings')")
+    assert len(items) == work.claim_bound["limit"] == 50, "never a claim above the limit"
+    assert work.waiting == {"new": 0, "changed": 78, "flipped": 77}
     assert work.claim_bound["cut"] is True
     work.commit(items)
-    assert db.cursors[CURSOR_CHANGED]["last_snapshot_id"] == snapshot_ids[24]
-    assert db.cursors[CURSOR_FLIPPED]["last_listing_id"] == 325
-    assert db.cursors[CURSOR_FLIPPED]["watermark"] == db.listings[325]["inactive_at"]
+    assert db.cursors[CURSOR_CHANGED]["last_snapshot_id"] == snapshot_ids[21]
+    assert db.cursors[CURSOR_FLIPPED]["last_listing_id"] == 323
+    assert db.cursors[CURSOR_FLIPPED]["watermark"] == db.listings[323]["inactive_at"]
     again = _work(db, rescore=record)
     rest = again.claim(50)
-    assert [i.listing_id for i in rest if i.feed == "changed"] == list(range(126, 151))
-    assert [i.listing_id for i in rest if i.feed == "flipped"] == list(range(326, 351))
+    assert [i.listing_id for i in rest if i.feed == "changed"] == list(range(123, 145))
+    assert [i.listing_id for i in rest if i.feed == "flipped"] == list(range(324, 347))
 
 
 def test_the_half_one_feed_does_not_need_goes_to_the_other() -> None:
@@ -179,6 +180,21 @@ def test_the_re_claims_riding_a_pass_keep_their_slots() -> None:
     record = _sweep(db, range(1, 61))
     work = _work(db, stale_claims=list(range(1, 21)), stale_waiting=20, rescore=record)
     feeds = _feeds(work.claim(50))
-    assert feeds == {"changed": 15, "flipped": 15, "rescore": 1, "stale": 20}, feeds
-    assert _feeds(work.claim(50)) == {"changed": 25, "flipped": 25, "rescore": 5}, (
-        "a retry carries no re-claims (E960)")
+    assert feeds == {"changed": 12, "flipped": 13, "rescore": 5, "stale": 20}, feeds
+    assert sum(feeds.values()) == 50
+    assert _feeds(work.claim(50)) == {"changed": 12, "flipped": 13, "rescore": 25}, (
+        "a retry carries no re-claims (E960); the slots E1005 freed are the sweep's, as before, "
+        "never the costliest rows' under the same deadline")
+
+
+def test_at_the_cap_of_25_and_at_a_limit_of_one() -> None:
+    db = FakePg()
+    _flips(db, range(301, 401))
+    _changes(db, list(range(101, 201)))
+    _seeded(db)
+    assert _feeds(_work(db).claim(25)) == {"changed": 12, "flipped": 13}
+    record = _sweep(db, range(1, 41))
+    assert _feeds(_work(db, rescore=record).claim(25)) == {
+        "changed": 11, "flipped": 12, "rescore": 2}
+    assert _feeds(_work(db, rescore=record).claim(1)) == {
+        "changed": 1, "flipped": 1, "rescore": 1}, "each feed's one row, as before: no room"
