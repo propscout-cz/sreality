@@ -11,6 +11,7 @@ feature; only the veto yields. The lane vetoes a neighbour on its stored `rt_fp`
 
 from __future__ import annotations
 
+import itertools
 import json
 import re
 from pathlib import Path
@@ -200,8 +201,11 @@ def test_a_filled_guard_answers_as_the_null_one_unless_floor() -> None:
     sources = [None, "sreality", "idnes", "bazos", *settings.area_veto_basis_floor_exempt]
     bases = [None, "usable", "floor", "total", "plot", "unknown"]
 
-    def side(listing_id: int, area: float, source: str | None, basis: str | None) -> GuardRow:
-        return GuardRow(listing_id, "byt", "prodej", area, "2+kk", 3, source, basis)
+    categories = ["byt", "dum", "komercni", "pozemek"]
+
+    def side(listing_id: int, area: float, source: str | None, basis: str | None,
+             main: str, deal: str) -> GuardRow:
+        return GuardRow(listing_id, main, deal, area, "2+kk", 3, source, basis)
 
     # Every answer retrieval draws from a guard row: the veto, the gallery bar a non-exempt
     # gap must clear, the two window readings, and the exemption itself.
@@ -210,21 +214,21 @@ def test_a_filled_guard_answers_as_the_null_one_unless_floor() -> None:
                lambda a, b: in_exemption_window(a, b, settings),
                lambda a, b: gallery_window_only(a, b, settings),
                lambda a, b: area_basis_exempt(a, b, area_rel_diff(a.area_m2, b.area_m2), settings))
-    moved = 0
-    for area in (62.0, 66.0, 68.0, 70.0, 75.0, 90.0):
-        for other_source in sources:
-            for other_basis in bases:
-                other = side(2, area, other_source, other_basis)
-                bare = side(1, 60.0, None, None)
-                for source in sources[1:]:
-                    for basis in bases:
-                        filled = side(1, 60.0, source, basis)
-                        same = all(read(bare, other) == read(filled, other)
-                                   and read(other, bare) == read(other, filled)
-                                   for read in readers)
-                        if basis == "floor":
-                            moved += not same
-                        else:
-                            assert same, (area, other_source, other_basis, source, basis)
-    assert moved, "a floor row answers differently somewhere, or the exclusion guards nothing"
-
+    moved: set[str] = set()
+    for main, other_main, deal, other_deal in itertools.product(
+            categories, categories, ("prodej", "pronajem"), ("prodej", "pronajem")):
+        for area in (62.0, 66.0, 68.0, 70.0, 75.0, 90.0):
+            for other_source, other_basis in itertools.product(sources, bases):
+                other = side(2, area, other_source, other_basis, other_main, other_deal)
+                bare = side(1, 60.0, None, None, main, deal)
+                for source, basis in itertools.product(sources[1:], bases):
+                    filled = side(1, 60.0, source, basis, main, deal)
+                    same = all(read(bare, other) == read(filled, other)
+                               and read(other, bare) == read(other, filled)
+                               for read in readers)
+                    if basis != "floor":
+                        assert same, (main, other_main, deal, other_deal, area, other_source,
+                                      other_basis, source, basis)
+                    elif not same:
+                        moved.add(main)
+    assert moved == set(categories), "a floor row answers anew in every category, or one is unread"
