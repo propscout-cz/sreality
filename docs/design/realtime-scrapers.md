@@ -418,7 +418,11 @@ nothing else.
   moved), the lease is freed and the pass records its rate HALVED, so the next claim is half the
   size. The claim is the engine's: its time budget (half the deadline) × the rate it measured. A
   pass the pair budget refuses keeps the rate it started from (E970): the refusal measures the
-  neighbourhood, not the claim, and halving it froze the lane at one advert after a digest move. The
+  neighbourhood, not the claim, and halving it froze the lane at one advert after a digest move. Outside a
+  build, a pass that carries re-claims is refused above 30,000 pairs to decide and runs its feeds
+  without them; the next pass is offered half as many, and a commit restores the full offer only
+  when it left half of that unused (E1005, `reclaims_refused`). A deploy that cuts a pass halves the
+  rate once a cut pass, so a batch of merges lands as one restart. The
   worker's statement-refusing deadline wrapper and in-process back-off are gone. Deadline + one
   120 s statement stays under the 1,200 s stall warn and `LANE_PASS_TIMEOUT_SECONDS`; the 2,400 s
   lease also covers the reconcile's last group. A calibration re-cut is a tick of its own under the

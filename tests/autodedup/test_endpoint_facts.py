@@ -506,9 +506,9 @@ def test_a_queued_backlog_that_cannot_fit_never_keeps_an_arrival_from_committing
         tmp_path, monkeypatch: pytest.MonkeyPatch) -> None:
     """The review of #1822's probe: nine adverts queued as two stale groups whose re-claim
     exceeds the pair budget an arrival alone fits. The re-claim rides the pass's FIRST attempt
-    only, so the refused attempt's retry is the normal feeds alone and the arrival commits; both
-    groups are stamped tried as the pass ends (E973), so the next pass does not offer them
-    again."""
+    only, so the refused attempt's retry is the normal feeds alone and the arrival commits. An
+    offer of two groups refused whole names neither (E1005): none is stamped, and the next pass
+    offers the head again while its arrivals still commit."""
     from autodedup import incremental_lane, reconcile
 
     monkeypatch.setattr(incremental_lane.SqlWork, "_evidence_feed", lambda self, *a, **k: [])
@@ -533,18 +533,19 @@ def test_a_queued_backlog_that_cannot_fit_never_keeps_an_arrival_from_committing
     assert out["counts"]["pairs_to_decide_by_attempt"][0] > budget
     assert (GEN, 4100) in queued.rt_fp, "the arrival is decided and stored"
     assert out["evidence"]["stale_claimed"] == 0, "the committed attempt re-claimed none"
-    assert set(queued.settings[reconcile.tried_key(GEN)]) == {str(ids[0]), str(ids[4])}
+    assert reconcile.tried_key(GEN) not in queued.settings
     again = incremental_lane.run_incremental(lambda: queued)
-    assert not again["aborted"] and again["counts"]["attempts"] == 1
-    assert not again["feeds"].get("stale"), "both groups backed off for TRIED_BACKOFF_HOURS"
+    assert not again["aborted"] and again["counts"]["attempts"] == 2
+    assert again["reclaims_refused"] == 9, "offered again, and the feeds commit again"
 
 
 def test_a_pass_that_dies_with_re_claims_pauses_them_once_and_halves_them(
         tmp_path, monkeypatch: pytest.MonkeyPatch) -> None:
     """The re-claim's budget is kept like the rate (E941): a pass carrying re-claims that dies
     (here its deadline) leaves its count in flight; the next pass offers none and halves the
-    budget, the one after offers the half, and a pass that commits with its re-claims makes the
-    budget whole again. Here the budget starts at four so the nine-advert world shows it."""
+    budget, the one after offers the half, and a pass that commits with its re-claims and half
+    the clock's pairs to spare (E1005) makes the budget whole again. Here the budget starts at
+    four so the nine-advert world shows it."""
     from autodedup import incremental_lane, reconcile
     from autodedup.incremental import PassDeadline
 
@@ -575,9 +576,279 @@ def test_a_pass_that_dies_with_re_claims_pauses_them_once_and_halves_them(
     assert not halved["aborted"] and halved["feeds"].get("stale") == 2
     assert halved["evidence"]["stale_budget"] == 2
     assert world.settings[reconcile.budget_key(GEN)] == {"budget": reconcile.STALE_FLOOR}, (
-        "committed with its re-claims: whole again")
+        "committed with its re-claims and room: whole again")
     whole = incremental_lane.run_incremental(lambda: world)
     assert whole["feeds"].get("stale") == len(ids) - 6, "the rest, untried, at the full budget"
+
+
+def _queued_world(path, monkeypatch: pytest.MonkeyPatch):
+    """A built world with every advert stale and handed on as two groups, and one arrival."""
+    from autodedup import incremental_lane, reconcile
+
+    monkeypatch.setattr(incremental_lane.SqlWork, "_evidence_feed", lambda self, *a, **k: [])
+    _open_scope(monkeypatch)
+    world = _built_world(path)
+    ids = sorted(i for (_g, i) in world.rt_fp)
+    for row in world.rt_fp.values():
+        row["updated_at"] = world.now - timedelta(hours=reconcile.FRESH_DECISION_HOURS + 1)
+    world.settings[reconcile.redecide_key(GEN)] = [ids[:4], ids[4:]]
+    _arrive(world)
+    return world, ids
+
+
+def _refuse_the_re_claims(monkeypatch: pytest.MonkeyPatch, when=lambda work: True):
+    """The clock's pair budget refuses the attempt that carries re-claims, whatever its pairs,
+    while `RECLAIM_PAIRS` stays above what the feeds alone decide. Returns the undo."""
+    from autodedup import incremental_lane
+
+    real = incremental_lane.run_pass_bounded
+
+    def clock(store, facts, work, *args, **kwargs):
+        if kwargs.get("attempts") == 1 and when(work):
+            kwargs["limits"] = replace(kwargs["limits"], max_pairs=-1)
+        return real(store, facts, work, *args, **kwargs)
+
+    monkeypatch.setattr(incremental_lane, "run_pass_bounded", clock)
+    return lambda: monkeypatch.setattr(incremental_lane, "run_pass_bounded", real)
+
+
+def test_re_claims_over_the_clocks_pairs_stay_off_the_pass_and_its_feeds_commit_whole(
+        tmp_path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """E1005: a pass whose claim with its re-claims is over `RECLAIM_PAIRS` is refused before a
+    write and runs again as its feeds alone, at the SAME limit and under the pass's own budget.
+    The refusal halves no rate and writes no hold, and the pass measures its rate over the
+    feeds' own seconds, held: it may lower the rate and never raises it. An offer of two groups
+    stamps neither and the next pass is offered half as many."""
+    from autodedup import incremental_lane, reconcile
+
+    measured = []
+    monkeypatch.setattr(incremental_lane, "_measure_rate", lambda *a, **k: (
+        measured.append((a[0], a[1], k.get("held"))), (0.5, False))[1])
+    alone, _ids = _queued_world(tmp_path / "alone", monkeypatch)
+    del alone.settings[reconcile.redecide_key(GEN)]
+    measured.clear()
+    alone.settings[incremental_lane.pass_rate_key(GEN)] = 0.1
+    feeds = incremental_lane.run_incremental(lambda: alone)
+    assert not feeds["aborted"] and feeds["reclaims_refused"] == 0
+    assert len(measured) == 1 and alone.settings[incremental_lane.pass_rate_key(GEN)] == 0.5, (
+        "the same feeds, never refused, measure their rate")
+    fits = int(feeds["counts"]["pairs_to_decide"])
+
+    world, ids = _queued_world(tmp_path / "queued", monkeypatch)
+    world.settings[reconcile.budget_key(GEN)] = {"budget": 9}
+    world.settings[incremental_lane.pass_rate_key(GEN)] = 0.1
+    measured.clear()
+    monkeypatch.setattr(incremental_lane, "RECLAIM_PAIRS", fits + 1)
+    spent = []
+    clock = incremental_lane._pass_in_the_clock
+    monkeypatch.setattr(incremental_lane, "_pass_in_the_clock", lambda store, facts, work, *a, **k: (
+        spent.append(work), clock(store, facts, work, *a, **k))[1])
+    out = incremental_lane.run_incremental(lambda: world)
+    assert not out["aborted"] and (GEN, 4100) in world.rt_fp, "the arrival is decided"
+    assert out["counts"]["attempts"] == 2
+    assert out["counts"]["pairs_to_decide_by_attempt"][0] > fits + 1
+    assert out["counts"]["pairs_to_decide_by_attempt"][1] == fits, "the feeds, not a quarter"
+    assert out["claim_bound"]["limit"] == feeds["claim_bound"]["limit"]
+    assert out["claim_bound"]["max_pairs"] == 150_000
+    assert out["reclaims_refused"] == 9 and out["evidence"]["stale_claimed"] == 0
+    assert reconcile.tried_key(GEN) not in world.settings, "two groups refused whole: no stamp"
+    assert world.settings[reconcile.budget_key(GEN)] == {"budget": 4}, "half, as after a death"
+    assert not world.settings.get(incremental_lane.ramp_hold_key(GEN)) and out["ramp_hold"] == 0
+    assert len(measured) == 1 and measured[0][2] is True, "measured, and never raised"
+    assert spent[0].refused_s > 0 and measured[0][1] > 0, (
+        "the refused attempt's seconds are on record and come off the measurement")
+
+
+def test_a_pass_with_no_re_claims_is_never_under_the_re_claims_pair_budget(
+        tmp_path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """E1005's floor: `RECLAIM_PAIRS` bounds a pass only while it carries re-claims. Feeds whose
+    own neighbourhood is over it run under the 150k budget and the deadline, as before, so no
+    refusal can repeat for ever on a claim that cannot shrink."""
+    from autodedup import incremental_lane, reconcile
+
+    world, _ids = _queued_world(tmp_path, monkeypatch)
+    del world.settings[reconcile.redecide_key(GEN)]
+    monkeypatch.setattr(incremental_lane, "RECLAIM_PAIRS", -1)
+    out = incremental_lane.run_incremental(lambda: world)
+    assert not out["aborted"] and out["counts"]["attempts"] == 1
+    assert (GEN, 4100) in world.rt_fp and out["reclaims_refused"] == 0
+
+
+def test_refused_re_claims_come_back_smaller_and_commit(
+        tmp_path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """E1005: nothing is refused for ever. Each refusal halves the next offer and stamps no
+    group until the offer is one group alone; that group waits `TRIED_BACKOFF_HOURS` and the
+    next one is offered. An offer that fits rides; a commit with half the clock's pairs to spare
+    makes the budget whole again, and one without that room keeps the offer."""
+    from autodedup import incremental_lane, reconcile
+
+    world, ids = _queued_world(tmp_path, monkeypatch)
+    world.settings[reconcile.redecide_key(GEN)] = [[i] for i in ids]
+    world.settings[reconcile.budget_key(GEN)] = {"budget": 4}
+    undo = _refuse_the_re_claims(monkeypatch)
+    offered, stamped = [], []
+    for _ in range(4):
+        out = incremental_lane.run_incremental(lambda: world)
+        assert not out["aborted"], "the feeds commit every time"
+        offered.append(out["reclaims_refused"])
+        stamped.append(len(world.settings.get(reconcile.tried_key(GEN)) or {}))
+    assert offered == [4, 2, 1, 1], "halved to one advert, never to none"
+    assert stamped == [0, 0, 1, 2], "only a group refused alone is stamped"
+    assert world.settings[reconcile.budget_key(GEN)] == {"budget": 1}
+
+    world.settings[reconcile.tried_key(GEN)] = {}
+    tight = incremental_lane.run_incremental(lambda: world)
+    assert tight["reclaims_refused"] == 1 and tight["counts"]["attempts"] == 2
+    fits = tight["counts"]["pairs_to_decide_by_attempt"][0]
+    world.settings[reconcile.tried_key(GEN)] = {}
+    undo()
+    monkeypatch.setattr(incremental_lane, "RECLAIM_PAIRS", fits)
+    kept = incremental_lane.run_incremental(lambda: world)
+    assert not kept["aborted"] and kept["counts"]["attempts"] == 1
+    assert kept["feeds"].get("stale") == 1 and kept["reclaims_refused"] == 0
+    assert world.settings[reconcile.budget_key(GEN)] == {"budget": 1}, (
+        "it fitted with no room for twice as many: the offer is kept")
+
+    monkeypatch.setattr(incremental_lane, "RECLAIM_PAIRS", 30_000)
+    rode = incremental_lane.run_incremental(lambda: world)
+    assert not rode["aborted"] and rode["feeds"].get("stale") == 1
+    assert world.settings[reconcile.budget_key(GEN)] == {"budget": reconcile.STALE_FLOOR}, (
+        "a commit with room: whole again, as after a death")
+    rest = incremental_lane.run_incremental(lambda: world)
+    assert rest["feeds"].get("stale") == len(ids) - 2 and rest["reclaims_refused"] == 0
+
+
+def test_one_group_that_never_fits_does_not_hold_the_groups_beside_it(
+        tmp_path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """E1005: the pair budget judges an offer whole. A group that alone is over it is found by
+    halving: refused beside others (no stamp), then refused alone and stamped, it alone; the
+    groups that were offered beside it ride the next passes."""
+    from autodedup import incremental_lane, reconcile
+
+    world, ids = _queued_world(tmp_path, monkeypatch)
+    groups = [[i] for i in ids]
+    world.settings[reconcile.redecide_key(GEN)] = groups
+    world.settings[reconcile.budget_key(GEN)] = {"budget": 4}
+    ages = reconcile.refreshed(world, GEN, ids, fresh_hours=reconcile.FRESH_DECISION_HOURS,
+                               engine_since=None, towns=())
+    head = reconcile.claims(groups, ages, 4)
+    big = head[0]
+    _refuse_the_re_claims(monkeypatch, lambda work: big in work.stale_claims)
+    refused = [incremental_lane.run_incremental(lambda: world)["reclaims_refused"]
+               for _ in range(3)]
+    assert refused == [4, 2, 1]
+    assert set(world.settings[reconcile.tried_key(GEN)]) == {str(big)}, "it alone waits"
+    rode = [incremental_lane.run_incremental(lambda: world) for _ in range(2)]
+    assert [out["reclaims_refused"] for out in rode] == [0, 0]
+    assert [out["feeds"].get("stale") for out in rode] == [1, len(ids) - 2]
+    assert all(world.rt_fp[(GEN, i)]["updated_at"] == world.now for i in head[1:4]), (
+        "the three offered beside it are refreshed two passes later")
+    assert world.rt_fp[(GEN, big)]["updated_at"] != world.now
+
+
+def test_feeds_that_alone_fill_the_clocks_pairs_cost_the_re_claims_nothing(
+        tmp_path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """E1005: when the feeds alone decide `RECLAIM_PAIRS` or more, the refusal says nothing of
+    the re-claims at any count: the offer is not halved and no group is stamped, not even one
+    offered alone, so the queue stands as it was for the pass whose feeds are lighter."""
+    from autodedup import incremental_lane, reconcile
+
+    world, ids = _queued_world(tmp_path, monkeypatch)
+    world.settings[reconcile.redecide_key(GEN)] = [[i] for i in ids]
+    monkeypatch.setattr(incremental_lane, "RECLAIM_PAIRS", -1)
+    for budget in (4, 1):
+        world.settings[reconcile.budget_key(GEN)] = {"budget": budget}
+        out = incremental_lane.run_incremental(lambda: world)
+        assert not out["aborted"] and out["reclaims_refused"] == budget
+        assert world.settings[reconcile.budget_key(GEN)] == {"budget": budget}, "not halved"
+        assert reconcile.tried_key(GEN) not in world.settings, "no group waits for the feeds"
+
+
+def test_a_raise_after_a_refusal_stamps_no_group_of_an_offer_refused_whole(
+        tmp_path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """E1005: the feeds' own run raising after the re-claims were refused stamps as the other
+    endings do: an offer of several groups none (E973's raise stamped them all), one group
+    refused alone that group."""
+    from autodedup import incremental_lane, reconcile
+
+    for name, budget, stamps in (("several", 4, 0), ("alone", 1, 1)):
+        world, ids = _queued_world(tmp_path / name, monkeypatch)
+        world.settings[reconcile.redecide_key(GEN)] = [[i] for i in ids]
+        world.settings[reconcile.budget_key(GEN)] = {"budget": budget}
+        real = incremental_lane.run_pass_bounded
+
+        def breaks(*args, _real=real, **kwargs):
+            if kwargs.get("attempts") == 1:
+                kwargs["limits"] = replace(kwargs["limits"], max_pairs=-1)
+                return _real(*args, **kwargs)
+            raise RuntimeError("canceling statement due to statement timeout")
+
+        monkeypatch.setattr(incremental_lane, "run_pass_bounded", breaks)
+        with pytest.raises(RuntimeError):
+            incremental_lane.run_incremental(lambda w=world: w)
+        monkeypatch.setattr(incremental_lane, "run_pass_bounded", real)
+        assert len(world.settings.get(reconcile.tried_key(GEN)) or {}) == stamps, name
+
+
+def test_a_deadline_after_a_refusal_is_a_death_that_says_what_was_refused(
+        tmp_path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """E1005: the refused attempt and the feeds' own run share the pass's one deadline. When
+    the second runs past it the pass is a deadline abort like any other (the half of the rate,
+    the hold, the re-claims' count in flight), its heartbeat says the re-claims were refused,
+    and the offer of several groups it never ran stamps none."""
+    from autodedup import incremental_lane, reconcile
+    from autodedup.incremental import PassDeadline
+
+    world, _ids = _queued_world(tmp_path, monkeypatch)
+    world.settings[reconcile.budget_key(GEN)] = {"budget": 9}
+    monkeypatch.setattr(incremental_lane, "RECLAIM_PAIRS", -1)
+    real = incremental_lane.run_pass_bounded
+
+    def cut(*args, **kwargs):
+        if kwargs.get("attempts") == 1:
+            return real(*args, **kwargs)
+        raise PassDeadline("the pass ran past its deadline")
+
+    monkeypatch.setattr(incremental_lane, "run_pass_bounded", cut)
+    rate = float(world.settings[incremental_lane.pass_rate_key(GEN)])
+    out = incremental_lane.run_incremental(lambda: world)
+    assert out["aborted"] == "deadline" and out["reclaims_refused"] == 9
+    assert out["ramp_hold"] == incremental_lane.RAMP_HOLD_COMMITS
+    assert world.settings[incremental_lane.pass_rate_key(GEN)] == round(rate / 2.0, 6)
+    assert world.settings[reconcile.budget_key(GEN)] == {"budget": 9, "inflight": 9}
+    assert reconcile.tried_key(GEN) not in world.settings
+    assert (GEN, 4100) not in world.rt_fp, "rolled back"
+
+
+def test_a_build_pass_carries_its_re_claims_under_the_pass_budget_alone(
+        tmp_path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """E1005 is not a build's: there the re-claims sit inside the claim (E964) and the claim is
+    sized for three quarters of the deadline, so no attempt is spent on a refusal. None of
+    E1005 runs in a build: its commit makes the budget whole whatever the pass decided, its
+    groups are stamped, and a refusal by the pass budget leaves the offer as it stood."""
+    from autodedup import incremental_lane, reconcile
+    from autodedup.incremental import bootstrap_key
+
+    world, ids = _queued_world(tmp_path / "commits", monkeypatch)
+    world.settings[bootstrap_key(GEN)] = True
+    world.settings[reconcile.budget_key(GEN)] = {"budget": 9}
+    monkeypatch.setattr(incremental_lane, "RECLAIM_PAIRS", -1)
+    out = incremental_lane.run_incremental(lambda: world)
+    assert out["bootstrap"]["active"] is True and not out["aborted"]
+    assert out["counts"]["attempts"] == 1 and out["reclaims_refused"] == 0
+    assert out["feeds"].get("stale") == len(ids) == out["evidence"]["stale_claimed"]
+    assert world.settings[reconcile.budget_key(GEN)] == {"budget": reconcile.STALE_FLOOR}
+    assert len(world.settings[reconcile.tried_key(GEN)]) == 2
+
+    world, ids = _queued_world(tmp_path / "refused", monkeypatch)
+    world.settings[bootstrap_key(GEN)] = True
+    world.settings[reconcile.budget_key(GEN)] = {"budget": 9}
+    monkeypatch.setattr(incremental_lane, "PASS_LIMITS",
+                        replace(incremental_lane.PASS_LIMITS, max_pairs=-1))
+    out = incremental_lane.run_incremental(lambda: world)
+    assert out["aborted"] == "pair_budget" and out["reclaims_refused"] == 0
+    assert world.settings[reconcile.budget_key(GEN)] == {"budget": 9}, "it stands, as before"
+    assert len(world.settings[reconcile.tried_key(GEN)]) == 2, "stamped, as before (E973)"
 
 
 class _Killed(BaseException):
@@ -585,7 +856,7 @@ class _Killed(BaseException):
 
 
 @pytest.mark.parametrize("ending, stamped", [
-    ("committed", True), ("refused", True), ("deadline", True), ("raised", True),
+    ("committed", True), ("refused", False), ("deadline", True), ("raised", True),
     ("shutdown", False), ("raised_in_shutdown", False), ("lease_lost", False),
     ("killed", False)])
 def test_a_pass_stamps_its_re_claims_tried_only_once_it_ends_on_its_own_terms(
@@ -593,8 +864,9 @@ def test_a_pass_stamps_its_re_claims_tried_only_once_it_ends_on_its_own_terms(
     """E973: the back-off stamps were written AHEAD of the pass, so the passes a train of eight
     deploys rolled back on 2026-10-20 locked 134 groups (616 owed adverts, the head of the
     queue) out for 6 h with none of their members refreshed. A pass now stamps the groups it
-    re-claimed once it ends on its own terms: committed, refused by the pair budget, cut by
-    its deadline or broken by a raise (E960: such a re-claim must not hold the head). A pass
+    re-claimed once it ends on its own terms: committed, cut by its deadline or broken by a
+    raise (E960: such a re-claim must not hold the head). An offer of several groups the pair
+    budget refused names none of them, so it stamps none and halves the next offer (E1005). A pass
     the worker's shutdown stopped (at a checkpoint, or by cancelling its statement), whose
     lease was lost or that the system killed stamps nothing; its count in flight still
     pauses the next pass's re-claim and halves the one after (E941), whose head is then the
@@ -615,6 +887,7 @@ def test_a_pass_stamps_its_re_claims_tried_only_once_it_ends_on_its_own_terms(
     taken = reconcile.claims([[i] for i in ids], ages, 4)
     assert len(taken) == 4
     real = incremental_lane.run_pass_bounded
+    limits = incremental_lane.PASS_LIMITS
     stop = {"now": False}
     seen: dict[str, Any] = {}
     if ending == "refused":
@@ -648,10 +921,18 @@ def test_a_pass_stamps_its_re_claims_tried_only_once_it_ends_on_its_own_terms(
         assert reconcile.tried_key(GEN) not in world.settings, "the same groups lead again"
     budget = world.settings[reconcile.budget_key(GEN)]
     assert budget == ({"budget": reconcile.STALE_FLOOR} if ending == "committed" else
-                      {"budget": 4} if ending == "refused" else {"budget": 4, "inflight": 4})
+                      {"budget": 2} if ending == "refused" else {"budget": 4, "inflight": 4}), (
+        "E1005: a refusal halves the next offer")
     if stamped:
         return
     monkeypatch.setattr(incremental_lane, "run_pass_bounded", real)
+    if ending == "refused":
+        monkeypatch.setattr(incremental_lane, "PASS_LIMITS", limits)
+        again = incremental_lane.run_incremental(lambda: world)
+        assert again["feeds"].get("stale") == 2 and again["reclaims_refused"] == 0
+        assert set(world.settings[reconcile.tried_key(GEN)]) == {str(i) for i in taken[:2]}, (
+            "the same groups lead at once, at half the count")
+        return
     world.lease.clear()  # a lost lease or a kill: its TTL has run out
     paused = incremental_lane.run_incremental(lambda: world)
     assert not paused["aborted"] and not paused["feeds"].get("stale"), "paused, not at once"
