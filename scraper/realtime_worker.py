@@ -2291,6 +2291,9 @@ def _autodedup_outcome(
             # keys and guard rows, and the adverts whose facts the pass read, by why (claim,
             # order, digest, decided, cluster, rail), summed over every attempt.
             dirty=counts.get("dirty"),
+            # E1002: the neighbours the pass proved unmoved and did not recompute (they are
+            # not in `dirty`): the rule's saving is `unmoved / (dirty + unmoved)`.
+            unmoved=counts.get("unmoved"),
             reads=counts.get("reads"),
             # E960: the waiting groups' adverts the committed attempt re-claimed.
             stale_claimed=(summary.get("evidence") or {}).get("stale_claimed"),
