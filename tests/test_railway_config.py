@@ -289,6 +289,22 @@ def test_a_backend_service_watches_the_whole_image_or_nothing(service: str) -> N
     assert set(re.findall(r"watchPatterns: (\S+?)\b", iac_entry(service))) <= {"BACKEND_WATCH"}
 
 
+def test_the_image_ships_the_migrations_the_drift_check_reads() -> None:
+    """#2727: the worker's health lane measures migration_drift, which reads the migrations/ folder beside scripts/
+    (scripts/checks/platform._MIGRATIONS_DIR). The image copies it after every RUN, so a migration-only change
+    invalidates no cached layer but that one, and .dockerignore keeps it; CI proves the finished worker image holds the drift window, offline."""
+    final = (ROOT / "Dockerfile").read_text(encoding="utf-8").rsplit("\nFROM ", 1)[1]
+    assert final.index("\nCOPY migrations/ ./migrations/\n") > final.rindex("\nRUN "), "after the install and bake layers"
+    ignored = (ROOT / ".dockerignore").read_text(encoding="utf-8").split()
+    assert [p for p in ignored if p.strip("/").split("/")[0] == "migrations"] == []
+    assert "/migrations/**" in iac_constant("BACKEND_WATCH")
+    workflow = yaml.safe_load((ROOT / ".github" / "workflows" / "runner_image.yml").read_text(encoding="utf-8"))
+    check, = [s["run"] for s in workflow["jobs"]["worker-image"]["steps"] if "_MIGRATIONS_DIR" in s.get("run", "")]
+    assert "docker run --rm --network none worker-image python -c" in check
+    assert "load_migrations(d, newest=n)" in check and 'THRESHOLDS["migration_drift_window"]' in check
+    assert "assert len(got) == n" in check and "||" not in check, "a verdict, and nothing swallows its exit status"
+
+
 def test_the_runner_reads_the_workers_secrets_by_reference() -> None:
     """#2025-R3: the runner stores no secret of its own; it references the worker's SUPABASE_DB_URL and its R2 set
     (#2032: clip downloads photos; #2028: location_intake reads archived bodies back, and without R2 it mines no page

@@ -446,7 +446,7 @@ THRESHOLDS: dict[str, Any] = {
     # re-costing trigger of docs/design/curation-sync.md § 3.8; 0.2 % expected at today's load).
     "CURATION_CLOCK_QUIET_H": 24,
     "CURATION_CLOCK_LOAD_PCT": 5.0,
-    # --- migration_drift (platform alarm, on GitHub): is every merged migration applied -------
+    # --- migration_drift (platform alarm, on the worker): is every merged migration applied ---
     # The newest 25 files span several weeks of this repo's cadence, so a drift is caught long
     # before the window rolls past it, with a few hundred catalog lookups.
     "migration_drift_window": 25,
@@ -554,9 +554,9 @@ CHECKS: tuple[Check, ...] = (
     Check("location_town_coverage", check_location_town_coverage, "data_quality", "gauge",
           _WORKER, _SIX_HOURLY, "Location quality", unit="cells",
           owner_path="/location-quality", budget_s=_LOCATION_COVERAGE_BUDGET_S),
-    # The worker's health lane measures these fourteen (scripts/checks/: platform, the portal checks,
-    # dedup, push notifications, curation sync, then parsing and the quality gauges). GitHub keeps what
-    # needs it: migration_drift reads a checkout, the outbound probe an address that is not the scrapers'.
+    # The worker's health lane measures these fifteen (scripts/checks/: platform, the portal checks,
+    # dedup, push notifications, curation sync, migration drift, then parsing and the quality gauges).
+    # GitHub keeps what needs it: the outbound probe, an address that is not the scrapers'.
     Check("jobs", check_jobs, "platform", "alarm", _WORKER, _TEN_MINUTES, "Jobs",
           unit="cells", owner_path="/settings"),  # Settings › GitHub Actions
     Check("capacity", check_capacity, "platform", "alarm", _WORKER, _HALF_HOURLY, "Capacity",
@@ -581,6 +581,9 @@ CHECKS: tuple[Check, ...] = (
     # Curation sync (migration 696): the clock's triggers and the board's bumps, its reads and their load; no owner page.
     Check("curation_sync", check_curation_sync, "platform", "alarm", _WORKER, _HOURLY, "Curation sync",
           unit="cells", budget_s=_CURATION_SYNC_BUDGET_S),
+    # On GitHub until #2727: it reads the migrations/ folder, which the image now ships.
+    Check("migration_drift", check_migration_drift, "platform", "alarm", _WORKER, _HOURLY,
+          "Migration drift", unit="files"),
     # LAST of the worker's alarms: the expensive reads. data_quality shares its measure read
     # through the pass memo whenever both are due in one pass.
     Check("parsing", check_parsing, "portals", "alarm", _WORKER, _SIX_HOURLY, "Parsing",
@@ -590,8 +593,6 @@ CHECKS: tuple[Check, ...] = (
           "Data quality", unit="cells", owner_path="/scrapers"),
     Check("text_extraction", check_text_extraction, "data_quality", "gauge", _WORKER, _SIX_HOURLY,
           "Description reading", unit="cells", owner_path="/costs", budget_s=_TEXT_EXTRACTION_BUDGET_S),
-    Check("migration_drift", check_migration_drift, "platform", "alarm", _GITHUB, _HOURLY,
-          "Migration drift", unit="files"),
     # LAST of the alarms: the check that leaves the database, so a lane that runs out of budget
     # drops the outbound probe before any database alarm.
     Check("outbound_url_conformance", check_outbound_url_conformance, "data_quality", "alarm",
@@ -756,9 +757,9 @@ def lane_budget_for(checks: Sequence[Check]) -> float:
 
 # What the worker's pass owes when every alarm it hosts falls due at once: the one figure the worker's pass budget
 # (scraper/realtime_worker.HEALTH_PASS_BUDGET_SECONDS), its test and the two docs that state it are weighed against.
-# 730 s since #2512: jobs, capacity, llm and dedup 4 x 45 = 180, publishing and delisting 2 x 75 = 150, scraping 90,
-# notifications and curation sync 2 x 5 = 10, parsing 300. Past the 500 s pass, so the last alarm (parsing) defers one
-# 60 s tick when every alarm is due at once, the tested `defer_unfit` path; the other nine (430 s) always fit.
+# 775 s since #2727: jobs, capacity, llm, dedup and migration_drift 5 x 45 = 225, publishing and delisting 2 x 75 = 150,
+# scraping 90, notifications and curation sync 2 x 5 = 10, parsing 300. Past the 500 s pass, so the last alarm (parsing)
+# defers one 60 s tick when every alarm is due at once, the tested `defer_unfit` path; the other ten (475 s) always fit.
 WORKER_ALARMS_DUE_AT_ONCE_S = lane_budget_for([c for c in CHECKS if c.host == _WORKER and c.cls == "alarm"])
 
 
