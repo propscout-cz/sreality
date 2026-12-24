@@ -396,7 +396,7 @@ Per-lane notes:
 
 **Health check harness** (`scripts/verify_pipeline.py`; plan: `docs/design/health-dashboard.md`) — ONE registry, `CHECKS`:
 each `Check` declares key, class (`alarm`/`gauge`), host (`realtime-worker` for `jobs`, `capacity` and `llm` since wave 3,
-`scraping`, `publishing`, `delisting` and `coverage` since wave 4, `dedup` since Health dashboard sprint wave 5, `parsing`, `data_quality`, `location_town_coverage` and `text_extraction` since wave 6, `github-actions` only for `migration_drift` and the URL probe), `cadence_s`, budget, label, unit and owner page; `project_registry` mirrors the host's keys into `health_checks`
+`scraping`, `publishing`, `delisting` and `coverage` since wave 4, `dedup` since Health dashboard sprint wave 5, `parsing`, `data_quality`, `location_town_coverage` and `text_extraction` since wave 6, `migration_drift` since #2727, `github-actions` only for the URL probe), `cadence_s`, budget, label, unit and owner page; `project_registry` mirrors the host's keys into `health_checks`
 (migration 619). FOUR statuses, `ok`/`warn`/`fail`/`unknown` = OK/Watch/Problem/Not measured: a timeout, an error or a
 check's own could-not-measure path is `unknown`, reason in `details` (`timed_out`/`errored`/`skipped`), never `ok`. `run_due` (the canary for GitHub's keys; the
 worker's `health` lane, every 60 s under a 500 s pass budget that defers a gauge whose budget no longer fits, for its own) measures a host's DUE checks (newest row since `declared_at` older than `cadence_s` less
