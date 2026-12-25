@@ -508,9 +508,10 @@ BOOTSTRAP_BUDGET_FRACTION: float = 0.75
 # a seed or a reset writes its container's, every later one the bigger of the row's and its
 # own (an unknown limit keeps the row's), so a death in a smaller container never lets the
 # bigger one reset to a size that already died there. A pass whose limit is at least
-# `CLAIM_CAP_LIMIT_GROWTH` above it resets the cap to `max_listings` (a cap already there only
-# takes the new limit); a smaller limit resets nothing, so after a reset a move back down
-# claims the whole `max_listings` again and its deaths walk the cap down from there. Every pass
+# `CLAIM_CAP_LIMIT_GROWTH` above it resets a cap a death halved to `max_listings` (a cap already
+# there, or one a hand wrote, only takes the new limit: E1010); a smaller limit resets nothing,
+# so after a reset a move back down claims the whole `max_listings` again and its deaths walk
+# the cap down from there. Every pass
 # fits the row to its own limit and commits that before its take, so a growth a boot sees
 # proves its dead predecessor ran under the smaller limit: that boot releases the lease and
 # halves nothing, since the death was the smaller container's.
@@ -2715,9 +2716,18 @@ def _utc_second(epoch: float) -> str:
     return datetime.fromtimestamp(int(epoch), timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
+DEATH_REASON: str = " died before "
+
+
 def _halved(record: Mapping[str, Any]) -> bool:
-    """A cap below `max_listings` was halved by a death since the last seed or reset (E948b)."""
+    """A cap below `max_listings`: a death's halving, or a hand's (E948b)."""
     return int(record["cap"]) < PASS_LIMITS.max_listings
+
+
+def _died(record: Mapping[str, Any]) -> bool:
+    """The row is a death's halving, the only cap a bigger container resets: a cap a hand
+    wrote says no death in its reason and stands (E1010)."""
+    return _halved(record) and DEATH_REASON in str(record.get("reason") or "")
 
 
 def halve_claim_cap(record: Mapping[str, Any], died: str, booted_epoch: int,
@@ -2729,7 +2739,7 @@ def halve_claim_cap(record: Mapping[str, Any], died: str, booted_epoch: int,
     if recorded is not None and (limit_mb is None or (_halved(record) and recorded > limit_mb)):
         limit_mb = recorded
     return {"cap": max(CLAIM_CAP_FLOOR, int(record["cap"]) // 2),
-            "reason": f"{died} died before {_utc_second(booted_epoch)}", "limit_mb": limit_mb}
+            "reason": f"{died}{DEATH_REASON}{_utc_second(booted_epoch)}", "limit_mb": limit_mb}
 
 
 def read_scope_setting(control: Mapping[str, Any], generation: str) -> Any:
@@ -3606,14 +3616,15 @@ def _fit_claim_cap(conn: Any, generation: str, stored: Any, limit_mb: float | No
     if stamped:
         # Only E948 wrote rows without the key, and it halved only in the 8 GB container; any
         # other row without a limit (a seed's, one halved while none was read) takes this one.
-        e948 = _halved(cap) and isinstance(stored, Mapping) and "limit_mb" not in stored
+        e948 = _died(cap) and isinstance(stored, Mapping) and "limit_mb" not in stored
         cap = {**cap, "limit_mb": E948_LIMIT_MB if e948 else limit_mb}
     if limit_mb < cap["limit_mb"] * (1.0 + CLAIM_CAP_LIMIT_GROWTH):
         if stamped:
             _write_claim_cap(conn, generation, cap, "limit_stamped")
         return cap, False
-    if not _halved(cap):
-        # Nothing to reset, but the row takes this limit: a death under it must halve.
+    if not _died(cap):
+        # Nothing of a death's to reset, but the row takes this limit: a death under it must
+        # halve.
         cap = {**cap, "limit_mb": limit_mb}
         _write_claim_cap(conn, generation, cap, "limit_stamped")
         return cap, True
