@@ -1033,6 +1033,16 @@ update autodedup.rt_fp f
    and f.cut is distinct from %(cut)s::text
 """
 
+# E1003: which of these listings were retrieved under another stamp: a standing advert's pass
+# recomputes them (their rows witness another engine).
+RT_FP_UNCUT_SQL = """
+select f.listing_id
+  from autodedup.rt_fp f
+ where f.generation = %(generation)s::text
+   and f.listing_id = any(%(ids)s::bigint[])
+   and f.cut is distinct from %(cut)s::text
+"""
+
 RT_FP_DD_SQL = """
 update autodedup.rt_fp f
    set dd = w.dd
@@ -1338,6 +1348,17 @@ select l.listing_lo, l.listing_hi
  where l.dd_lo = k.dd_lo
    and l.dd_hi = k.dd_hi
    and l.decided_at >= greatest(a.updated_at, b.updated_at)
+"""
+
+# E1003: which of these pairs the ledger holds at all, whatever digests it was decided on: a
+# pair some retrieval once wanted and no row in `pairs` names. One primary-key probe a pair.
+RT_REJECT_LEDGER_HELD_SQL = """
+select l.listing_lo, l.listing_hi
+  from unnest(%(los)s::bigint[], %(his)s::bigint[]) as k(lo, hi)
+  join autodedup.rt_reject_ledger l
+    on l.generation = %(generation)s::text
+   and l.listing_lo = k.lo
+   and l.listing_hi = k.hi
 """
 
 # At most one row a pair: a re-decision overwrites it, so nothing ever prunes the table.
