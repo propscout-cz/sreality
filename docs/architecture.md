@@ -1826,7 +1826,9 @@ renumber.** Navigate by area:
    IN PLACE OF `price_czk`: idnes re-converts it to Kč daily, which re-snapshotted its whole
    foreign stock (6–10k ads) every 1–3 weeks; the Kč still updates latest-wins, unhashed. Our own
    fixed EUR rate (rule 23, `scraper/price_reading.py`) rides the same field, so its quarterly
-   review re-prices a row on its next fetch without a snapshot.
+   review re-prices a row on its next fetch without a snapshot. sreality's wire document already
+   holds the stated amount (`price`), so for a EUR ad it drops the converted keys instead
+   (`sreality_price.EUR_UNHASHED_KEYS`, #2792).
    **Sanctioned exceptions — payload-free, no snapshot.** Writers of derived, enrichment, link
    or lifecycle columns: condition levels (`toolkit/condition_scoring.py`), the stored `mf_*`
    columns (their SQL recompute, last redefined in migration 507, is no longer called — MF is
@@ -4757,7 +4759,12 @@ renumber.** Navigate by area:
     `raw_json.price_reading`, so every snapshot keeps the rate it was converted at, and a EUR amount
     is hashed as `price_native` in place of `price_czk` (rule 2). remax, realitymix and bezrealitky
     read prices this way; the other text portals still refuse a rate
-    (`scraper/price_text.is_per_area_price`).
+    (`scraper/price_text.is_per_area_price`). sreality follows the EUR half since #2792
+    (`scraper/sreality_price.py`, one reading for the card and the detail payload): a EUR ad's
+    `price` is the EUR amount and `price_czk` sreality's conversion at the day's rate, which
+    re-snapshotted about 1,500 ads a day; the stored total is the stated amount at the fixed rate,
+    and its hash document drops sreality's converted keys and `price_reading`. Its other
+    currencies keep sreality's own CZK figure.
 
     **Its sibling, the MF reference rent** (migration 565): one inlinable SQL function,
     `mf_reference(...)`, over the ingest-refreshed `rent_map_cells` matview — a value, the town's

@@ -51,6 +51,15 @@ def test_extract_price_mirrors_db_placeholder_clamp():
     assert scraper_main._extract_price({"price_czk": 2}) == 2
 
 
+def test_a_eur_card_resolves_to_the_same_price_the_detail_parse_stores():
+    # Otherwise the walk reads every EUR ad as repriced on every pass (#2792).
+    from scraper.parser import _price_czk
+
+    card = {"price": 1700.0, "price_summary": 1700.0, "price_czk": 41599.0,
+            "price_summary_czk": 41599.0, "price_currency_cb": {"name": "EUR", "value": 3}}
+    assert scraper_main._extract_price(card) == _price_czk(dict(card)) == 41650
+
+
 class _FakeClient:
     """Yields a deterministic per-category id range so tests can assert
     that nomination is scoped correctly."""

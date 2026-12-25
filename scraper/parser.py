@@ -20,6 +20,7 @@ from scraper.area import derive_headline_area, stated_plot
 from scraper.attribute_contract import floor_convention, source_label, source_value, source_values
 from scraper.floor import floor_from_portal, total_floors_from_portal
 from scraper.published import iso_date
+from scraper.sreality_price import stated_price
 
 SOURCE = "sreality"
 
@@ -192,11 +193,10 @@ def _cb_value(obj: Any) -> int | None:
 
 
 def _price_czk(raw: dict[str, Any]) -> int | None:
-    for key in ("price_summary_czk", "price_czk"):
-        v = raw.get(key)
-        if isinstance(v, (int, float)) and not isinstance(v, bool) and v > 0:
-            return int(v)
-    return None
+    price = stated_price(raw)
+    if price.record is not None:
+        raw["price_reading"] = price.record
+    return price.total_czk
 
 
 def _price_unit(raw: dict[str, Any]) -> str | None:
