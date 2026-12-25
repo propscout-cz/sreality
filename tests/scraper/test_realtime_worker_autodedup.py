@@ -134,7 +134,7 @@ def _summary(**over: Any) -> dict[str, Any]:
                    "retired": 0, "wanted_pairs": 52, "attempts": 1, "wanted_by_attempt": [52],
                    "pairs_to_decide": 21, "pairs_to_decide_by_attempt": [21],
                    "ledger_skipped": 31, "ledger_written": 6, "dirty": 30, "unmoved": 70,
-                   "stood": 5, "uncut": 9, "witnessed": 4,
+                   "stood": 5, "uncut": 9, "witnessed": 4, "reread": 6,
                    "reads": {"claim": 12, "decided": 9}},
         "aborted": "",
         "claim_bound": {"bound_by": "count", "limit": 100},
@@ -343,7 +343,7 @@ def test_the_lane_hands_the_engine_its_connection_and_nothing_else(
         # what each forward feed left waiting: the summary of this test names none
         "waiting": None,
         # E960: the neighbourhood re-retrieved from the store, and the adverts read, by why
-        "dirty": 30, "unmoved": 70, "stood": 5, "uncut": 9, "witnessed": 4, "reads": {"claim": 12, "decided": 9},
+        "dirty": 30, "unmoved": 70, "stood": 5, "uncut": 9, "witnessed": 4, "reread": 6, "reads": {"claim": 12, "decided": 9},
         # E940: the pass walked no scope block and none is mid-cycle
         "enter_scan": None,
     }

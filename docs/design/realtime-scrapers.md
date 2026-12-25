@@ -520,7 +520,7 @@ nothing else.
   first decided pair to its last), pairs_to_decide + pairs_to_decide_by_attempt
   (E943: what the pair budget counts, the last claim's and each claim's), ledger_skipped +
   ledger_written (the wanted below-floor rejects the reject ledger answered instead of a re-score,
-  and the rejects the pass ledgered), unmoved (E1002: neighbours not recomputed, not part of dirty; the last attempt's count), stood + uncut + witnessed (E1003: changed adverts that kept their neighbours, neighbours of another stamp recomputed for one, neighbours read for one pair; uncut is high for hours after an engine digest move), dirty + reads (E960: the probe-key neighbourhood the last
+  and the rejects the pass ledgered), unmoved (E1002: neighbours not recomputed, not part of dirty; the last attempt's count), stood + uncut + witnessed + reread (E1003: changed adverts that kept their neighbours, neighbours of another stamp recomputed for one, neighbours read for one pair, clean partners retrieved again inside scoring; uncut and reread are high for hours after an engine digest move), dirty + reads (E960: the probe-key neighbourhood the last
   attempt re-retrieved from the store's keys and guard rows, a neighbourhood and never a backlog:
   the build's backlog, rate and decision lag are the Health `dedup` check's, read from the stores;
   and the adverts whose facts the pass read, by why — claim, order, digest, decided, cluster,

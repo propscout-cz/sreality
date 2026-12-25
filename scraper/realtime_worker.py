@@ -2296,9 +2296,11 @@ def _autodedup_outcome(
             unmoved=counts.get("unmoved"),
             # E1003: the changed adverts that kept their neighbours (`stood`), the neighbours of
             # another stamp recomputed for one (`uncut`: high after a digest move, which unstamps
-            # every row) and the neighbours read for one pair of theirs (`witnessed`).
+            # every row), the neighbours read for one pair of theirs (`witnessed`) and the clean
+            # partners retrieved once more inside scoring for their own probes (`reread`: also
+            # high after a digest move, it is what `score_s` then pays for).
             stood=counts.get("stood"), uncut=counts.get("uncut"),
-            witnessed=counts.get("witnessed"),
+            witnessed=counts.get("witnessed"), reread=counts.get("reread"),
             reads=counts.get("reads"),
             # E960: the waiting groups' adverts the committed attempt re-claimed.
             stale_claimed=(summary.get("evidence") or {}).get("stale_claimed"),
