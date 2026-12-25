@@ -98,6 +98,41 @@ def test_price_present():
     assert row["price_unit"] == "za nemovitost"
 
 
+_EUR = {"name": "EUR", "value": 3}
+
+
+def test_a_eur_ad_stores_the_stated_amount_at_the_fixed_rate_not_srealitys_daily_one():
+    # #2792: the shape of listing 324685. sreality's own conversion moves every day.
+    raw = _estate(price=4192.0, price_summary=4192.0, price_currency_cb=_EUR,
+                  price_czk=102578.23999999999, price_summary_czk=102578.23999999999)
+    row = parse_listing(raw)
+    assert row["price_czk"] == 102704  # 4192 x 24.5
+    assert raw["price_reading"] == {"amount": 4192.0, "currency": "EUR", "basis": "total",
+                                    "czk_per_eur": 24.5, "rate_set": "2026-11-05"}
+
+
+def test_a_czk_ad_is_read_as_before_and_records_nothing():
+    raw = _estate(price=22500.0, price_summary=22500.0, price_czk=22500.0,
+                  price_summary_czk=22500.0, price_currency_cb={"name": "Kč", "value": 1})
+    assert parse_listing(raw)["price_czk"] == 22500
+    assert "price_reading" not in raw
+
+
+def test_a_third_currency_keeps_srealitys_figure_and_says_so(caplog):
+    raw = _estate(price=100000.0, price_summary=100000.0, price_czk=2100000.0,
+                  price_summary_czk=2100000.0, price_currency_cb={"name": "USD", "value": 2})
+    with caplog.at_level("INFO", logger="scraper.parser"):
+        assert parse_listing(raw)["price_czk"] == 2100000
+    assert "PRICE sreality currency=USD" in caplog.text
+    assert "price_reading" not in raw
+
+
+def test_a_eur_ad_that_states_no_amount_has_no_price():
+    row = parse_listing(_estate(price=0.0, price_summary=0.0, price_currency_cb=_EUR,
+                                price_czk=0.0, price_summary_czk=0.0))
+    assert row["price_czk"] is None
+
+
 def test_price_unit_monthly():
     row = parse_listing(_estate(price_czk=22500,
                                 price_unit_cb={"name": "za měsíc", "value": 4}))
