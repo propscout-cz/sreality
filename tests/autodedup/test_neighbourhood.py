@@ -353,6 +353,67 @@ def test_a_row_from_before_the_guard_columns_is_filled_and_nothing_else_moves() 
     assert freed and filled_rows and floors, (freed, filled_rows, floors)
 
 
+def test_a_filled_row_that_then_changes_stands_as_a_row_written_whole_does() -> None:
+    """E1008 meets E1003. A changed advert stands only when its stored guard row equals today's.
+    A filled row's does, so it stands on its first claim, exactly as the same row does when a
+    refresh wrote it whole; a row left bare (a `floor` row in the fill arm, every bare row with
+    no fill) does not stand until that claim has written its guard. Standing or not, the stored
+    pairs end where the same passes end with no fill."""
+    stood_filled = bare_floor = compared = 0
+    for seed in range(8):
+        ds, settings, calibration = _basis_world(seed)
+        for shuffle in range(2):
+            rng = random.Random(seed * 10 + shuffle)
+            order = sorted(ds.listings)
+            rng.shuffle(order)
+            half = len(order) // 2
+            flips = rng.sample(order[:half], min(4, half))
+            after = dict(ds.listings)
+            for i in flips:
+                after[i] = replace(ds.listings[i], is_active=False,
+                                   inactive_at="2026-03-05T08:00:00+00:00")
+            final = Dataset(meta=ds.meta, listings=after,
+                            images_by_listing=ds.images_by_listing)
+            limits = Limits(max_listings=1, max_pairs=10 ** 9, max_component=400)
+            stood: dict[str, dict[int, int]] = {}
+            guards: dict[str, dict[int, Any]] = {}
+            ends = {}
+            for arm in ("whole", "bare", "fill"):
+                conn = FakePg()
+                _passes(conn, ds, settings, calibration, [(i, False) for i in order[:half]])
+                if arm == "fill":
+                    conn.listings = {i: {"source": row.source, "area_basis": row.area_basis}
+                                     for i, row in ds.listings.items()}
+                if arm != "whole":
+                    for (gen, _i), row in conn.rt_fp.items():
+                        if gen == GEN:
+                            row["source"] = row["area_basis"] = None
+                _passes(conn, ds, settings, calibration, [(i, False) for i in order[half:]])
+                guards[arm] = {i: conn.rt_fp[(GEN, i)]["source"] for i in flips}
+                stood[arm] = {}
+                for i in flips:
+                    work = Work([(i, False)])
+                    out = run_pass(SqlStore(conn, GEN, store_floor=0.0, **LEDGER_KEY),
+                                   CohortFacts(final), work, settings, hand_initialised(),
+                                   calibration, limits=limits, generation=GEN)
+                    stood[arm][i] = out.stood
+                ends[arm] = _verdicts(conn)
+            for i in flips:
+                assert stood["bare"][i] == 0, "a row with no guard source stood"
+                if guards["fill"][i] is not None:
+                    assert ds.listings[i].area_basis != "floor"
+                    assert stood["fill"][i] == stood["whole"][i], (seed, shuffle, i)
+                    stood_filled += stood["fill"][i]
+                else:
+                    assert stood["fill"][i] == 0, "a row left bare stood on its first claim"
+                    bare_floor += ds.listings[i].area_basis == "floor"
+            assert ends["fill"] == ends["bare"], (seed, shuffle)
+            compared += len(ends["fill"])
+    # 47 filled rows stood, 17 floor rows stayed bare, 318 stored pairs compared (2026-12-25).
+    assert stood_filled > 20 and bare_floor > 5 and compared > 100, (
+        stood_filled, bare_floor, compared)
+
+
 def test_a_re_cut_with_no_sweep_decides_the_same_at_every_pass_with_the_rule_and_without(
         monkeypatch: pytest.MonkeyPatch) -> None:
     """A re-cut moves exploded keys and price deciles under every listing without touching one,
