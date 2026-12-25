@@ -11,6 +11,7 @@ import {
   type PriceStatDataset,
 } from '@/lib/priceStats';
 import type { PriceGrowthRule } from '@/lib/filters';
+import { DecimalField } from '@/components/controls';
 import { YmPicker, YM_CUR, YM_PARTS } from '@/components/YmPicker';
 
 /* "N of M municipalities have insufficient data" — the scraper checked them and
@@ -34,12 +35,6 @@ interface Props {
   value: PriceGrowthRule[];
   onChange: (next: PriceGrowthRule[]) => void;
 }
-
-const numOrNull = (s: string): number | null => {
-  if (s.trim() === '') return null;
-  const n = Number(s);
-  return Number.isFinite(n) ? n : null;
-};
 
 const INPUT_CLS =
   'w-16 text-[0.7rem] tabular-nums bg-[var(--color-paper-2)] border border-[var(--color-rule)] '
@@ -115,20 +110,22 @@ export default function MarketGrowthFilter({ value, onChange }: Props) {
                   </div>
                   <label className="flex items-center justify-between gap-2 text-[0.7rem] text-[var(--color-ink-2)]">
                     <span>Rent growth ≥ %/yr</span>
-                    <input
-                      type="number" inputMode="decimal" step="0.1"
+                    <DecimalField
+                      cell
+                      label="Rent growth ≥ %/yr"
                       className={INPUT_CLS}
-                      value={rule.rentMinPct ?? ''}
-                      onChange={(e) => setRule(d.id, { rentMinPct: numOrNull(e.target.value) })}
+                      value={rule.rentMinPct}
+                      onChange={(v) => setRule(d.id, { rentMinPct: v })}
                     />
                   </label>
                   <label className="flex items-center justify-between gap-2 text-[0.7rem] text-[var(--color-ink-2)]">
                     <span>Sale growth ≥ %/yr</span>
-                    <input
-                      type="number" inputMode="decimal" step="0.1"
+                    <DecimalField
+                      cell
+                      label="Sale growth ≥ %/yr"
                       className={INPUT_CLS}
-                      value={rule.saleMinPct ?? ''}
-                      onChange={(e) => setRule(d.id, { saleMinPct: numOrNull(e.target.value) })}
+                      value={rule.saleMinPct}
+                      onChange={(v) => setRule(d.id, { saleMinPct: v })}
                     />
                   </label>
                   <InsufficientNote datasetId={d.id} selected={d.obec_ids?.length ?? null} />

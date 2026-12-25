@@ -12,6 +12,7 @@
 
 import { describe, expect, it, vi, beforeEach } from 'vitest';
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 
 import NewDedupSettings from './NewDedupSettings';
@@ -174,17 +175,32 @@ describe('<NewDedupSettings>', () => {
   it('number field only saves on Enter, not per keystroke', async () => {
     vi.mocked(api.updateNewDedupSetting).mockResolvedValue({
       ...SETTINGS[0],
-      value: 2,
+      value: 12.5,
       is_override: true,
     });
     renderPage();
-    const input = await screen.findByDisplayValue('1');
-    fireEvent.change(input, { target: { value: '2' } });
+    const user = userEvent.setup();
+    const input = await screen.findByRole('textbox', { name: 'l3_runpod_daily_cost_cap_usd' });
+    await user.clear(input);
+    await user.type(input, '12,5');
     expect(api.updateNewDedupSetting).not.toHaveBeenCalled();
-    fireEvent.keyDown(input, { key: 'Enter' });
+    await user.keyboard('{Enter}');
     await waitFor(() =>
-      expect(api.updateNewDedupSetting).toHaveBeenCalledWith('l3_runpod_daily_cost_cap_usd', 2),
+      expect(api.updateNewDedupSetting).toHaveBeenCalledWith('l3_runpod_daily_cost_cap_usd', 12.5),
     );
+  });
+
+  it('a number past its maximum saves at it on Enter, not at the last key that fit', async () => {
+    vi.mocked(api.updateNewDedupSetting).mockResolvedValue({ ...SETTINGS[2], value: 64 });
+    renderPage();
+    const user = userEvent.setup();
+    const input = await screen.findByRole('textbox', { name: 'l2_phash_hamming_threshold' });
+    await user.clear(input);
+    await user.type(input, '100{Enter}');
+    await waitFor(() =>
+      expect(api.updateNewDedupSetting).toHaveBeenCalledWith('l2_phash_hamming_threshold', 64),
+    );
+    expect(api.updateNewDedupSetting).toHaveBeenCalledTimes(1);
   });
 
   it('reset button calls the reset endpoint for an overridden setting', async () => {
@@ -212,8 +228,8 @@ describe('<NewDedupSettings>', () => {
     expect(
       screen.getByRole('combobox', { name: 'l2_phash_family_semantics' }),
     ).toHaveAccessibleName('l2_phash_family_semantics');
-    expect(screen.getByRole('spinbutton', { name: 'l3_runpod_daily_cost_cap_usd' })).toHaveValue(1);
-    expect(screen.getByRole('spinbutton', { name: 'l2_phash_hamming_threshold' })).toHaveValue(8);
+    expect(screen.getByRole('textbox', { name: 'l3_runpod_daily_cost_cap_usd' })).toHaveValue('1');
+    expect(screen.getByRole('textbox', { name: 'l2_phash_hamming_threshold' })).toHaveValue('8');
     expect(screen.getByRole('textbox', { name: 'l3_embeddings_encoder' })).toHaveValue('dinov3');
   });
 

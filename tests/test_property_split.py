@@ -159,7 +159,9 @@ def test_the_staying_letter_is_the_rules():
     db = _Ledger({1: 10, 2: 10})
     out = _split(db, {1: "B", 2: "A"})
     assert out["letters"][0]["lands"] == "kept" and db.listings[2] == 10 and db.listings[1] != 10
-    db = _Ledger({1: 20, 2: 30}, props={10: "active"}, canonical={10: 2},
+    # 10 keeps an own advert (3) outside the statement: a property with no ad never survives a
+    # merge with one that has ads (migration 783), so 10 must hold one to take 20's and 30's.
+    db = _Ledger({1: 20, 2: 30, 3: 10}, props={10: "active"}, canonical={10: 2},
                  first_seen={10: T0 - timedelta(days=9)})
     merge_property_set(db, [10, 20, 30], source="autodedup", reason="r")
     assert pi.letter_landings(db, 10, {1: "A", 2: "B"}).staying == "B"

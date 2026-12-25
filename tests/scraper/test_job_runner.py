@@ -174,6 +174,12 @@ class FakeLedger:
         self._record("retire", list(names))
         return []
 
+    drifted: list[str] = field(default_factory=list)  # rows another image's register and retire moved
+
+    def drift(self, entries: Sequence[Job]) -> list[str] | None:
+        self._record("drift", [j.name for j in entries])
+        return list(self.drifted)
+
     def reap_lost(self, names: Sequence[str], on_hour: Sequence[str]) -> list[str] | None:
         self._record("reap_lost", (list(names), list(on_hour)))
         return []
@@ -315,6 +321,20 @@ def test_the_runner_s_own_stop_decides_before_the_exit_code(
     assert job_runner.settle(reason, code, stopping=stopping, db_heavy=False) == expected
     heavy = (expected[0], "own_hour" if expected[1] in ("backoff", "retry") else expected[1])
     assert job_runner.settle(reason, code, stopping=stopping, db_heavy=True) == heavy
+
+
+@pytest.mark.parametrize("reason,code,stopping,expected", [
+    ("timeout", 0, False, ("timeout", "slot")),
+    ("timeout", 143, False, ("timeout", "slot")),
+    ("timeout", -9, True, ("timeout", "slot")),
+    (None, 1, False, ("failed", "backoff")),  # only the timeout changes: a failed walk still backs off
+    ("deploy", 143, True, ("interrupted", "now")),  # and a deploy's cut is still resumed at once
+    (None, 0, False, ("ok", "slot")),
+])
+def test_a_job_that_waits_for_its_slot_starts_no_retry_after_a_timeout(
+        reason: job_process.Stop | None, code: int | None, stopping: bool, expected: tuple[str, str]) -> None:
+    """#2766: a walk cut at its timeout would retry as a second full walk inside its cadence."""
+    assert job_runner.settle(reason, code, stopping=stopping, db_heavy=False, slot_after_timeout=True) == expected
 
 
 def test_the_error_text_names_the_cause_and_never_the_log() -> None:
@@ -1278,13 +1298,38 @@ def _code_only(source: str) -> str:
     return ast.unparse(tree)
 
 
+def _spoken(source: str) -> str:
+    """What the code itself says: its string literals and its own names, one per line. Python's vocabulary is
+    left out: a dunder (`__file__`) and a keyword argument's name (`print(..., file=...)`) belong to the language
+    and the callee, and the eleventh portal is called `file`."""
+    import ast
+
+    tree = ast.parse(_code_only(source))
+    said: list[str] = []
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Constant) and isinstance(node.value, str):
+            said.append(node.value)
+        elif isinstance(node, ast.Name):
+            said.append(node.id)
+        elif isinstance(node, ast.Attribute):
+            said.append(node.attr)
+        elif isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+            said.append(node.name)
+        elif isinstance(node, ast.arg):
+            said.append(node.arg)
+        elif isinstance(node, ast.alias):
+            said.append(node.asname or node.name)
+    return "\n".join(s for s in said if not (s.startswith("__") and s.endswith("__")))
+
+
 def portal_name_problems(sources: Mapping[str, str]) -> list[str]:
-    """A portal's name on letter boundaries (`walk_idnes` and `_web` match, `webhook` does not), code only."""
+    """A portal's name on letter boundaries (`walk_idnes` and `_web` match, `webhook` does not), in what the code
+    says (`_spoken`: no comment, docstring, dunder or keyword-argument name)."""
     from scraper.portal_factory import PORTAL_CLASSES
 
     problems = []
     for path, text in sources.items():
-        code = _code_only(text)
+        code = _spoken(text)
         for source in sorted(PORTAL_CLASSES):
             if re.search(rf"(?<![a-z]){re.escape(source)}(?![a-z])", code, re.IGNORECASE):
                 problems.append(f"{path} names the portal {source!r} (rule 21)")
@@ -1300,8 +1345,11 @@ def test_no_portal_name_in_the_runner_or_registry_code() -> None:
 def test_the_portal_name_census_fires() -> None:
     from scraper.portal_factory import PORTAL_CLASSES
 
-    assert {"web", "idnes", "bazos"} <= set(PORTAL_CLASSES)
+    assert {"web", "idnes", "bazos", "file"} <= set(PORTAL_CLASSES)
     assert portal_name_problems({"x.py": "NAME = 'walk_idnes'\n"})
+    assert portal_name_problems({"x.py": "if source == 'file':\n    pass\n"})
+    assert portal_name_problems({"x.py": "def walk_file():\n    pass\n"})
+    assert portal_name_problems({"x.py": "import sys\nprint('x', file=sys.stderr)\nROOT = __file__\n"}) == []
     assert portal_name_problems({"x.py": "def f():\n    return 'bazos'\n"})
     assert portal_name_problems({"x.py": "SUFFIX = '_web'\n"})
     assert portal_name_problems({"x.py": 'MOD = f"scraper.{source}_main"\nHOOK = "webhook"\n'}) == []
@@ -1464,6 +1512,72 @@ def test_registration_is_retried_every_tick_and_nothing_is_claimed_before_it_lan
     assert rig.ledger.named("due")[0][1] == ["a"], "a row the boot skipped is never claimed"
     assert [e[1] for e in rig.ledger.named("claim")] == ["a"]
     assert rig.ledger.named("retire")[0][1] == ["a", "b"], "a skipped name is still the registry's: never retired"
+
+
+def test_a_live_replica_registers_again_when_another_image_moved_its_registry(
+        caplog: pytest.LogCaptureFixture) -> None:
+    """#2778: a merge group's older deployment boots after the newest and retires the job only the newest declares.
+    The live replica sees it at its next beat and registers again, so the row is claimed without a deploy."""
+    rig = _rig([_job("a"), _job("b")], beats=True)
+    rig.runner.tick()
+    assert rig.runner.registered and len(rig.ledger.named("register")) == 1
+    assert [e[1] for e in rig.ledger.named("drift")] == [["a", "b"]], "asked with every beat"
+    rig.ledger.drifted = ["b"]
+    rig.clock.advance(job_runner.BEAT_EVERY_S + 1)
+    with caplog.at_level("WARNING", logger=job_runner.LOG.name):
+        rig.runner.tick()
+    assert not rig.runner.registered and "JOBS registry moved by another image jobs=['b']" in caplog.text
+    rig.ledger.drifted = []
+    rig.clock.advance(job_runner.CLAIM_EVERY_S + 1)
+    rig.runner.tick()
+    assert rig.runner.registered and len(rig.ledger.named("register")) == 2
+    assert [e[1] for e in rig.ledger.named("retire")][-1] == ["a", "b"]
+
+
+def test_a_row_the_database_refused_is_not_compared() -> None:
+    rig = _rig([_job("a"), _job("b")], beats=True)
+    rig.ledger.skipped = {"b": "CheckViolation: declarations_positive"}
+    rig.runner.tick()
+    assert [e[1] for e in rig.ledger.named("drift")] == [["a"]], "else it would register again with every beat"
+
+
+def test_a_refused_row_an_older_image_left_live_moves_nothing(caplog: pytest.LogCaptureFixture) -> None:
+    rig = _rig([_job("a"), _job("b")], beats=True)
+    rig.ledger.skipped = {"b": "CheckViolation: declarations_positive"}
+    rig.runner.tick()
+    rig.ledger.drifted = ["b"]
+    rig.clock.advance(job_runner.BEAT_EVERY_S + 1)
+    with caplog.at_level("WARNING", logger=job_runner.LOG.name):
+        rig.runner.tick()
+    assert len(rig.ledger.named("drift")) == 2 and rig.runner.registered
+    assert "JOBS registry moved" not in caplog.text
+
+
+def test_a_stop_that_lands_inside_the_register_writes_no_retire() -> None:
+    """The tick snapshots `stopping` once; a SIGTERM after it must not let the replaced replica finish its write."""
+    rig = _rig([_job("a")], beats=True)
+    rig.ledger.on["register"] = lambda: setattr(rig.guard, "stop_at", rig.clock())
+    rig.runner.tick()
+    assert len(rig.ledger.named("register")) == 1 and rig.ledger.named("retire") == []
+    assert not rig.runner.registered
+    rig.clock.advance(job_runner.BEAT_EVERY_S + 1)
+    rig.runner.tick()
+    assert len(rig.ledger.named("register")) == 1, "and a stopping replica never asks"
+
+
+def test_a_replica_told_to_stop_leaves_the_registry_to_the_image_that_replaces_it() -> None:
+    """The replaced image sees the new image's registry as moved; once its SIGTERM lands it never writes its own back."""
+    rig = _rig([_job("a")], beats=True)
+    rig.runner.tick()
+    rig.ledger.drifted = ["a"]
+    rig.clock.advance(job_runner.BEAT_EVERY_S + 1)
+    rig.runner.tick()
+    assert not rig.runner.registered, "the comparison ran while it was live"
+    rig.guard.stop_at = rig.clock()
+    for _ in range(3):
+        rig.clock.advance(job_runner.BEAT_EVERY_S + 1)
+        rig.runner.tick()
+    assert len(rig.ledger.named("register")) == 1 and len(rig.ledger.named("drift")) == 2
 
 
 def test_only_pid_1_reaps_orphans_and_never_a_tracked_child(monkeypatch: pytest.MonkeyPatch) -> None:

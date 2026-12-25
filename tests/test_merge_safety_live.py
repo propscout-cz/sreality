@@ -238,8 +238,9 @@ def _returns_told(cur, ids):
 
     nf.match_lifecycle_once(cur.connection)
     nf.match_lifecycle_once(cur.connection)
-    cur.execute("SELECT collection_id, property_id FROM notification_dispatches "
-                "WHERE collection_id = ANY(%s) AND change_kind = 'reactivated' ORDER BY collection_id", (ids,))
+    cur.execute("SELECT t.collection_id, d.property_id FROM notification_dispatch_triggers t "
+                "JOIN notification_dispatches d ON d.id = t.dispatch_id "
+                "WHERE t.collection_id = ANY(%s) AND d.change_kind = 'reactivated' ORDER BY t.collection_id", (ids,))
     return cur.fetchall()
 
 

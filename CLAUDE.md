@@ -8,14 +8,14 @@ keeps getting broken, fix it here — don't repeat the correction by hand.
 
 A **market-wide real-estate intelligence platform** for the Czech market. It began as an
 hourly sreality.cz scraper and now collects, enriches, and reasons over property data from
-**ten portals**. Store of record: Postgres (Supabase, `eu-west-1` Ireland, PostGIS) with full
+**eleven portals**. Store of record: Postgres (Supabase, `eu-west-1` Ireland, PostGIS) with full
 listing history.
 
 Data layered together:
-- **Scraped listings** from ten portals — sreality (JSON v1 API), bazos (HTML crawler), bezrealitky (GraphQL
-  API), mmreality (Vue-embedded JSON, proxied), idnes / remax / ceskereality / maxima (structured HTML) and
-  realitymix (structured HTML, Centrum.cz aggregator) and `web` (any other site, by pasted link; deterministic parser, no index) — landing in one `listings`/`listing_snapshots` contract
-  with one canonical vocabulary. Per-portal ingest detail: `docs/architecture.md` § Data sources.
+- **Scraped listings** from eleven portals — sreality (JSON v1 API), bazos (HTML crawler), bezrealitky (GraphQL
+  API), mmreality (Vue-embedded JSON, proxied), idnes / remax / ceskereality / maxima (structured HTML),
+  realitymix (structured HTML, Centrum.cz aggregator), `web` (any other site, by pasted link; no index) and `file` (an uploaded PDF) — landing in one `listings`/`listing_snapshots` contract
+  with one canonical vocabulary. Per-portal detail: `docs/architecture.md` § Data sources.
 - **Geo data** — coordinates, districts, ČÚZK/RÚIAN admin boundaries, transit geometry, OSM amenities.
 - **Operator-supplied** — curated city-quality indexes, collections, building decompositions, estimation inputs.
 - **Derived** — condition scores, velocity, statistics, LLM summaries / comparisons / value estimates.
@@ -168,7 +168,7 @@ history: `docs/architecture.md` § Architectural rules — read it BEFORE modify
     the condition filter; the derived `listings.{building,apartment}_condition_level` (1..5, NULL unscored) + the `listing_condition_scores`
     cache (keyed `(sreality_id, snapshot_id)`) are written together by `score_listing_condition` in one latest-wins transaction. **Ruling 2026-10-25 (ADR-0007): agents may call a NEW structured photo assessment (facets, cached per photo set, ≤10 properties per run; `docs/design/agent-platform/MVP.md`); the parked levels stay unread and Browse shows no facet until ruled.**
 15. **Multi-portal listings sit behind a thin `properties` parent (migration 091); grouping is out-of-band, never inline at insert (new rows land
-    `property_id` NULL; straggler-attach births a singleton).** Every merge and split goes through ONE chokepoint, `toolkit/property_identity.py`
+    `property_id` NULL; straggler-attach births a singleton; the only other birth is a tip's, `birth_tip_property()`, called by the tip route alone).** Every merge and split goes through ONE chokepoint, `toolkit/property_identity.py`
     (`merge_property_set`; `detach_listings`, one call per split or group undo, never a replay), which refuses a `CategoryClash` over the set's ads, a
     contentless record never counting: sale≠rent, flat≠house, bar sanctioned PAIRS (any two of dům/komerční/pozemek, byt↔komerční), never classes, so
     byt↔dům stays refused. An operator merge rules `same`, a split `different` across letters; an engine merge or `unapply` never rules. A property shows
@@ -184,12 +184,12 @@ history: `docs/architecture.md` § Architectural rules — read it BEFORE modify
     properties, under the PROPERTY's status: P asks for an ad on P in that status (`active_sources` under active, else `all_sources`), a broker likewise,
     both met by one ad (estimation cohorts stay per-ad). **A property is SERVED (Browse, map, stats, the watchdog) only once PUBLISHED**
     (`toolkit/publication.py`: `properties.settled_at`, stamped by the maintenance pass, never before the engine READ its in-scope ads); detail by id
-    stays ungated. `notification_dispatches` is the event table, append-only for its producers' events (bar the deletions on record; account and
-    collection deletion still cascade): three producers (`watchdog`; `collection_monitor`, anchored on `monitor_since` so a pre-membership change never
+    stays ungated. `notification_dispatches` is the event table, append-only for its producers' events (bar the deletions on record; account
+    deletion cascades): three producers (`watchdog`; `collection_monitor`, anchored on `monitor_since` so a pre-membership change never
     fires; `share`, written only by `api/shares.py`) write facts, never routing; system alerts are no producer. ONE identity index
-    (`notification_dispatches_identity_uq` over `EVENT_IDENTITY`) decides "same event?" for producers (`ON CONFLICT`) and merges; a merge re-points and
+    (`notification_dispatches_event_uq` over `EVENT_IDENTITY`) decides "same event?" for producers and merges; its sources are trigger rows; a merge re-points and
     marks a duplicate, never deletes; a deleted watchdog is retired. Feed, badge and push read `VISIBLE_SQL` (`REACHABLE_SQL` minus a 'new' a merge
-    withdrew); only a tap by id reads `REACHABLE_SQL`. Delivery is separate from detection: in-app is the row, push is `notification_deliveries`
+    withdrew); only a tap reads `REACHABLE_SQL`. Delivery is separate from detection: in-app is the row, push is `notification_deliveries`
     (§ rule 16 in `docs/architecture.md`).
 17. **City-quality indexes are a normalized, operator-curated time series** (`curated_cities` + `city_index_*`;
     population from ČSÚ in `obec_population`) — a new index needs no migration; latest revision wins; agenda-gated to **Browse +
@@ -198,10 +198,10 @@ history: `docs/architecture.md` § Architectural rules — read it BEFORE modify
     property-anchored operator-state row follows a merge through ONE ordered list, `PROPERTY_CARRIERS` (`toolkit/property_carriers.py`), inside the merge
     transaction, so none orphans onto `merged_away`; every other column naming a property sits in `NOT_CARRIED` with its reason (a census fails on a column
     in neither). A SET/APPEND table = one `CurationTable(...)` line, any other shape one adapter; dismissals lift, never delete (a LIVE deal wins). Each
-    merge records every curation row it moved or folded in `property_merge_carries` (alerts and the artifact link none, so a detach leaves them), which a
+    merge records every curation row it moved or folded in `property_merge_carries` (alerts, the artifact link and tips none, so a detach leaves them), which a
     detach routes back (`route_curation`). A collection share widens reads, never writes (another author's note only when marked `shared`); a pipeline
     share lets its recipient ACT AS the owner (`X-Act-As` → `acting_account_ids()`: the identity is replaced, never unioned), a read share on the board
-    only, an edit share on all eleven curation tables, every delegated write stamped in `delegated_edits`. Writes go through the API (§ rule 18 in
+    only, an edit share on all twelve curation tables, every delegated write stamped in `delegated_edits`. Writes go through the API (§ rule 18 in
     `docs/architecture.md`).
 19. **The scrape is cadence-split: a fast index-walk feeds an async batched detail-drain via `listing_detail_queue`** (migration 105).
     Index-walk (`--index-only`) walks the full index, `portal_runner.reconcile_sightings` (touch + enqueue) + end-gated nomination (rule #3); detail-drain

@@ -1235,11 +1235,16 @@ _PAIR_COLUMNS = f"""p.listing_lo, p.listing_hi, p.probes, p.from_lo, p.from_hi, 
        p.zone, p.decision, p.guard_veto, p.families, p.certificate, p.evidence, p.context,
        p.fp_lo, p.fp_hi, {_SLOTS}"""
 
+# One slice (`chunk`) of the listings asked for (`ids`), so no statement grows with a pass's
+# neighbourhood (E1007). Every pair touching `ids` is in exactly one slice: by its `listing_lo`
+# when that is one of `ids`, else by its `listing_hi`.
 RT_PAIRS_TOUCHING_SQL = f"""
 select {_PAIR_COLUMNS}
   from autodedup.pairs p
  where p.generation = %(generation)s::text
-   and (p.listing_lo = any(%(ids)s::bigint[]) or p.listing_hi = any(%(ids)s::bigint[]))
+   and (p.listing_lo = any(%(chunk)s::bigint[])
+        or (p.listing_hi = any(%(chunk)s::bigint[])
+            and p.listing_lo <> all(%(ids)s::bigint[])))
 """
 
 RT_PAIRS_WITHIN_SQL = f"""

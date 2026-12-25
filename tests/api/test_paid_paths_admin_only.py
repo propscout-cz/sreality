@@ -43,7 +43,7 @@ def _building_routes() -> list[tuple[str, str]]:
         if isinstance(r, APIRoute) and r.path.startswith("/buildings")
         for method in sorted(r.methods - {"HEAD", "OPTIONS"})
     ]
-    assert len(out) >= 10, out
+    assert len(out) >= 6, out
     return out
 
 

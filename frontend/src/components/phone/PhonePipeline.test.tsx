@@ -40,7 +40,7 @@ vi.mock('@/lib/queries', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@/lib/queries')>()),
   fetchPipelineStages: vi.fn(),
   fetchPipelineBoard: vi.fn(),
-  fetchListingCovers: vi.fn(),
+  fetchImagesForListingIds: vi.fn(),
   fetchPropertyTagMemberSet: vi.fn(),
 }));
 vi.mock('@/lib/supabase', async (importOriginal) => ({
@@ -150,7 +150,7 @@ beforeEach(() => {
   } as unknown as ReturnType<typeof auth.useAuth>);
   vi.mocked(queries.fetchPipelineStages).mockResolvedValue(STAGES);
   vi.mocked(queries.fetchPipelineBoard).mockResolvedValue(CARDS);
-  vi.mocked(queries.fetchListingCovers).mockResolvedValue(new Map());
+  vi.mocked(queries.fetchImagesForListingIds).mockResolvedValue(new Map());
   vi.mocked(api.movePipelineCard).mockResolvedValue({ property_id: 42, stage_id: 2, stage_key: 'viewing' });
   vi.mocked(api.removePipelineCard).mockResolvedValue({ removed: true });
   vi.mocked(api.listTags).mockResolvedValue({

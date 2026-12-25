@@ -29,7 +29,7 @@ const TREBIC = { lat: 49.2147, lng: 15.8816 };
  * mostly sells houses would otherwise open to an empty or wrong map. */
 describe('browseFiltersForBroker', () => {
   it('seeds only the broker id for Vše/Vše — no category constraint, no viewport', () => {
-    const f = browseFiltersForBroker({ brokerId: 527, categoryMain: null, categoryType: null });
+    const f = browseFiltersForBroker({ brokerId: 527, categoryMain: null, categoryType: null, districts: [] });
     expect(f.brokerId).toBe(527);
     expect(f.categoryMain).toEqual([]);
     expect(f.categoryType).toBeNull();
@@ -38,13 +38,15 @@ describe('browseFiltersForBroker', () => {
   });
 
   it('carries a picked Typ/Nabídka through', () => {
-    const f = browseFiltersForBroker({ brokerId: 527, categoryMain: 'dum', categoryType: 'prodej' });
+    const chip = { name: 'Praha', context: null, level: 'kraj' as const, id: 19 };
+    const f = browseFiltersForBroker({ brokerId: 527, categoryMain: 'dum', categoryType: 'prodej', districts: [chip] });
     expect(f.categoryMain).toEqual(['dum']);
     expect(f.categoryType).toBe('prodej');
+    expect(f.districts).toEqual([chip]);
   });
 
   it("drops an unknown category to NO constraint, never to Browse's default", () => {
-    const f = browseFiltersForBroker({ brokerId: 527, categoryMain: 'spaceship', categoryType: 'lease' });
+    const f = browseFiltersForBroker({ brokerId: 527, categoryMain: 'spaceship', categoryType: 'lease', districts: [] });
     expect(f.categoryMain).toEqual([]);
     expect(f.categoryType).toBeNull();
   });

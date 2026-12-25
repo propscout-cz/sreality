@@ -1,6 +1,7 @@
 /* The property events a watchdog or a watched collection can be set to tell (migration 735): which,
- * in what order, the defaults, and the one click rule. Only the watchdog editor, the create dialog
- * and the collection page read it, so it rides in their chunks, never the first visit. */
+ * in what order, the defaults, and the one click rule. Only lazy pages read it (the watchdog editor,
+ * the create dialog, the collection page, the Notifications feed's filter), so it rides in their
+ * chunks, never the first visit. */
 import type { CollectionKind, NotifyKind, WatchdogKind } from './types';
 
 /* What each kind means for a property the source follows. */

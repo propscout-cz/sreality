@@ -61,7 +61,7 @@ flag, a settings knob that means "stop", or a portal name in shared scheduler co
 | GPU (autodedup seeds, DINOv3, bake-offs) | RunPod pods, dispatched from attended GitHub forms | each run is a spending decision a human makes; the pod fetches a presigned R2 archive, never the repo |
 | ATTENDED (migrations, backups, reparse, reextract, labelling, exams, boundaries, population, cities, retire, export, parked condition tools) | GitHub `workflow_dispatch` forms, unchanged | branch ref before merge, psql/pg_dump, artifacts, a typed confirm |
 | CI (`test` incl. frontend + docs-budget, `migrations`, `build-extension`) | GitHub-hosted runners | PR heads; schema-and-sql needs Docker |
-| CANARY (`verify_pipeline`, hourly) | GitHub-hosted, unchanged | the one alarm independent of Railway and pg_cron; its red run is the operator's e-mail |
+| CANARY (`verify_pipeline`, hourly) | GitHub-hosted; its `migration_drift` check moved to the worker's health lane (#2727) | the one alarm independent of Railway and pg_cron; its red run is the operator's e-mail |
 | Price stats (weekly, needs Playwright) | GitHub schedule, by ruling; ticks through the same claim path so it has a row and a cell | browser toolchain |
 | LATENCY lanes | Realtime worker, 17 → 16 lanes (`count_probe` deleted; images lane absorbs the inactive-image residue) | warm loops, not jobs |
 
@@ -147,7 +147,7 @@ production.
 - **Retries**: an interrupted run (deploy, kill) is due again at once and is claimed by the new deployment
   within seconds; exit 75 ("more remains") re-dues after 60 s and replaces every self-chain and PAT; failed
   runs back off exponentially from 60 s, capped at the cadence and the next slot; a timeout retries on that
-  backoff floored at the job's own `timeout_s`; a lost run (lease expired) is re-run once, then backs off. A
+  backoff floored at the job's own `timeout_s` (a walk waits for its next slot instead, #2766); a lost run (lease expired) is re-run once, then backs off. A
   DB-heavy job's failure, timeout and lost retries wait for its own hour (the next day at most); its interrupted
   run is due at once like any other (#2024 R-a), and no DB-heavy job starts while another's run is open (#2027). A SIGKILL the runner did not send (likely the OOM killer) is
   `failed`, with the peak in its error. A pure request run never moves the schedule (its exit 75 only pulls it to
@@ -348,6 +348,29 @@ slowest walk; 40 min would have put it 22 s above. Each walk touches every
 sighted active ad (110k), so hourly walks add about 2.3M `listings` updates a day to today's ~2.5M (one 5-min reading
 on 11-26, 97 % heap-only since migration 743 dropped the last index on `last_seen_at`). sreality is not proxied and
 the runner already carries `SUPABASE_DB_URL` and the R2 set: no `.railway/` change, no migration.
+**As built (#2030), batch 2 ends with remax and mmreality.** The cutoff rises to 60 min, which takes both (each
+`walk_timeout_s` 60 min; remax every 6 h, mmreality every 12 h, because its every request rides the paid residential
+proxy and 12 h keeps that traffic at GitHub's ~2 walks a day: operator decision 2026-11-27) and nothing else (bazos is
+next, at 130). `scrape_remax.yml` and
+`scrape_mmreality.yml` and their groups (`remax-scrape`, `mmreality-scrape`) are deleted; their dispatch inputs
+(`--max-pages`, `--max-seconds`) are request args now. GitHub's throttled cron delivered 14 walks of each in the 7
+days to 11-26 (p95 525 s and 961 s against the 60 min timeout, none near its old 2,100 s and 2,400 s budgets).
+mmreality is `PROXY_REQUIRED`, so job-runner takes `SCRAPER_PROXY_URL` by reference to the worker's (its own PR,
+applied by the operator's wizard, `window worker 0 0 job-runner`) and `tests/scraper/test_proxy_wiring.py` refuses a
+proxied portal's runner job without it. At 12 h the runner walks it twice a day, as GitHub managed, so its walk's proxy
+traffic holds at about 1,930 index pages a day. **This PR merges only after gate #2647 has read remax (2026-11-29) and the wizard
+apply has put the variable on job-runner.** remax's walk changed under #2646 on 11-24 (466 to 385 pages, and a
+deferral backlog of sold/let ads still draining), so its gate baseline is re-read on the day.
+**As built (#2031), batch 3 starts with bazos alone.** The cutoff rises to 130 min, which takes bazos (`walk_timeout_s`
+130 min, every 6 h) and nothing else (realitymix and ceskereality at 180 and idnes at 240 wait). `bazos_index_walk.yml`
+and its group `bazos-index-walk` are deleted; its dispatch inputs (`--sale-type`, `--category`, `--locality`,
+`--radius-km`, `--max-pages`, `--max-seconds`) are request args now. GitHub's throttled `0 */6` cron delivered 15 walks
+in the 7 days to 11-26 (1,300 pages on average, p50 3,053 s, p95 3,272 s against the 7,800 s timeout, none near the
+6,600 s budget it carried; 14 of 15 cycles closed, the fifteenth cut by one uncorroborated blank page). bazos needs
+neither the proxy nor the browser, and the runner already carries `SUPABASE_DB_URL` and the R2 set: no `.railway/`
+change, no migration. The runner walks it 4 times a day where GitHub managed about 2, so its direct index requests rise
+from about 2,800 to 5,200 a day beside the drain's 4,200, all inside bazos's one 0.7 req/s budget (60,480 slots a day).
+Its 51 min walk then spans about 3.4 h a day, so a deploy cuts one most days and the resumed walk re-reads the cut scope.
 **Gate per walk (7 days):** pages and reached-end per cycle, nominations per day (a moved walk keeps its declared
 cadence), ± 10 %; 403/429 share from
 Railway ≤ the GitHub baseline; 0 `ended_at NULL` after ≥ 5 mid-walk deploys; proxy GB/day within its band;

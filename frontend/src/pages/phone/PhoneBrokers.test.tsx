@@ -190,7 +190,7 @@ describe('<Brokers> on the phone: one joined bar per pick-one', () => {
 
     const sort = bar('Řadit dle');
     expect(choice.contains(sort.group)).toBe(true);
-    expect(sort.buttons.map((b) => b.textContent)).toEqual(['Nemovitosti', 'Rychlost']);
+    expect(sort.buttons.map((b) => b.textContent)).toEqual(['Nemovitosti', 'Rychlost', 'Přeceněno', 'Ø změna', 'Ø přeceněných']);
     expect(pressed(sort.group)).toEqual(['Nemovitosti']);
     expect(sort.buttons[0]).toHaveClass('bg-[var(--color-inset)]', 'text-[var(--color-ink)]');
     await user.click(sort.buttons[1]);

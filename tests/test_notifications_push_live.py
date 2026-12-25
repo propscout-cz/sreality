@@ -18,7 +18,7 @@ from psycopg.types.json import Jsonb
 
 from api import push, push_devices
 from api import push_delivery as pd
-from tests._live_property import REQUIRED_DB, _account, _advert, _property, db_url
+from tests._live_property import REQUIRED_DB, _account, _advert, _caught, _property, db_url
 
 pytestmark = REQUIRED_DB
 
@@ -62,7 +62,9 @@ def _watchdog_new(cur: Any, account: uuid.UUID, *, ago: str = "10 minutes") -> t
         "  trigger_price_czk, dispatched_at) "
         "VALUES (%s, 'watchdog', %s, %s, 'new', 5000000, now() - %s::interval) RETURNING id",
         (sub, pid, lid, ago))
-    return sub, pid, cur.fetchone()[0]
+    dispatch = cur.fetchone()[0]
+    _caught(cur)
+    return sub, pid, dispatch
 
 
 def _ledger(cur: Any, device: int) -> dict[uuid.UUID, tuple[str, str | None]]:

@@ -113,6 +113,9 @@ RUN case ",${EXTRAS}," in *,clip,*) \
         print("CLIP model_input matches the processor", tuple(got.shape))' \
       && du -sh /root/.cache/huggingface ;; \
     esac
+# The health lane's migration_drift check reads migrations/ beside scripts/ (#2727). It is no package, so it comes
+# after every RUN: a migration-only change invalidates no cached layer but this one.
+COPY migrations/ ./migrations/
 
 EXPOSE 8000
 

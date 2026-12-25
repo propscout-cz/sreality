@@ -6,8 +6,8 @@ rulings: `docs/design/actions-exit/PROGRAM.md` § 4.2. Since #2025's move PR it 
 `map_overlays`, since #2032 `clip`, since #2027 the daily `property_sweep` (03:00 UTC) and `broker_sweep` (06:00 UTC)
 and since #2028 `location_intake`, whose workflows those PRs deleted, since #2604 `ruian_buildings` (13:00 UTC, born
 on the runner; `docs/architecture.md` § Register facts), since #2029 the walks of web, maxima and bezrealitky, since
-#2033 the daily `ruian_load` (below) and since #2030 the hourly sreality walk; each later move PR (the rest of #2030,
-#2031) flips more entries' host. On Railway it is the service `job-runner` in the realtime-worker project, two replicas of 4 vCPU and 8 GB
+#2033 the daily `ruian_load` (below), since #2030 the hourly sreality walk and the walks of remax and mmreality, and
+since #2031 the bazos walk; each later #2031 PR flips more entries' host. On Railway it is the service `job-runner` in the realtime-worker project, two replicas of 4 vCPU and 8 GB
 (`.railway/railway.ts` `jobRunner`; settings, drain and image: `docs/architecture.md` § Railway service
 configuration). Its Health cells and the "Jobs: run now" form are #2026's (below).
 
@@ -17,7 +17,7 @@ A bare call prints help and exits 2: on a box with production credentials it nev
 
 | Verb | What it does |
 |---|---|
-| `run` | The service (Railway's start command, exec form). Registers the registry at boot (`registry_at` is when a row joined: new, adopted or un-retired an hour or more after its retirement; a later boot keeps it, and so does migration 682's trigger whatever image boots; an un-retire under the hour, an older image's blink, keeps `due_at` too, so a cut run or a missed slot stays due), retires only rows it registered, claims due jobs, beats (only after a claim pass completes, so a replica that cannot register or list due jobs goes red), prunes `job_runs` after 90 days. |
+| `run` | The service (Railway's start command, exec form). Registers the registry at boot, and again when a beat finds it moved by another image (#2778, the `JOBS registry moved` line below) (`registry_at` is when a row joined: new, adopted or un-retired an hour or more after its retirement; a later boot keeps it, and so does migration 682's trigger whatever image boots; an un-retire under the hour, an older image's blink, keeps `due_at` too, so a cut run or a missed slot stays due), retires only rows it registered, claims due jobs, beats (only after a claim pass completes, so a replica that cannot register or list due jobs goes red), prunes `job_runs` after 90 days. |
 | `once <job>` | One foreground claim, run and release of a runner entry if it is due or requested. No upsert, no heartbeat. Exit 0 ok (75 included) or not due, 143 interrupted (a closed terminal and `Ctrl+\` are the stop too: the child has its own session and would outlive the runner), 1 otherwise (a timeout, or a database that did not answer within 60 s: "the database did not answer"). GitHub entries need #2033. |
 | `request <job> [--by WHO] [-- ARGS]` | Files a request row; the runner runs it within seconds, even while the schedule is paused. ARGS are appended to the registry argv (argparse keeps a repeated flag's last value), so they override the job's own flags unchecked: `clip --workers 64` or `stale_images --limit 10000000` bypass the co-tenancy census, which counts declared memory only. A second request is refused while one waits. The operator's form is "Jobs: run now" (below). |
 | `pause <job> --until <ISO\|now> --note TEXT [--by WHO]` | Pauses the schedule (a request still runs) on any row, a `held()` lane's and a retired one's included (an un-retire keeps it). `--until now` lifts it and records who did. A past time is refused. |
@@ -84,6 +84,7 @@ Recipes:
 |---|---|
 | `BOOT pid1=… version=… holder=… deployment=… heartbeat=… pooler_addresses=… jobs=N memory_limit_mb=… cpus=…` | Once per start. `pid1=False` on Railway means the start command is not exec form; `pooler_addresses` above 2 breaks the drain's connect budget. The limits are the replica's cgroup's (a Railway replica: ≈ 7629 MiB, 4); every beat's `worker_heartbeats.details` carries them too. |
 | `JOBS register entries=… inserted=[…] adopted=[…] unretired=[…] retired=[…] skipped=[…]` | The boot upsert landed (retried every tick until it does; nothing is claimed before). |
+| `JOBS registry moved by another image jobs=[…]: registering again` | With each beat a live replica compares `scheduled_jobs` with its own registry (`job_lease.drift`, #2778: a row of its registry missing, retired or declared differently, or a live runner row it does not name). Another image's boot registers and retires by ITS registry, and a merge group makes one deployment per commit, of which an older one may boot last (2026-12-23: `walk_bazos` retired 8 s after the newest image registered it). The replica registers again at the next tick (an un-retire under the hour keeps `due_at`); a stopping replica never does, so the image the deploy keeps has the last word. Two live images of different registries rewrite the rows every 30 s until one is removed: during a deploy the replaced image's beat can un-retire and claim a job the new image removed, so the pause recipe (pause the row before the deploy) is what makes a removal safe. |
 | `JOBS skip job=… why=…` (ERROR) | The database refused that entry (a CHECK, a bad value): never claimed until a deploy fixes it. |
 | `RUN start job=… run=… pid=… requested_by=… args=…` | A claim spawned. The child's own output follows as `[<job>#<run>] <line>`. |
 | `RUN term job=<job>#<run> pid=… why=timeout\|deploy` | The guard sent SIGTERM to the leader. |
@@ -102,7 +103,7 @@ The runner's own stop decides before the exit code.
 | Run | `outcome` | Next `due_at` |
 |---|---|---|
 | spawn failed (`exit_code` NULL) | `failed` | backoff |
-| stopped at `timeout_s`, whatever it exited | `timeout` | retry: backoff floored at `timeout_s` |
+| stopped at `timeout_s`, whatever it exited | `timeout` | retry: backoff floored at `timeout_s`; a walk: its next slot (#2766) |
 | exit 0 | `ok` | next slot |
 | exit 75 | `ok` | now + 60 s |
 | deploy stop, fence | `interrupted` | now (DB-heavy too) |
@@ -214,32 +215,45 @@ of a sibling on its resource seen since its clock started. The worst condition w
 - One job's cell off: `pause <job> --until <t> --note <why>`. The whole arm, forward only: a migration replacing
   `health_job_cells(interval)` with `select '[]'::jsonb`.
 
-## The walks (W4: `walk_<source>`, #2029, #2030)
+## The walks (W4: `walk_<source>`, #2029, #2030, #2031)
 
 - **Which walks run here:** every walk whose Portal class's `walk_timeout_s` is at most `jobs.RUNNER_WALK_TIMEOUT_S`
-  (50 min since #2030: `walk_web` 15 min, `walk_maxima` and `walk_bezrealitky` 30 min, each every 6 h, and
-  `walk_sreality` 50 min, hourly (R24); 512 MB, 1 CPU). The rest wait on their GitHub workflows
-  (`github-actions-until-moved`). A batch raises the cutoff and deletes the workflows it takes over, and names no
-  portal (rule 21); the registry census `test_a_walks_host_is_the_cutoffs` refuses a per-portal host value (one would
-  need a ruling). The next cutoff (60 min) takes remax and mmreality together: remax waits for its sold/let gate
-  #2647 (to 2026-11-29), mmreality for `SCRAPER_PROXY_URL` on job-runner (a `.railway/` change, the operator's wizard).
+  (130 min since #2031: `walk_web` 15 min, `walk_maxima` and `walk_bezrealitky` 30 min, `walk_remax` 60 min
+  and `walk_bazos` 130 min, each every 6 h, `walk_mmreality` 60 min every 12 h (proxied; operator decision 2026-11-27), and
+  `walk_sreality` 50 min, hourly (R24); 512 MB,
+  1 CPU). The rest wait on their GitHub workflows (`github-actions-until-moved`). A batch raises the cutoff and deletes
+  the workflows it takes over, and names no portal (rule 21); the registry census `test_a_walks_host_is_the_cutoffs`
+  refuses a per-portal host value (one would need a ruling). The next cutoff (180 min) would take realitymix and
+  ceskereality (the `browser` extra) together, then idnes (240): their order or the image needs a ruling (PROGRAM § W4).
 - **One budget:** the argv is `scraper.<source>_main --index-only` with no `--max-seconds`; the runner's SIGTERM at
   `timeout_s` is the walk's deadline (`stop` → `portal.deadline_reached`). A deploy's SIGTERM ends it 143,
   `interrupted`, re-claimed at once and resumed inside its cycle (a cut group nominates nothing; only the fragment
-  that closes the cycle nominates orphans). A walk stopped at its own timeout is `timeout`, a Problem: W4 keeps each
+  that closes the cycle nominates orphans). A walk stopped at its own timeout is `timeout`, a Problem, and waits for
+  its next slot (`Job.slot_after_timeout`, #2766: a retry would open a fresh cycle, a second full walk inside the
+  cadence, on mmreality ~963 more proxied pages; a request by hand runs one sooner): W4 keeps each
   `walk_timeout_s` above the walk's p95 (7 days to 2026-11-25 on GitHub: web 3 s, maxima 40 s, bezrealitky 137 s;
-  to 11-26 sreality 1,518 s, its old 1,800 s `--max-seconds` never reached).
+  to 11-26 sreality 1,518 s, remax 525 s, mmreality 961 s, bazos 3,272 s, none near its old `--max-seconds`: 1,800,
+  2,100, 2,400, 6,600 s).
 - **Exits:** 0 a walk, a partly failed one included (`errors` in `scrape_runs`); 1 when every category failed or an
   empty walk (`CHECK empty_walk`), retried on the failure backoff (60 s doubling, capped at the cadence and the next
   slot), where GitHub waited for the next cron.
 - **Politeness does not depend on the host:** a walk leases the same `portal_rate_state` budget
   (`scraper_limits_global` `shared_rate_limiter`) on either host and waits as long as it says (no `max_wait_s`).
   Egress moves from GitHub's rotating Azure addresses to Railway's, which the worker's drain (and, but for web, its
-  probe) already uses on these portals; none of the four is proxied (`USE_PROXY`), so no proxy budget moves.
-- **Run one now:** "Jobs: run now" with `walk_<source>`; args append (`--max-pages 2` on maxima or bezrealitky stops
-  each category short of its end, so it nominates nothing). A walk writes its `scrape_runs` row (`run_type='index'`)
+  probe) already uses on these portals. Of the seven only mmreality is proxied (`USE_PROXY`, `PROXY_REQUIRED`): its
+  walk rides the residential proxy as on GitHub (below), every 12 h, so its proxy traffic per day stays what GitHub's
+  throttled cron made it (~963 pages a walk, about 1,930 a day). bazos keeps its declared 6 h grid, 4 walks a day
+  where GitHub's throttled cron fired once or twice, so its direct index requests rise to about 5,200 a day
+  (~1,300 pages a walk).
+- **Run one now:** "Jobs: run now" with `walk_<source>`; args append (`--max-pages 2` on maxima, bezrealitky, remax,
+  mmreality or bazos stops each category short of its end, so it nominates nothing; bazos also takes `--sale-type`
+  with `--category`, one section that ends no cycle, or `--locality`/`--radius-km`, a slice that nominates nothing). A walk writes its `scrape_runs` row (`run_type='index'`)
   as on GitHub, and the runner its `job_runs` row. Slots: `_walks()` spreads one cadence's walks evenly, so a new
   portal moves them (`scheduled_jobs.offset_s`).
+- **The proxy:** a child inherits the runner's env, which holds `SCRAPER_PROXY_URL` by reference to the worker's
+  (`sreality.env.SCRAPER_PROXY_URL`, #2030), so a walk whose client declares `USE_PROXY` rides the same residential
+  egress as on GitHub. `tests/scraper/test_proxy_wiring.py` refuses a proxied portal's runner job without it: the
+  client would fall back to the direct IP, which a `PROXY_REQUIRED` portal's edge 403s.
 
 ## Jobs: run now, click by click
 

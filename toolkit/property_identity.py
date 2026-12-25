@@ -101,10 +101,13 @@ WITH RECURSIVE chain(root, id, status, merged_into, depth) AS (
 SELECT root, id FROM chain WHERE status = 'active'
 """
 
+# A property with no ad has no first sighting on the market (a tip's, migration 783): its first_seen_at
+# is read as unknown, so it never survives a merge with a property that has ads (`survivor_of`).
 _LOCK_SET_SQL = """
-SELECT id, status, first_seen_at
-FROM properties WHERE id = ANY(%(ids)s::bigint[])
-ORDER BY id
+SELECT p.id, p.status,
+       CASE WHEN EXISTS (SELECT 1 FROM listings l WHERE l.property_id = p.id) THEN p.first_seen_at END
+FROM properties p WHERE p.id = ANY(%(ids)s::bigint[])
+ORDER BY p.id
 FOR UPDATE
 """
 

@@ -207,6 +207,58 @@ def test_the_staged_placeholder_flag_is_a_column_the_scd2_predicate_reads():
     assert all("coalesce(prev.name, s.name)" in sql for sql in inserts)
 
 
+def test_the_units_phase_counts_the_units_the_csvs_dropped_and_closes_none():
+    conn = _FakeConn()
+    stage = ruian_load.Staging.for_version(7)
+    ruian_load.upsert_units(conn, stage, 7, datetime.date(2026, 7, 31))
+    gone = " ".join(ruian_load._UNIT_GONE.format(units=stage.units).split())
+    statements = [sql for sql, _ in conn.executed]
+    assert gone in statements[0] and statements[0].startswith("SELECT u.level::text")
+    assert gone in statements[1] and "autodedup_apply_scope" in statements[1] \
+        and "rt\\_scope:%" in statements[1]
+    assert len(statements) == 2 + 3 * len(ruian_load.LEVEL_ORDER)
+    assert not any(gone in sql for sql in statements[2:])
+
+
+def test_a_dropped_unit_a_dedup_scope_names_stops_the_load_before_any_write():
+    conn = _FakeConn([("WITH scoped AS", [("cast_obce", 490245)])])
+    with pytest.raises(loader_db.LoadAborted, match="unit_in_dedup_scope.*cast_obce:490245"):
+        ruian_load.upsert_units(conn, ruian_load.Staging.for_version(7), 7,
+                                datetime.date(2026, 7, 31))
+    assert not any(sql.startswith(("UPDATE ruian_admin_units", "INSERT INTO ruian_admin_units"))
+                   for sql, _ in conn.executed)
+
+
+@pytest.mark.parametrize(("lost", "live", "aborts"), [
+    (66, 13_000, True), (65, 13_000, False),
+    (4, 142, True), (3, 142, False), (1, 77, False), (1, 1, False),
+])
+def test_a_level_that_would_lose_too_many_units_stops_the_load_before_any_write(lost, live, aborts):
+    conn = _FakeConn([("count(*) FILTER", [("katastralni_uzemi", lost, live), ("obec", 0, 6_258)])])
+    args = (conn, ruian_load.Staging.for_version(7), 7, datetime.date(2026, 7, 31))
+    if not aborts:
+        ruian_load.upsert_units(*args)
+        assert any(sql.startswith("UPDATE ruian_admin_units") for sql, _ in conn.executed)
+        return
+    with pytest.raises(loader_db.LoadAborted, match="unit_retire_fraction"):
+        ruian_load.upsert_units(*args)
+    assert not any(sql.startswith(("UPDATE ruian_admin_units", "INSERT INTO ruian_admin_units"))
+                   for sql, _ in conn.executed)
+
+
+def test_the_dropped_units_are_closed_only_after_the_pointer_swap():
+    conn = _FakeConn([("UPDATE ruian_admin_units u SET valid_to = v.source_date",
+                       [("katastralni_uzemi", 798762)])])
+    assert ruian_load.close_units_gone(conn, 7) == [("katastralni_uzemi", 798762)]
+    sql, params = conn.executed[0]
+    assert "u.last_version_id < v.id" in sql and "u.valid_to IS NULL" in sql
+    assert params == {"v": 7, "levels": list(ruian_load.LEVEL_ORDER)}
+    finish = inspect.getsource(ruian_load.finish)
+    assert finish.index("drop_staging(") < finish.index("close_units_gone(conn, version_id)") \
+        < finish.index("write_momc_quarters(conn")
+    assert "close_units_gone" not in inspect.getsource(ruian_load.upsert_units)
+
+
 def test_a_boundary_name_upgrade_survives_the_next_identical_baseline():
     """Regression: baseline -> boundary pack upgrades the name -> the SAME baseline again.
 
@@ -329,6 +381,8 @@ def test_the_phases_run_in_the_one_full_order():
         "ruian_boundaries.load_pack(",
         "name_index.rebuild(",
         "ruian_boundaries.missing_geometry(",
+        "ruian_boundaries.record_absorbed(",
+        "load_assertions.boundary_completeness(missing)",
         "publish(conn, version_id)",
     ]
     positions = [source.index(step) for step in order]
@@ -474,6 +528,7 @@ class _Load:
         monkeypatch.setattr(ruian_load, "load_address_points", hit("load_address_points", {}))
         monkeypatch.setattr(ruian_boundaries, "load_pack", self._load_pack)
         monkeypatch.setattr(name_index, "rebuild", hit("gazetteer", 5))
+        monkeypatch.setattr(ruian_boundaries, "record_absorbed", hit("record_absorbed", []))
         monkeypatch.setattr(ruian_boundaries, "missing_geometry", lambda conn, v: self.missing)
         monkeypatch.setattr(ruian_load, "publish", self._publish)
         monkeypatch.setattr(ruian_load, "refresh_rent_map_cells", hit("refresh_rent_map_cells"))

@@ -25,6 +25,16 @@ vi.mock('@/lib/brokers', async (importOriginal) => ({
  * the page only needs its `open` — same treatment PropertyDetail.test.tsx gives
  * useExploreAreaModal. Hoisted so the spy is reachable from the mock factory. */
 const { openExploreBroker } = vi.hoisted(() => ({ openExploreBroker: vi.fn() }));
+/* Browse's place typeahead is its own component's test; here one button stands in for a pick. */
+const PRAHA = { name: 'Praha', context: null, level: 'kraj' as const, id: 19 };
+vi.mock('@/components/filter-controls/LocationTypeahead', () => ({
+  LocationTypeahead: ({ onChange }: { onChange: (next: (typeof PRAHA)[]) => void }) => (
+    <button type="button" onClick={() => onChange([PRAHA])}>
+      Vybrat Prahu
+    </button>
+  ),
+}));
+
 vi.mock('@/components/ExploreBrokerModal', () => ({
   useExploreBrokerModal: () => ({ open: openExploreBroker, close: vi.fn(), isOpen: false }),
 }));
@@ -47,7 +57,11 @@ const property = (p: Partial<brokers.BrokerProperty>): brokers.BrokerProperty =>
   ...p,
 });
 
-const page = (rows: brokers.BrokerProperty[], nextCursor?: string) => ({ rows, nextCursor });
+const page = (rows: brokers.BrokerProperty[], nextCursor?: string, total: number | null = rows.length) => ({
+  rows,
+  nextCursor,
+  total,
+});
 
 /* The dossier's category rows: what the inventory counts and what Typy lists. */
 const CATEGORIES: brokers.BrokerCategoryShare[] = [
@@ -70,9 +84,9 @@ const dossier = (broker: Partial<brokers.BrokerPublic>): brokers.BrokerDossier =
   region_shares: [],
   categories: [],
   price_change: {
-    all: { priced: 50, repriced: 10, repriced_pct: 20, median_pct: -7.3 },
-    active: { priced: 35, repriced: 4, repriced_pct: 11.43, median_pct: null },
-    inactive: { priced: 0, repriced: 0, repriced_pct: null, median_pct: null },
+    all: { priced: 50, repriced: 10, repriced_pct: 20, mean_pct: -1.46, mean_repriced_pct: -7.3, min_n: 5 },
+    active: { priced: 35, repriced: 4, repriced_pct: 11.43, mean_pct: -0.9, mean_repriced_pct: -6.2, min_n: 5 },
+    inactive: { priced: 0, repriced: 0, repriced_pct: null, mean_pct: null, mean_repriced_pct: null, min_n: 5 },
   },
   pii_masked: true,
 });
@@ -226,17 +240,20 @@ describe('<BrokerDetail> explore this broker', () => {
       brokerName: 'Jan Novák',
       categoryMain: null,
       categoryType: null,
+      districts: [],
     });
 
-    // Narrow the table, then explore again — the seed follows the pills.
+    // Narrow the table, then explore again — the seed follows the pills and the places.
     fireEvent.click(await screen.findByText('Domy'));
     fireEvent.click(screen.getByText('Pronájem'));
+    fireEvent.click(screen.getByRole('button', { name: 'Vybrat Prahu' }));
     fireEvent.click(button);
     expect(openExploreBroker).toHaveBeenLastCalledWith({
       brokerId: 7,
       brokerName: 'Jan Novák',
       categoryMain: 'dum',
       categoryType: 'pronajem',
+      districts: [PRAHA],
     });
   });
 });
@@ -263,20 +280,26 @@ describe('<BrokerDetail> inventory filters', () => {
     expect(within(typ).getByRole('button', { name: 'Vše' })).toHaveAttribute('aria-pressed', 'false');
   });
 
-  it('narrows the read itself, and counts the selection from the dossier', async () => {
+  it('narrows the read itself by Typ, Nabídka and place, and counts the selection from its first page', async () => {
     vi.mocked(brokers.fetchBrokerDossier).mockResolvedValue({ ...dossier({}), categories: CATEGORIES });
-    vi.mocked(brokers.fetchBrokerProperties).mockResolvedValue(page([property({})]));
+    vi.mocked(brokers.fetchBrokerProperties).mockImplementation(async (_id, f) =>
+      page([property({})], undefined, f.districts.length ? 5 : f.categoryType ? 0 : f.categoryMain ? 12 : 42));
     renderPage();
     const card = await screen.findByRole('region', { name: 'Inventář' });
     const count = () => within(card).getByRole('heading', { level: 2 }).nextElementSibling?.textContent;
     await within(card).findByRole('table');
     expect(count()).toBe('42');
     fireEvent.click(within(card).getByRole('button', { name: 'Domy' }));
-    expect(count()).toBe('12 z 42');
-    await waitFor(() => expect(vi.mocked(brokers.fetchBrokerProperties).mock.lastCall?.[1])
-      .toEqual({ categoryMain: 'dum', categoryType: null }));
+    await waitFor(() => expect(count()).toBe('12 z 42'));
+    expect(vi.mocked(brokers.fetchBrokerProperties).mock.lastCall?.[1])
+      .toEqual({ categoryMain: 'dum', categoryType: null, districts: [] });
     fireEvent.click(within(card).getByRole('button', { name: 'Prodej' }));
-    expect(count()).toBe('0 z 42');
+    await waitFor(() => expect(count()).toBe('0 z 42'));
+    expect(within(card).getByRole('group', { name: 'Lokalita' })).toBeInTheDocument();
+    fireEvent.click(within(card).getByRole('button', { name: 'Vybrat Prahu' }));
+    await waitFor(() => expect(count()).toBe('5 z 42'));
+    expect(vi.mocked(brokers.fetchBrokerProperties).mock.lastCall?.[1])
+      .toEqual({ categoryMain: 'dum', categoryType: 'prodej', districts: [PRAHA] });
   });
 
   it('recedes the previous selection while the new one loads', async () => {
@@ -357,18 +380,25 @@ describe('<BrokerDetail> section cards', () => {
 /* Migrations 768, 770: how much the broker changes prices. The tile reads the book's
  * figures under one status at a time; an inventory row carries the book's own pair. */
 describe('<BrokerDetail> price changes', () => {
-  it('shows the share repriced and the median, and switches the status slice', async () => {
+  it('shows the share repriced and both averages, and switches the status slice', async () => {
     renderPage();
     const group = await screen.findByRole('group', { name: 'Změna ceny' });
     const tile = group.parentElement!.parentElement!;
+    const figure = (label: string | RegExp) => within(tile).getByText(label).parentElement!;
     expect(within(group).getByRole('button', { name: 'Vše' })).toHaveAttribute('aria-pressed', 'true');
-    expect(tile).toHaveTextContent(/20\s%/);
-    expect(tile).toHaveTextContent(/medián -7,3\s%/);
-    expect(tile).toHaveTextContent('přeceněno 10 z 50');
-
-    fireEvent.click(within(group).getByRole('button', { name: 'Aktivní' }));
-    expect(tile).toHaveTextContent('přeceněno 4 z 35');
+    expect(figure('přeceněno 10 z 50')).toHaveTextContent(/20\s%/);
+    expect(figure(/^Ø změna všech · n = 50$/)).toHaveTextContent(/-1,5\s%/);
+    expect(figure(/^Ø změna přeceněných · n = 10$/)).toHaveTextContent(/-7,3\s%/);
     expect(tile).not.toHaveTextContent('medián');
+    expect(within(tile).queryByTitle(/Méně než 5 nemovitostí/)).toBeNull();
+
+    /* A sample under the minimum is shown with its count, muted (operator ruling 2026-11-30). */
+    fireEvent.click(within(group).getByRole('button', { name: 'Aktivní' }));
+    expect(figure('přeceněno 4 z 35')).toHaveTextContent(/11\s%/);
+    expect(figure(/^Ø změna všech · n = 35$/)).toHaveTextContent(/-0,9\s%/);
+    const small = figure(/^Ø změna přeceněných · n = 4$/);
+    expect(small).toHaveTextContent(/-6,2\s%/);
+    expect(within(small).getByTitle(/Méně než 5 nemovitostí/)).toHaveClass('text-[var(--color-ink-3)]');
 
     fireEvent.click(within(group).getByRole('button', { name: 'Neaktivní' }));
     expect(tile).toHaveTextContent('žádná cena k porovnání');

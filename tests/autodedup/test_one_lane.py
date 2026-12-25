@@ -1970,6 +1970,92 @@ def test_a_pass_past_its_deadline_still_halves_and_never_doubles(tmp_path) -> No
     assert conn.settings[key] == 0.0009 and conn.settings_by[key].endswith(":halved")
 
 
+def test_the_commits_after_a_deadline_abort_never_raise_the_rate_and_the_next_one_ramps(
+        tmp_path, monkeypatch) -> None:
+    """E1004: the passes after a cut claim are part paid by its salvage, so for
+    `RAMP_HOLD_COMMITS` commits the rate stays where the abort left it; the hold is on record,
+    counts down a commit, and the commit after it ramps as E951 says."""
+    from autodedup.incremental_lane import (RAMP_HOLD_COMMITS, pass_rate_key, ramp_hold_key,
+                                            run_incremental)
+    from tests.autodedup import lane_world
+
+    conn = lane_world.world()
+    lane_world.seed_lane(conn, tmp_path)
+    key, hold = pass_rate_key("rt"), ramp_hold_key("rt")
+    conn.settings[key] = 0.0018
+    assert hold not in conn.settings and RAMP_HOLD_COMMITS == 8
+    out = run_incremental(lambda: conn, deadline_s=0.0)
+    assert out["aborted"] == "deadline" and out["ramp_hold"] == 8
+    assert conn.settings[hold] == 8 and conn.settings_by[hold].endswith(":deadline")
+    for owed in range(7, -1, -1):
+        out = _timed_pass(monkeypatch, conn, 524.0)
+        claimed = out["counts"]["claimed"]
+        assert out["claim_bound"]["bound_by"] == "time" and claimed >= out["claim_bound"]["limit"]
+        assert 0.5 * claimed / 524.0 + 0.5 * 0.0009 > 0.0009, "the blend alone would raise it"
+        assert out["rate_doubled"] is False and conn.settings[key] == 0.0009
+        assert out["ramp_hold"] == conn.settings[hold] == owed
+        assert conn.settings_by[hold].endswith(":commit")
+    out = _timed_pass(monkeypatch, conn, 524.0)
+    # Free again: at least doubled (here the blend beats the doubling, so it is the one stored).
+    blended = round(0.5 * out["counts"]["claimed"] / 524.0 + 0.5 * 0.0009, 6)
+    assert conn.settings[key] == max(0.0018, blended) > 0.0009
+    assert out["ramp_hold"] == conn.settings[hold] == 0
+
+
+def test_a_held_measurement_may_lower_the_rate_and_never_raises_it() -> None:
+    from autodedup.incremental_lane import _measure_rate
+
+    bound = _bound("time", 6)
+    assert _measure_rate(6, 300.0, 0.0105, bound) == (0.021, True)
+    assert _measure_rate(6, 300.0, 0.0105, bound, held=True) == (0.0105, False)
+    assert _measure_rate(6, 1000.0, 0.0105, bound, held=True) == (
+        round(0.5 * 6 / 1000.0 + 0.5 * 0.0105, 6), False)
+
+
+@pytest.mark.parametrize("owed", [None, 5])
+def test_only_a_deadline_writes_the_hold_and_only_a_commit_counts_it_down(
+        tmp_path, monkeypatch, owed) -> None:
+    """E1004: a rail's refusal, the pair budget's, a raise, a kill and a shutdown write no hold
+    and leave one that is owed as it stands."""
+    from autodedup import incremental_lane
+    from autodedup.incremental_lane import RetireRefusal, ramp_hold_key, run_incremental
+    from tests.autodedup import lane_world
+
+    conn = lane_world.world()
+    lane_world.seed_lane(conn, tmp_path)
+    hold = ramp_hold_key("rt")
+    if owed is not None:
+        conn.settings[hold] = owed
+
+    def untouched() -> bool:
+        return conn.settings.get(hold) == owed
+
+    assert run_incremental(lambda: conn, stopping=lambda: True)["skipped"] == "stopping"
+    assert untouched()
+    budget = incremental_lane.PASS_LIMITS
+    monkeypatch.setattr(incremental_lane, "PASS_LIMITS", replace(budget, max_pairs=-1))
+    assert run_incremental(lambda: conn)["aborted"] == "pair_budget" and untouched()
+    monkeypatch.setattr(incremental_lane, "PASS_LIMITS", budget)
+    with monkeypatch.context() as patch:
+        _pass_that_raises(patch, RetireRefusal("the sweep wants to retire too much"))
+        with pytest.raises(SystemExit):
+            run_incremental(lambda: conn)
+    assert untouched()
+    with monkeypatch.context() as patch:
+        _pass_that_raises(patch, RuntimeError("server closed the connection unexpectedly"))
+        with pytest.raises(RuntimeError):
+            run_incremental(lambda: conn)
+    assert untouched()
+    with monkeypatch.context() as patch:
+        def killed(*_args, **_kwargs):
+            raise _Killed()
+
+        patch.setattr(incremental_lane, "run_pass_bounded", killed)
+        with pytest.raises(_Killed):
+            run_incremental(lambda: conn)
+    assert untouched()
+
+
 def test_a_build_s_budget_is_three_quarters_of_the_deadline(tmp_path) -> None:
     """A build's pass need not finish fast for latency, and its fixed cost is spread over more
     adverts; the deadline, the lease and the lane's timeout stay as they are."""

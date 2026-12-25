@@ -18,6 +18,7 @@ import psycopg
 import pytest
 
 from scraper import job_lease, jobs
+from dataclasses import replace
 from scraper.jobs import Job
 from tests._live_property import REQUIRED_DB, db_url
 
@@ -530,6 +531,35 @@ def test_retire_touches_only_rows_this_runner_registered(cur: Any) -> None:
     with job_lease.held(cur.connection, lane, cadence="15 minutes") as acquired:
         assert acquired, "a lane's row is never retired"
     assert kept.name in job_lease.retire(cur.connection, []), "an empty registry retires every owned row"
+
+
+def _ours(cur: Any, entries: list[Job], names: list[str]) -> list[str]:
+    """`drift` over the suite's own rows: a shared local database may hold other tests' live runner rows."""
+    return [n for n in job_lease.drift(cur.connection, entries) if n in names]
+
+
+def test_drift_names_what_another_images_boot_moved_and_a_second_register_puts_it_back(cur: Any) -> None:
+    """#2778: the newest image registers [kept, new]; an older image of the same merge group boots after it with
+    [kept as it declared it, dropped]. The newest's live replica reads all three rows as moved, and a second register
+    and retire put its registry back with the slot `new` had."""
+    _now(cur)
+    kept, new, dropped = _entry(), _entry(), _entry()
+    names = [kept.name, new.name, dropped.name]
+    newest, older = [kept, new], [replace(kept, timeout_s=kept.timeout_s + 60), dropped]
+    job_lease.register(cur.connection, newest)
+    cur.execute("UPDATE scheduled_jobs SET due_at = now() - interval '5 minutes' WHERE job_name = %s"
+                " RETURNING due_at, registry_at", (new.name,))
+    before = cur.fetchone()  # a slot already due: a re-slot would move it ahead of now()
+    assert _ours(cur, newest, names) == []
+    job_lease.register(cur.connection, older)
+    assert job_lease.retire(cur.connection, [j.name for j in older]) == [new.name]
+    assert _ours(cur, newest, names) == sorted(names), "re-declared, retired, and live but not declared"
+    assert _ours(cur, older, names) == []
+    assert job_lease.register(cur.connection, newest).unretired == (new.name,)
+    assert job_lease.retire(cur.connection, [j.name for j in newest]) == [dropped.name]
+    assert _ours(cur, newest, names) == []
+    cur.execute("SELECT due_at, registry_at, retired_at FROM scheduled_jobs WHERE job_name = %s", (new.name,))
+    assert cur.fetchone() == (*before, None)
 
 
 def test_a_held_wait_retries_up_to_its_bound_and_then_yields_none(cur: Any, monkeypatch: pytest.MonkeyPatch) -> None:

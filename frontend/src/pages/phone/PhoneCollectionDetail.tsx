@@ -9,7 +9,7 @@
  *
  * MY COLLECTION'S HEADER FOLLOWS THE DESKTOP'S (ruling P31; operator 2026-10-27:
  * the phone follows desktop): the Sledovat switch, "Sdílet · N" and ⋯
- * (Přejmenovat, Smazat sbírku), each opening what the desktop's opens — the
+ * (Upozornění sbírky, Přejmenovat, Smazat sbírku), each opening what the desktop's opens — the
  * sharing card under the header, the name and description as fields in place,
  * the two-step delete — over the same writes.
  *
@@ -44,6 +44,7 @@ import { isMine } from '@/lib/collectionRules';
 import { collectionListKeys, useCollectionCards } from '@/lib/collectionCards';
 import { useHeld, useListHold } from '@/lib/useListHold';
 import { listingKindLabel } from '@/lib/enums';
+import { feedHref } from '@/lib/feedHref';
 import { fmtArea, fmtCount, fmtCzk } from '@/lib/format';
 import { propertyPath } from '@/lib/listingUrl';
 import { usePageTitle } from '@/lib/pageTitle';
@@ -135,6 +136,8 @@ function Header({ collection }: { collection: Collection }) {
 
   const recipients = collection.shared_with.length;
   const items: OverflowMenuItem[] = [
+    /* This collection's own alerts: the feed under its filter, as on the desktop. */
+    { label: 'Upozornění sbírky', onSelect: () => navigate(feedHref('collection', collection.id)) },
     {
       label: 'Přejmenovat',
       onSelect: () => {
