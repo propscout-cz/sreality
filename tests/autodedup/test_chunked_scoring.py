@@ -309,6 +309,7 @@ def test_a_row_restated_after_the_last_chunk_is_written(held: dict[str, list[int
     first = min(ds.listings)
     assert first < last[1]
     ds.listings[first].price = (ds.listings[first].price or 0) + 10_000
+    ds.listings[first].floor = (ds.listings[first].floor or 0) + 1
     out, _asked, _peak, _writes = engine.run(ds, calibration, held, work=Schedule([first]),
                                              twin_work=Schedule([first]))
     assert out.pairs_scored and engine.db.pairs[last]["probes"] == kept

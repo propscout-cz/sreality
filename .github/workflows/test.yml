@@ -18,9 +18,11 @@ on:
 jobs:
   pytest:
     runs-on: ubuntu-latest
-    # The suite takes 8–9 min on ubuntu-latest (2026-10-31: 8m12s, 8m22s, 8m23s, 9m03s); at 9 the
-    # job was cancelled mid-run on #2212 and read as a failed required check.
-    timeout-minutes: 12
+    # The job's median is about 10 min on ubuntu-latest (2026-12-24: 38 runs, 8m21s to 11m38s). A
+    # slow runner is not a failure: at 12 the merge queue's run was cancelled twice on #2747
+    # (2026-12-25, pytest at 89% with steady progress, no stuck test) and the PR left the queue
+    # (#2794). The limit is twice the median; it only bounds a hung run.
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v6
 
