@@ -1033,6 +1033,44 @@ update autodedup.rt_fp f
    and f.cut is distinct from %(cut)s::text
 """
 
+# E1008: the two guard columns of a row written before migration 769, for a neighbour the pass
+# just recomputed. E1002 releases only a row that has them, the rescore sweep (E991) reaches an
+# inactive advert in months, and a neighbour's facts are not in the pass's hands (E960); so they
+# are read here, off the columns a refresh reads them from (`fingerprint.build_fingerprint`:
+# `listings.source`, `listings.area_basis`).
+# NOT a `floor` row. The pass built this row's candidate list, and every prober's, under the
+# NULL guard and stamped them; a filled guard must answer the rule floor as the NULL one did or
+# those lists are stale and E1002 keeps them. The one reader of the two columns is
+# `guards.area_basis_exempt`, which fires only for a side whose basis is `floor`, so every
+# other basis answers as NULL does, on either side of a pair
+# (`test_a_filled_guard_answers_as_the_null_one_unless_floor`). A `floor` row waits for the
+# rescore sweep, whose refresh dirties its neighbourhood.
+# Not a row whose advert has a snapshot the changed feed has not passed either: its claim
+# writes the whole row. A heal with no snapshot (`area_basis` is not hashed) is read as it
+# stands today, as a refresh would read it. `block_key` and `ref_codes` stay NULL (the key says
+# which block the POSTINGS were keyed under, and the drift sweep reads it), and so does
+# `updated_at`: the rescore sweep still owes the row its re-read. Its own statement and not a
+# clause of `RT_FP_CUT_SQL`: the two write different rows.
+RT_FP_GUARD_FILL_SQL = """
+update autodedup.rt_fp f
+   set source     = l.source,
+       area_basis = l.area_basis
+  from public.listings l
+ where f.generation = %(generation)s::text
+   and f.listing_id = any(%(ids)s::bigint[])
+   and f.source is null
+   and l.id = f.listing_id
+   and l.area_basis is distinct from 'floor'
+   and not exists (
+         select 1
+           from public.listing_snapshots s
+          where s.listing_id = f.listing_id
+            and s.id > coalesce((select c.last_snapshot_id
+                                   from autodedup.scan_cursor c
+                                  where c.name = %(cursor)s::text), 0))
+returning f.listing_id
+"""
+
 # E1003: which of these listings were retrieved under another stamp: a standing advert's pass
 # recomputes them (their rows witness another engine).
 RT_FP_UNCUT_SQL = """

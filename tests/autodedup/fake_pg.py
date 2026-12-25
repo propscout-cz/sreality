@@ -521,6 +521,20 @@ def _dispatch(db: FakePg, sql: str, p: Mapping[str, Any]) -> list[tuple]:  # noq
             if row is not None:
                 row["cut"] = p["cut"]
         return []
+    if sql == S.RT_FP_GUARD_FILL_SQL:
+        passed = int((db.cursors.get(p["cursor"]) or {}).get("last_snapshot_id") or 0)
+        waiting = {row["listing_id"] for row in db.snapshots if row["id"] > passed}
+        filled = []
+        for listing_id in p["ids"]:
+            row = db.rt_fp.get((gen, int(listing_id)))
+            listing = db.listings.get(int(listing_id))
+            if (row is not None and row.get("source") is None and listing is not None
+                    and listing.get("area_basis") != "floor"
+                    and int(listing_id) not in waiting):
+                row["source"] = listing.get("source")
+                row["area_basis"] = listing.get("area_basis")
+                filled.append((int(listing_id),))
+        return filled
     if sql == S.RT_FP_UNCUT_SQL:
         text = " ".join(sql.split())
         assert "and f.cut is distinct from %(cut)s::text" in text and "source" not in text

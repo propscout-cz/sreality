@@ -11,6 +11,7 @@ feature; only the veto yields. The lane vetoes a neighbour on its stored `rt_fp`
 
 from __future__ import annotations
 
+import itertools
 import json
 import re
 from pathlib import Path
@@ -21,7 +22,14 @@ import pytest
 from autodedup import census, incremental_sql as S, settings as settings_module
 from autodedup.dataset import Listing, Location
 from autodedup.fingerprint import Fingerprint, build_fingerprint
-from autodedup.guards import area_basis_exempt, pair_veto
+from autodedup.guards import (
+    area_basis_exempt,
+    area_gallery_bar,
+    area_rel_diff,
+    gallery_window_only,
+    in_exemption_window,
+    pair_veto,
+)
 from autodedup.incremental import GuardRow, guard_row
 from autodedup.settings import Settings
 
@@ -181,3 +189,46 @@ def test_a_floor_row_of_another_portal_is_no_basis_difference_either() -> None:
     a = GuardRow(1, "komercni", "prodej", 100.0, None, None, "realitymix", "floor")
     b = GuardRow(2, "komercni", "prodej", 88.0, None, None, "maxima", "floor")
     assert pair_veto(a, b, W34) == "area" and pair_veto(b, a, W34) == "area"
+
+
+def test_a_filled_guard_answers_as_the_null_one_unless_floor() -> None:
+    """E1008: `RT_FP_GUARD_FILL_SQL` writes `source` and `area_basis` on a stored guard row
+    whose candidate lists were built while both were NULL. That is sound only where the rule
+    floor answers the same before and after, against every other side and in either order;
+    the statement leaves a `floor` row alone because there it does not."""
+    settings = settings_module.Settings.from_dict(
+        json.loads((SETTINGS / "w37.json").read_text(encoding="utf-8")))
+    sources = [None, "sreality", "idnes", "bazos", *settings.area_veto_basis_floor_exempt]
+    bases = [None, "usable", "floor", "total", "plot", "unknown"]
+
+    categories = ["byt", "dum", "komercni", "pozemek"]
+
+    def side(listing_id: int, area: float, source: str | None, basis: str | None,
+             main: str, deal: str) -> GuardRow:
+        return GuardRow(listing_id, main, deal, area, "2+kk", 3, source, basis)
+
+    # Every answer retrieval draws from a guard row: the veto, the gallery bar a non-exempt
+    # gap must clear, the two window readings, and the exemption itself.
+    readers = (lambda a, b: pair_veto(a, b, settings),
+               lambda a, b: area_gallery_bar(a, b, settings),
+               lambda a, b: in_exemption_window(a, b, settings),
+               lambda a, b: gallery_window_only(a, b, settings),
+               lambda a, b: area_basis_exempt(a, b, area_rel_diff(a.area_m2, b.area_m2), settings))
+    moved: set[str] = set()
+    for main, other_main, deal, other_deal in itertools.product(
+            categories, categories, ("prodej", "pronajem"), ("prodej", "pronajem")):
+        for area in (62.0, 66.0, 68.0, 70.0, 75.0, 90.0):
+            for other_source, other_basis in itertools.product(sources, bases):
+                other = side(2, area, other_source, other_basis, other_main, other_deal)
+                bare = side(1, 60.0, None, None, main, deal)
+                for source, basis in itertools.product(sources[1:], bases):
+                    filled = side(1, 60.0, source, basis, main, deal)
+                    same = all(read(bare, other) == read(filled, other)
+                               and read(other, bare) == read(other, filled)
+                               for read in readers)
+                    if basis != "floor":
+                        assert same, (main, other_main, deal, other_deal, area, other_source,
+                                      other_basis, source, basis)
+                    elif not same:
+                        moved.add(main)
+    assert moved == set(categories), "a floor row answers anew in every category, or one is unread"
