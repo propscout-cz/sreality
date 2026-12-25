@@ -2294,6 +2294,11 @@ def _autodedup_outcome(
             # E1002: the neighbours the pass proved unmoved and did not recompute (they are
             # not in `dirty`): the rule's saving is `unmoved / (dirty + unmoved)`.
             unmoved=counts.get("unmoved"),
+            # E1003: the changed adverts that kept their neighbours (`stood`), the neighbours of
+            # another stamp recomputed for one (`uncut`: high after a digest move, which unstamps
+            # every row) and the neighbours read for one pair of theirs (`witnessed`).
+            stood=counts.get("stood"), uncut=counts.get("uncut"),
+            witnessed=counts.get("witnessed"),
             reads=counts.get("reads"),
             # E960: the waiting groups' adverts the committed attempt re-claimed.
             stale_claimed=(summary.get("evidence") or {}).get("stale_claimed"),
