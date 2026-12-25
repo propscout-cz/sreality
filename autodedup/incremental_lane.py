@@ -1538,6 +1538,8 @@ class SqlWork:
     as many passes as the corpus has arrivals to reach the handful that matter. When more rows
     survive than the claim's share, the list is cut and the cursor stops at the last row taken,
     so the invariant survives the optimisation: no cursor passes a row this pass did not decide.
+    The invariant is per ADVERT: a second snapshot of an advert the changed feed already holds
+    in this claim is crossed without a slot, because the pass reads that advert once (E1009).
 
     `scope` has no default on purpose. An unscoped `SqlWork` is the whole-corpus lane the
     operator refused, and the cheapest way to keep it unwritten is to keep it unconstructible."""
@@ -1684,6 +1686,9 @@ class SqlWork:
         cut = False
         # The arrivals this claim's window read past its fifth, for the top-up below.
         new_left: tuple[list[Any], list[Any], int] = ([], [], 0)
+        # The changes and the delistings the windows read past their fifths, likewise (E1009).
+        changed_left: tuple[list[int], list[Any], list[int], int] = ([], [], [], 0)
+        flipped_left: tuple[list[int], list[Any], Any, int] = ([], [], None, 0)
 
         after_new = cursors[CURSOR_NEW][0]
         # The straggler sweep FIRST: a row that committed after the cursor passed its id is
@@ -1723,12 +1728,11 @@ class SqlWork:
         self.windows["changed"] = size
         if size:
             taken = min(len(ids), share)
-            cut = cut or taken < len(ids)
-            self.waiting["changed"] = len(ids) - taken
             self._pending[CURSOR_CHANGED] = (int(snapshot_ids[taken - 1])
                                              if taken < len(ids) else int(end))
             for listing_id, stamp in zip(ids[:taken], stamps[:taken]):
                 items.append(WorkItem(int(listing_id), "changed", _epoch(stamp), None))
+            changed_left = (ids[taken:], stamps[taken:], snapshot_ids[taken:], int(end))
 
         stamp_end, id_end, size, ids, stamps = _flip_window(self._query(
             RT_FLIPPED_LISTINGS_SQL, {
@@ -1737,13 +1741,12 @@ class SqlWork:
         self.windows["flipped"] = size
         if size:
             taken = min(len(ids), share)
-            cut = cut or taken < len(ids)
-            self.waiting["flipped"] = len(ids) - taken
             self._pending[CURSOR_FLIPPED] = ((stamps[taken - 1], int(ids[taken - 1]))
                                              if taken < len(ids)
                                              else (stamp_end, int(id_end)))
             for listing_id, stamp in zip(ids[:taken], stamps[:taken]):
                 items.append(WorkItem(int(listing_id), "flipped", _epoch(stamp), None))
+            flipped_left = (ids[taken:], stamps[taken:], stamp_end, int(id_end))
 
         if self.revive_slice:
             after_revive = cursors[CURSOR_REVIVE][0]
@@ -1861,20 +1864,64 @@ class SqlWork:
                                          else new_end)
         self.waiting["new"] = len(left_ids) - extra
         cut = cut or extra < len(left_ids)
+        # THEN THE CHANGES AND THE DELISTINGS, BEFORE THE SWEEP (E1009). What the arrivals left
+        # goes to the two feeds whose windows were cut at their fifths, half each, the half one
+        # does not need to the other: on 2026-12-24 both cursors stood two days behind (3,044
+        # in-scope changes, 4,632 delistings) while each pass gave twelve slots to the sweep. A
+        # property whose advert changed or closed shows the old grouping until it is read; the
+        # sweep re-reads what a pass already decided. A change's row is a SNAPSHOT: one of an
+        # advert this feed already holds in this claim is the same read, so it costs no slot
+        # and the cursor crosses it. No statement, as above. Their room is what the limit
+        # still holds once the sweep's floor and the re-claims have theirs, so this top-up
+        # never makes a claim larger than the limit; and the re-claims' slots are kept on a
+        # retry too (E1005 refused them, the same deadline is running): the slots a refusal
+        # freed go to the arrivals and the sweep as before, never to the costliest rows.
+        c_ids, c_stamps, c_cursors, changed_end = changed_left
+        f_ids, f_stamps, flip_stamp_end, flip_id_end = flipped_left
+        retiring = {item.listing_id for item in items if item.retire}
+        kept = (sum(1 for i in self.stale_claims if i not in retiring)
+                + (max(1, limit // 10) if self.rescore is not None and self.rescore_slice
+                   else 0))
+        room = max(0, limit - len(items) - kept)
+        held = {item.listing_id for item in items if item.feed == "changed"}
+        # An odd room's extra slot is the delistings': theirs is the longer backlog.
+        f_extra = min(len(f_ids), room - min(room // 2, len(set(c_ids) - held)))
+        c_extra = 0
+        for listing_id, stamp in zip(c_ids, c_stamps):
+            if listing_id not in held:
+                if len(items) + kept + f_extra >= limit:
+                    break
+                held.add(listing_id)
+                items.append(WorkItem(int(listing_id), "changed", _epoch(stamp), None))
+            c_extra += 1
+        if c_extra:
+            self._pending[CURSOR_CHANGED] = (int(c_cursors[c_extra - 1])
+                                             if c_extra < len(c_ids) else changed_end)
+        self.waiting["changed"] = len(c_ids) - c_extra
+        for listing_id, stamp in zip(f_ids[:f_extra], f_stamps[:f_extra]):
+            items.append(WorkItem(int(listing_id), "flipped", _epoch(stamp), None))
+        if f_extra:
+            self._pending[CURSOR_FLIPPED] = ((f_stamps[f_extra - 1], int(f_ids[f_extra - 1]))
+                                             if f_extra < len(f_ids)
+                                             else (flip_stamp_end, flip_id_end))
+        self.waiting["flipped"] = len(f_ids) - f_extra
+        cut = cut or c_extra < len(c_ids) or f_extra < len(f_ids)
         # E991: the rescore sweep. After a seed switched the settings in place, every in-scope
         # row no pass refreshed since is re-claimed once, the live rows first (E976's order),
         # each cycle in id order behind its own cursor, and re-decided as the evidence sweep's
         # are (`redecide`): its retrieval runs under the new
         # settings (C4c's window candidates reach an advert nothing else re-claims) and every
         # pair it holds is decided again. It takes what the feeds above left of the limit, never
-        # less than a fifth (a build's entrant feed leaves it the fifth), as the build itself does.
+        # less than a tenth (E1009: a fifth until then). The changes and the delistings leave it
+        # that tenth inside the limit; only the arrivals can fill the limit, and the floor then
+        # rides on top of it, as it always did.
         if self.rescore is not None and self.rescore_slice:
             # The stale re-claims below ride on the same pass: the sweep leaves them their room
             # (`stale`, counted above, where the arrivals' top-up left it too), so a pass holds
             # what the feeds above took plus the sweep's room, never more. In a build too: the
             # entrant feed only SHRANK by them (`reserved`, above).
             items.extend(self._rescore_feed(self.rescore, cursors[CURSOR_RESCORE][0], limit,
-                                            share, items, scope, stale))
+                                            max(1, limit // 10), items, scope, stale))
             cut = cut or bool(self.rescore_report and self.rescore_report["left"])
         # E960: the groups a merge waits on, re-claimed WHOLE in `reconcile._rank`'s order
         # (E974: Praha, the scope's towns, the rest; E972, E974: flats for sale, flats for rent,
@@ -1898,7 +1945,7 @@ class SqlWork:
             self._claimed.setdefault(item.feed, set()).add(item.listing_id)
         return items
 
-    def _rescore_feed(self, rescore: Mapping[str, Any], after_id: int, limit: int, share: int,
+    def _rescore_feed(self, rescore: Mapping[str, Any], after_id: int, limit: int, floor: int,
                       items: Sequence[WorkItem], scope: Mapping[str, Any],
                       stale: int = 0) -> list[WorkItem]:
         """E991's one slice: the owed rows past the cursor, as many as the room allows; the
@@ -1913,7 +1960,7 @@ class SqlWork:
         owed = [int(i) for i in owed if int(i) not in retiring]
         # Never less than one: a stale queue as long as the limit would else hold the sweep for as
         # long as it stays that long, and the cursor below needs a row to stop at.
-        room = max(1, max(share, limit - len(items)) - stale)
+        room = max(1, max(floor, limit - len(items)) - stale)
         taken = owed[:room]
         self._rescore_ended = len(taken) == len(owed) and slice_size < self.rescore_slice
         self._pending[CURSOR_RESCORE] = (taken[-1] if len(taken) < len(owed)
