@@ -118,6 +118,15 @@ def test_a_czk_ad_is_read_as_before_and_records_nothing():
     assert "price_reading" not in raw
 
 
+def test_a_third_currency_keeps_srealitys_figure_and_says_so(caplog):
+    raw = _estate(price=100000.0, price_summary=100000.0, price_czk=2100000.0,
+                  price_summary_czk=2100000.0, price_currency_cb={"name": "USD", "value": 2})
+    with caplog.at_level("INFO", logger="scraper.parser"):
+        assert parse_listing(raw)["price_czk"] == 2100000
+    assert "PRICE sreality currency=USD" in caplog.text
+    assert "price_reading" not in raw
+
+
 def test_a_eur_ad_that_states_no_amount_has_no_price():
     row = parse_listing(_estate(price=0.0, price_summary=0.0, price_currency_cb=_EUR,
                                 price_czk=0.0, price_summary_czk=0.0))

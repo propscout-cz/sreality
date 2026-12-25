@@ -16,7 +16,7 @@ from typing import Any
 
 from scraper.price_reading import PriceReading, ResolvedPrice, resolve
 
-EUR_CB = 3  # price_currency_cb.value; Kč is 1
+CZK_CB, EUR_CB = 1, 3  # price_currency_cb.value
 STATED_KEYS: tuple[str, ...] = ("price_summary", "price")
 CZK_KEYS: tuple[str, ...] = ("price_summary_czk", "price_czk")
 # What a EUR ad's hash document drops: sreality's daily conversions, and our own record of
@@ -37,6 +37,14 @@ def _positive(raw: Mapping[str, Any], keys: tuple[str, ...]) -> int | float | No
 def is_eur(raw: Mapping[str, Any]) -> bool:
     currency = raw.get("price_currency_cb")
     return isinstance(currency, Mapping) and currency.get("value") == EUR_CB
+
+
+def unconverted_currency(raw: Mapping[str, Any]) -> str | None:
+    """The name of a stated currency that is neither Kč nor EUR: its price stays sreality's daily conversion."""
+    currency = raw.get("price_currency_cb")
+    if not isinstance(currency, Mapping) or currency.get("value") in (None, CZK_CB, EUR_CB):
+        return None
+    return str(currency.get("name") or currency.get("value"))
 
 
 def stated_price(raw: Mapping[str, Any]) -> ResolvedPrice:

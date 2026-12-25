@@ -53,11 +53,18 @@ def test_extract_price_mirrors_db_placeholder_clamp():
 
 def test_a_eur_card_resolves_to_the_same_price_the_detail_parse_stores():
     # Otherwise the walk reads every EUR ad as repriced on every pass (#2792).
-    from scraper.parser import _price_czk
+    from scraper.parser import parse_listing
 
-    card = {"price": 1700.0, "price_summary": 1700.0, "price_czk": 41599.0,
-            "price_summary_czk": 41599.0, "price_currency_cb": {"name": "EUR", "value": 3}}
-    assert scraper_main._extract_price(card) == _price_czk(dict(card)) == 41650
+    # A card as the index returned it on 2026-12-25, and the detail fixture stating the same ad.
+    eur = {"name": "EUR", "value": 3}
+    card = {"hash_id": 1, "price": 1700.0, "price_currency_cb": eur, "price_czk": 41599.0,
+            "price_czk_m2": 540, "price_summary": 1700.0, "price_summary_czk": 41599.0,
+            "price_summary_unit_cb": {"name": "za měsíc", "value": 2},
+            "price_unit_cb": {"name": "za měsíc", "value": 2}}
+    detail = json.loads((_FIXTURES / "sample_listing.json").read_text("utf-8"))
+    detail |= {"price": 1700.0, "price_summary": 1700.0, "price_currency_cb": eur,
+               "price_czk": 41612.6, "price_summary_czk": 41612.6, "price_czk_m2": 541}
+    assert scraper_main._extract_price(card) == parse_listing(detail)["price_czk"] == 41650
 
 
 class _FakeClient:

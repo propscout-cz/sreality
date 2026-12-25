@@ -133,7 +133,9 @@ CONTRACT: dict[str, dict[str, Cell]] = {
     "sreality": {
         "category_main": _cell("structured", "category_main_cb"),
         "category_type": _cell("structured", "category_type_cb"),
-        "price_czk": _cell("structured", "price_summary_czk", "price_czk"),
+        "price_czk": _cell("structured", "price_summary_czk", "price_czk",
+                           note="a EUR ad (price_currency_cb.value 3) reads price_summary, then "
+                                "price, at the fixed rate instead (scraper.sreality_price)"),
         "price_unit": _cell("structured", "price_summary_unit_cb", "price_unit_cb"),
         "area_m2": _cell("structured", "usable_area", "estate_area"),
         "area_basis": _cell("derived", note="stamped by scraper.area from the two measures"),
