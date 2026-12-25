@@ -798,6 +798,68 @@ def test_a_cap_a_hand_wrote_stands_under_a_bigger_limit_and_only_takes_it(
         assert world.settings_by[key].endswith(":limit_stamped")
 
 
+HAND = {"cap": 50, "reason": "coordinator: pass length", "limit_mb": LIMIT}
+
+
+@pytest.mark.parametrize("reason", [
+    "it died before lunch", "x died before 2026-10-10", "died before 2026-10-10T07:40:53Z",
+    f"raised by hand; was: {DEAD} died before 2026-10-10T07:40:53Z (see #2797)",
+])
+def test_a_hands_reason_that_only_mentions_a_death_is_no_deaths_row(
+        tmp_path: Path, caplog: pytest.LogCaptureFixture, reason: str) -> None:
+    """A death's row is the WHOLE reason `halve_claim_cap` writes, not a phrase inside one."""
+    world, key = _capped(tmp_path, {**HAND, "reason": reason})
+
+    with caplog.at_level(logging.WARNING):
+        run_incremental(lambda: world, memory_limit_mb=GROWN)
+
+    assert world.settings[key] == {"cap": 50, "reason": reason, "limit_mb": GROWN}
+    assert not _resets(caplog)
+
+
+def test_a_death_halves_a_hands_cap_and_a_bigger_container_then_resets_it(
+        tmp_path: Path, caplog: pytest.LogCaptureFixture) -> None:
+    """The halving is not the hand's to stop (E1010): a death under a hand's cap halves it, the
+    row is then a death's, and the next growth resets it to `max_listings`. The hand writes its
+    cap again."""
+    world, key = _capped(tmp_path, HAND)
+    dead = _here(BOOTED - 106)
+    _stranded(world, dead)
+
+    out = run_incremental(lambda: world, holder=_here(BOOTED + 60), booted_epoch=BOOTED,
+                          memory_limit_mb=LIMIT)
+
+    assert out["predecessor_released"] == dead
+    assert world.settings[key] == {
+        "cap": 25, "reason": f"{dead} died before 2026-10-10T07:40:53Z", "limit_mb": LIMIT}
+
+    with caplog.at_level(logging.WARNING):
+        run_incremental(lambda: world, memory_limit_mb=GROWN)
+
+    row = world.settings[key]
+    assert (row["cap"], row["limit_mb"]) == (PASS_LIMITS.max_listings, GROWN)
+    assert world.settings_by[key].endswith(":limit_grew") and len(_resets(caplog)) == 1
+
+
+def test_in_one_boot_a_grown_limit_releases_the_dead_predecessor_and_keeps_a_hands_cap(
+        tmp_path: Path, caplog: pytest.LogCaptureFixture) -> None:
+    """A hand's row with a limit a quarter below this boot's, and a dead predecessor: the growth
+    still proves the death was the smaller container's, so the lease is released and nothing is
+    halved; the cap is the hand's, kept."""
+    world, key = _capped(tmp_path, HAND)
+    dead = _here(BOOTED - 106)
+    _stranded(world, dead)
+
+    with caplog.at_level(logging.WARNING):
+        out = run_incremental(lambda: world, holder=_here(BOOTED + 60), booted_epoch=BOOTED,
+                              memory_limit_mb=GROWN)
+
+    assert out.get("skipped") is None and out["predecessor_released"] == dead
+    assert world.settings[key] == {**HAND, "limit_mb": GROWN}
+    assert world.settings_by[key].endswith(":limit_stamped") and not _resets(caplog)
+    assert out["claim_bound"]["cap"] == 50
+
+
 @pytest.mark.parametrize("limit_mb", [0.0, -1.0])
 def test_a_limit_of_zero_or_below_is_no_limit(
         tmp_path: Path, caplog: pytest.LogCaptureFixture, limit_mb: float) -> None:
