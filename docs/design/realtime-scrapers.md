@@ -442,7 +442,8 @@ nothing else.
   since the last seed or reset happened under (`limit_mb`, the cgroup limit read each pass; an
   unknown one, or 0, keeps the row's), and a pass whose limit is at least 25 % above it resets
   the cap to `max_listings`, logged, before the take (a cap already there only takes the new
-  limit); a smaller growth is jitter. Every pass fits the row before its take, so a boot that
+  limit, and so does a cap a hand wrote, whose reason names no death: E1010; write it with its
+  reason, `limit_mb` is stamped if absent); a smaller growth is jitter. Every pass fits the row before its take, so a boot that
   sees such a growth and a dead predecessor at once releases the lease and halves nothing: the
   predecessor ran under the smaller limit. A row without a limit takes the one its next pass
   reads, except the row E948 left (no `limit_mb` key at all), which is measured from the 8 GB
