@@ -101,6 +101,7 @@ from autodedup.incremental import (
     _in_time,
     bootstrap_key,
     engine_digest,
+    retrieval_stamp,
     key_token,
     rss_mb,
     run_pass_bounded,
@@ -163,6 +164,7 @@ from autodedup.incremental_sql import (
     RT_ENGINE_WRITE_SQL,
     RT_FP_CUT_SQL,
     RT_FP_GUARD_FILL_SQL,
+    RT_FP_UNCUT_SQL,
     RT_FP_DD_SQL,
     RT_FP_READ_SQL,
     RT_FP_UPSERT_SQL,
@@ -189,6 +191,7 @@ from autodedup.incremental_sql import (
     RT_PAIRS_TOUCHING_SQL,
     RT_PAIRS_WITHIN_SQL,
     RT_REJECT_LEDGER_DELETE_SQL,
+    RT_REJECT_LEDGER_HELD_SQL,
     RT_REJECT_LEDGER_LOOKUP_SQL,
     RT_REJECT_LEDGER_SALVAGE_SQL,
     RT_REJECT_LEDGER_UPSERT_SQL,
@@ -1121,6 +1124,21 @@ class SqlStore:
                     "generation": self.generation,
                     "los": [key[0] for key in chunk], "his": [key[1] for key in chunk],
                     "dd_los": [key[2] for key in chunk], "dd_his": [key[3] for key in chunk]}))
+        return out
+
+    def uncut(self, ids: Sequence[int], cut: str) -> set[int]:
+        self._barrier()
+        return {int(row[0]) for row in self._query(RT_FP_UNCUT_SQL, {
+            "generation": self.generation, "ids": [int(i) for i in ids], "cut": cut})}
+
+    def ledgered(self, keys: Sequence[tuple[int, int]]) -> set[tuple[int, int]]:
+        out: set[tuple[int, int]] = set()
+        for start in range(0, len(keys), LEDGER_CHUNK):
+            chunk = keys[start:start + LEDGER_CHUNK]
+            out.update((int(row[0]), int(row[1])) for row in self._query(
+                RT_REJECT_LEDGER_HELD_SQL, {
+                    "generation": self.generation,
+                    "los": [key[0] for key in chunk], "his": [key[1] for key in chunk]}))
         return out
 
     def delete_pairs(self, keys: Sequence[tuple[int, int]]) -> None:
@@ -2609,6 +2627,11 @@ def pass_rate_key(generation: str) -> str:
     return f"{PASS_RATE_SETTING}:{generation}"
 
 
+def pass_rate_cut_key(generation: str) -> str:
+    """`rt_pass_rate_cut:<generation>` — the retrieval stamp that rate was measured under."""
+    return f"rt_pass_rate_cut:{generation}"
+
+
 def ramp_hold_key(generation: str) -> str:
     """`rt_ramp_hold:<generation>` — the commits still owed before a doubling (E1004)."""
     return f"{RAMP_HOLD_SETTING}:{generation}"
@@ -3461,6 +3484,25 @@ def _engine_since(conn: Any, generation: str, recorded: Any, digest: str) -> str
         "updated_by": f"{LANE_NAME}:engine"})[0][0])
 
 
+def _rate_under(conn: Any, generation: str, recorded: Any, cut: str,
+                rate_per_s: float) -> float:
+    """The claim rate a pass starts from: the stored one while the retrieval stamp is the one
+    it was measured under, else no more than the default. A rate learned on passes that
+    retrieved one advert a claim (E1003) says nothing of the first passes after the stamp moves
+    (a deploy, a switch, a re-cut, a widening's new calibration), which retrieve every
+    neighbour once; the doubling finds the new rate again. No stamp on record is another
+    stamp: the first pass of the engine that records it. The capped rate is written before the
+    stamp, so a pass that dies between the two is capped again."""
+    if recorded == cut:
+        return rate_per_s
+    rate_per_s = min(rate_per_s, PASS_RATE_PER_S)
+    _write_rate(conn, generation, rate_per_s, "stamp")
+    _exec(conn, RT_SETTING_WRITE_SQL, {
+        "key": pass_rate_cut_key(generation), "value": json.dumps(cut),
+        "updated_by": f"{LANE_NAME}:stamp"})
+    return rate_per_s
+
+
 def _stale_budget(conn: Any, generation: str, record: Mapping[str, Any], why: str) -> None:
     _exec(conn, RT_SETTING_WRITE_SQL, {
         "key": reconcile.budget_key(generation), "value": json.dumps(dict(record)),
@@ -3818,6 +3860,7 @@ def run_incremental(conn_factory: Callable[[], Any], *,
                                        scope_setting_key(generation),
                                        bootstrap_setting_key(generation),
                                        pass_rate_key(generation),
+                                       pass_rate_cut_key(generation),
                                        seed_version_key(generation),
                                        claim_cap_key(generation),
                                        engine_key(generation),
@@ -3900,6 +3943,9 @@ def run_incremental(conn_factory: Callable[[], Any], *,
                          deadline=deadline, stopping=stopping)
         facts = SqlFacts(conn, deadline=deadline, stopping=stopping)
         engine = engine_digest(settings, model)
+        rate_per_s = _rate_under(conn, generation,
+                                 control.get(pass_rate_cut_key(generation)),
+                                 retrieval_stamp(settings, model, calibration), rate_per_s)
         engine_since = _engine_since(conn, generation, control.get(engine_key(generation)),
                                      engine)
         handed = reconcile.handed_groups(control.get(reconcile.redecide_key(generation)))

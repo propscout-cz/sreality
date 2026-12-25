@@ -535,6 +535,12 @@ def _dispatch(db: FakePg, sql: str, p: Mapping[str, Any]) -> list[tuple]:  # noq
                 row["area_basis"] = listing.get("area_basis")
                 filled.append((int(listing_id),))
         return filled
+    if sql == S.RT_FP_UNCUT_SQL:
+        text = " ".join(sql.split())
+        assert "and f.cut is distinct from %(cut)s::text" in text and "source" not in text
+        return [(int(i),) for i in p["ids"]
+                if (row := db.rt_fp.get((gen, int(i)))) is not None
+                and row.get("cut") != p["cut"]]
     if sql == S.RT_FP_DD_SQL:
         for listing_id, dd in zip(p["ids"], p["dds"]):
             row = db.rt_fp.get((gen, int(listing_id)))
@@ -653,6 +659,9 @@ def _dispatch(db: FakePg, sql: str, p: Mapping[str, Any]) -> list[tuple]:  # noq
                         side["updated_at"] for side in sides))):
                 out.append((int(lo), int(hi)))
         return out
+    if sql == S.RT_REJECT_LEDGER_HELD_SQL:
+        return [(int(lo), int(hi)) for lo, hi in zip(p["los"], p["his"])
+                if (gen, int(lo), int(hi)) in db.reject_ledger]
     if sql == S.RT_REJECT_LEDGER_UPSERT_SQL:
         keys = [(gen, int(lo), int(hi)) for lo, hi in zip(p["los"], p["his"])]
         # Postgres: "ON CONFLICT DO UPDATE command cannot affect row a second time".
