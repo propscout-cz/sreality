@@ -527,10 +527,11 @@ CLAIM_CAP_FLOOR: int = 25
 # halved under, to reset the cap to `max_listings`; a limit that merely jitters must not.
 CLAIM_CAP_LIMIT_GROWTH: float = 0.25
 # E948 wrote its rows without a `limit_mb` key, and halved only in the 8 GB container, whose
-# cgroup limit reads 7,629.4 MiB (8,000,000,000 bytes). A halved row without the key grows from
+# cgroup limit reads 7,629.4 MiB (8,000,000,000 bytes). A death's row without the key grows from
 # it, so the row E948 left resets in a bigger container whether or not a pass ran in the 8 GB
-# one first. E948b always writes the key, so any other row without a limit (a seed's, or one
-# halved while no limit could be read) takes the limit its next pass reads and resets nothing.
+# one first. E948b always writes the key, so any other row without a limit (a seed's, a death's
+# halved while no limit could be read, or a hand's: E1010) takes the limit its next pass reads
+# and resets nothing.
 E948_LIMIT_MB: float = 7_629.4
 # The window the retirement rail is measured over (W9e/R2). A slice-sized rail could only fire
 # while one drift slice was itself a twentieth of the store; a rolling day is independent of
@@ -2717,6 +2718,9 @@ def _utc_second(epoch: float) -> str:
 
 
 DEATH_REASON: str = " died before "
+# The whole reason `halve_claim_cap` writes, so a hand's reason that only mentions a death is
+# no death's row: `<holder> died before 2026-10-10T07:40:53Z`.
+_DEATH_REASON_RE = re.compile(rf".+{DEATH_REASON}\d{{4}}-\d\d-\d\dT\d\d:\d\d:\d\dZ")
 
 
 def _halved(record: Mapping[str, Any]) -> bool:
@@ -2726,8 +2730,9 @@ def _halved(record: Mapping[str, Any]) -> bool:
 
 def _died(record: Mapping[str, Any]) -> bool:
     """The row is a death's halving, the only cap a bigger container resets: a cap a hand
-    wrote says no death in its reason and stands (E1010)."""
-    return _halved(record) and DEATH_REASON in str(record.get("reason") or "")
+    wrote carries the hand's reason and stands (E1010). A hand that changes a death's row
+    must replace its reason."""
+    return _halved(record) and bool(_DEATH_REASON_RE.fullmatch(str(record.get("reason") or "")))
 
 
 def halve_claim_cap(record: Mapping[str, Any], died: str, booted_epoch: int,
@@ -3614,8 +3619,9 @@ def _fit_claim_cap(conn: Any, generation: str, stored: Any, limit_mb: float | No
         return cap, False
     stamped = cap["limit_mb"] is None
     if stamped:
-        # Only E948 wrote rows without the key, and it halved only in the 8 GB container; any
-        # other row without a limit (a seed's, one halved while none was read) takes this one.
+        # The only death's row without the key is E948's, halved in the 8 GB container; any
+        # other row without a limit (a seed's, a death's halved while none was read, a hand's
+        # written without the key) takes this one.
         e948 = _died(cap) and isinstance(stored, Mapping) and "limit_mb" not in stored
         cap = {**cap, "limit_mb": E948_LIMIT_MB if e948 else limit_mb}
     if limit_mb < cap["limit_mb"] * (1.0 + CLAIM_CAP_LIMIT_GROWTH):
