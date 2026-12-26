@@ -177,6 +177,21 @@ def walk_host_problems(entries: Sequence[Job], portals: dict[str, type]) -> list
     return problems
 
 
+def test_a_walk_that_cannot_run_without_the_proxy_is_every_12_h() -> None:
+    """Operator decision 2026-11-27 (PROGRAM § W4): a proxy-only portal's walk is paid traffic, so 12 h, never the 6 h."""
+    from scraper import portal_factory
+
+    def proxy_only(source: str) -> bool:
+        client = portal_factory.build_client_class(source)
+        return bool(getattr(client, "USE_PROXY", False) and getattr(client, "PROXY_REQUIRED", True))
+
+    cadence = {job.name.removeprefix(jobs.WALK_PREFIX): job.every_s for job in jobs.declared()
+               if job.name.startswith(jobs.WALK_PREFIX)}
+    proxied = {source: every_s for source, every_s in cadence.items()
+               if source in portal_factory.CLIENT_CLASSES and proxy_only(source)}
+    assert proxied == {"ceskereality": 12 * 3600, "mmreality": 12 * 3600}
+
+
 def test_only_a_walk_waits_for_its_slot_after_a_timeout() -> None:
     """#2766: a cut walk's retry is a second full walk inside the portal's cadence; every other job keeps its retry."""
     assert {j.name for j in jobs.declared() if j.slot_after_timeout} == {

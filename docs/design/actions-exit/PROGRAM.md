@@ -394,7 +394,9 @@ ceskereality's slowest of 21 since its exit IP rotates (#2547, 11-17) 4,421 s (6
 and 8,246 s, the second past the line) predate that fix. realitymix needs neither the proxy nor the browser;
 ceskereality is `USE_PROXY`/`PROXY_REQUIRED` and fetches through `scraper/browser_fetch.py`, so it moves only onto
 #2685's `SCRAPER_PROXY_URL` reference and #2688's chromium and 1,536 MB declaration. Joining the 12 h group moves
-mmreality's slot to 06:00/18:00 (ceskereality takes 00:00/12:00), and the 6 h group's seven walks respace 51 min apart.
+mmreality's slot to 06:00/18:00 (ceskereality takes 00:00/12:00), and the 6 h group, now eight walks (idnes's GitHub slot included), respaces from 40 to 45 min apart (realitymix
+03:45/09:45/15:45/21:45 UTC). A row already on the runner keeps its `due_at`, so each takes its new grid after its next
+run; for mmreality that is one extra proxied walk, 6 h after its last on the old grid.
 The runner walks realitymix 4 times a day where GitHub managed 2 (its direct index requests about 4,900 to 9,800 a day,
 inside its 1 req/s budget); ceskereality's proxied walk holds at about 4,800 pages a day. **This PR merges only after
 the bazos step and #2685's and #2688's wizard applies.**
