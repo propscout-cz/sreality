@@ -495,7 +495,7 @@ def _dispatch(db: FakePg, sql: str, p: Mapping[str, Any]) -> list[tuple]:  # noq
             "ev_clip": p["ev_clip"], "ev_tags": p["ev_tags"],
             "ev_complete": p["ev_complete"], "dd": p["dd"],
             "source": p["source"], "area_basis": p["area_basis"], "block_key": p["block_key"],
-            "ref_codes": p["ref_codes"],
+            "ref_codes": p["ref_codes"], "cut": held.get("cut"),
             "first_decided_at": held.get("first_decided_at") or db.now,
             "updated_at": db.now,
         }
@@ -515,6 +515,18 @@ def _dispatch(db: FakePg, sql: str, p: Mapping[str, Any]) -> list[tuple]:  # noq
                         row.get("category_main"), row.get("category_type"),
                         (db.locations.get(listing_id) or {}).get("obec_kod")))
         return out
+    if sql == S.RT_FP_CUT_SQL:
+        for listing_id in p["ids"]:
+            row = db.rt_fp.get((gen, int(listing_id)))
+            if row is not None:
+                row["cut"] = p["cut"]
+        return []
+    if sql == S.RT_FP_UNCUT_SQL:
+        text = " ".join(sql.split())
+        assert "and f.cut is distinct from %(cut)s::text" in text and "source" not in text
+        return [(int(i),) for i in p["ids"]
+                if (row := db.rt_fp.get((gen, int(i)))) is not None
+                and row.get("cut") != p["cut"]]
     if sql == S.RT_FP_DD_SQL:
         for listing_id, dd in zip(p["ids"], p["dds"]):
             row = db.rt_fp.get((gen, int(listing_id)))
@@ -539,7 +551,7 @@ def _dispatch(db: FakePg, sql: str, p: Mapping[str, Any]) -> list[tuple]:  # noq
                         row.get("ev_tags"),
                         stamp.timestamp() if hasattr(stamp, "timestamp") else stamp,
                         row.get("dd"), row.get("source"), row.get("area_basis"),
-                        row.get("block_key")))
+                        row.get("block_key"), row.get("cut")))
         return out
     if sql == S.RT_CODE_CARRIERS_SQL:
         out = []
@@ -633,6 +645,9 @@ def _dispatch(db: FakePg, sql: str, p: Mapping[str, Any]) -> list[tuple]:  # noq
                         side["updated_at"] for side in sides))):
                 out.append((int(lo), int(hi)))
         return out
+    if sql == S.RT_REJECT_LEDGER_HELD_SQL:
+        return [(int(lo), int(hi)) for lo, hi in zip(p["los"], p["his"])
+                if (gen, int(lo), int(hi)) in db.reject_ledger]
     if sql == S.RT_REJECT_LEDGER_UPSERT_SQL:
         keys = [(gen, int(lo), int(hi)) for lo, hi in zip(p["los"], p["his"])]
         # Postgres: "ON CONFLICT DO UPDATE command cannot affect row a second time".

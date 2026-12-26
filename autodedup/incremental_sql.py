@@ -56,6 +56,9 @@ select to_regclass('autodedup.fp_key')         is not null
                 where attrelid = to_regclass('autodedup.rt_fp')
                   and attname = 'ref_codes' and not attisdropped)
    and exists (select 1 from pg_attribute
+                where attrelid = to_regclass('autodedup.rt_fp')
+                  and attname = 'cut' and not attisdropped)
+   and exists (select 1 from pg_attribute
                 where attrelid = to_regclass('autodedup.rt_calibration')
                   and attname = 'payload_zlib' and not attisdropped) as present
 """
@@ -1019,6 +1022,27 @@ on conflict (generation, listing_id) do update set
 # whose digest moved without its fingerprint, or a row written before migration 604), so a
 # later pass keys the reject ledger on it without reading the listing again. Nothing else on
 # the row moves: it is not a refresh.
+# E1002: the calibration digest a listing's retrieval was computed under. A row that already
+# carries it is not written: in a store of one cut a pass stamps its arrivals and nothing else.
+# `updated_at` moves only on a refresh, so this leaves it alone, as `RT_FP_DD_SQL` does.
+RT_FP_CUT_SQL = """
+update autodedup.rt_fp f
+   set cut = %(cut)s::text
+ where f.generation = %(generation)s::text
+   and f.listing_id = any(%(ids)s::bigint[])
+   and f.cut is distinct from %(cut)s::text
+"""
+
+# E1003: which of these listings were retrieved under another stamp: a standing advert's pass
+# recomputes them (their rows witness another engine).
+RT_FP_UNCUT_SQL = """
+select f.listing_id
+  from autodedup.rt_fp f
+ where f.generation = %(generation)s::text
+   and f.listing_id = any(%(ids)s::bigint[])
+   and f.cut is distinct from %(cut)s::text
+"""
+
 RT_FP_DD_SQL = """
 update autodedup.rt_fp f
    set dd = w.dd
@@ -1077,7 +1101,7 @@ select f.listing_id, f.category_main, f.category_type, f.area_m2, f.disposition,
        f.fp_digest, f.cell_key, f.cell_group, f.is_active,
        f.ev_images, f.ev_phash, f.ev_clip, f.ev_tags,
        extract(epoch from f.first_decided_at)::double precision as first_decided_epoch,
-       f.dd, f.source, f.area_basis, f.block_key
+       f.dd, f.source, f.area_basis, f.block_key, f.cut
   from autodedup.rt_fp f
  where f.generation = %(generation)s::text
    and f.listing_id = any(%(ids)s::bigint[])
@@ -1324,6 +1348,17 @@ select l.listing_lo, l.listing_hi
  where l.dd_lo = k.dd_lo
    and l.dd_hi = k.dd_hi
    and l.decided_at >= greatest(a.updated_at, b.updated_at)
+"""
+
+# E1003: which of these pairs the ledger holds at all, whatever digests it was decided on: a
+# pair some retrieval once wanted and no row in `pairs` names. One primary-key probe a pair.
+RT_REJECT_LEDGER_HELD_SQL = """
+select l.listing_lo, l.listing_hi
+  from unnest(%(los)s::bigint[], %(his)s::bigint[]) as k(lo, hi)
+  join autodedup.rt_reject_ledger l
+    on l.generation = %(generation)s::text
+   and l.listing_lo = k.lo
+   and l.listing_hi = k.hi
 """
 
 # At most one row a pair: a re-decision overwrites it, so nothing ever prunes the table.

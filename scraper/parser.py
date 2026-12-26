@@ -11,6 +11,7 @@ is `hash_id`.
 
 from __future__ import annotations
 
+import logging
 from functools import partial
 from typing import Any
 from unicodedata import combining, normalize
@@ -20,6 +21,9 @@ from scraper.area import derive_headline_area, stated_plot
 from scraper.attribute_contract import floor_convention, source_label, source_value, source_values
 from scraper.floor import floor_from_portal, total_floors_from_portal
 from scraper.published import iso_date
+from scraper.sreality_price import stated_price, unconverted_currency
+
+LOG = logging.getLogger(__name__)
 
 SOURCE = "sreality"
 
@@ -80,6 +84,7 @@ SUBTYPE: dict[int, str] = {
 
 
 def parse_listing(raw: dict[str, Any]) -> dict[str, Any]:
+    # Writes `price_reading` into `raw` for a EUR ad (`_price_czk`): the caller stores that dict.
     sreality_id = _int_or_none(raw.get("hash_id"))
     if sreality_id is None:
         sreality_id = _int_or_none(raw.get("id"))
@@ -192,11 +197,14 @@ def _cb_value(obj: Any) -> int | None:
 
 
 def _price_czk(raw: dict[str, Any]) -> int | None:
-    for key in ("price_summary_czk", "price_czk"):
-        v = raw.get(key)
-        if isinstance(v, (int, float)) and not isinstance(v, bool) and v > 0:
-            return int(v)
-    return None
+    """The stored total; a EUR ad's rate record is written into `raw` as `price_reading`, so it reaches raw_json."""
+    price = stated_price(raw)
+    if (currency := unconverted_currency(raw)) is not None:
+        LOG.info("PRICE sreality currency=%s id=%s keeps sreality's daily CZK conversion (re-snapshots on a rate move)",
+                 currency, raw.get("hash_id"))
+    if price.record is not None:
+        raw["price_reading"] = price.record
+    return price.total_czk
 
 
 def _price_unit(raw: dict[str, Any]) -> str | None:
