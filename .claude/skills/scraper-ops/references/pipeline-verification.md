@@ -924,12 +924,13 @@ live row was inside its budget at build.
 **The job runner's registry** (#2026). One `job-runner/registry` cell, always present: the names in
 `scraper.jobs.runner_jobs()` (the code the worker runs, main's) against the live registered job-runner rows
 (`_REGISTERED_SQL`, the runner's due-list predicate), since a job with no row has no `job/<name>` cell in the
-watcher. Facts `declared`, `registered`, `missing`, `undeclared`, `worker_up_s`.
+watcher. Facts `declared`, `registered`, `missing`, `undeclared`, `worker_up_s`, `replica_memory_limit_mb`
+(each live replica's cgroup limit from its beats of the last 10 minutes), `declared_replica_memory_mb`.
 
 | reads | when |
 | --- | --- |
 | Problem | a declared job has no live row, the worker booted more than `jobs_runner_register_grace_s` (1800 s) ago (no heartbeat row counts as past it), and the previous measurement read it missing too: the runner's deploy failed or was skipped, it refused the entry, or an older image booted and retired it |
-| Watch | the same, read missing at this measurement only (in a deploy overlap both workers beat one heartbeat row, so one read can see the predecessor's old boot); or a live row this code does not declare, past the grace |
+| Watch | the same, read missing at this measurement only (in a deploy overlap both workers beat one heartbeat row, so one read can see the predecessor's old boot); or a live row this code does not declare, past the grace; or a live replica's memory limit is below `jobs.REPLICA_MEMORY_MB` (#2782: Railway's limit is not the file's, so the co-tenancy census proves a fit the replica lacks; run the wizard's `drift`) |
 | OK | inside the grace (`waiting for the runner's deploy (worker up N min)`), `N jobs declared on the job runner, all registered`, or `no job is declared on the job runner yet` |
 
 The grace: a merge restarts the worker at once and the runner after its image build and a 250 s drain; it is
