@@ -272,6 +272,148 @@ def test_the_sql_store_leaves_alone_the_neighbours_the_twin_leaves_alone() -> No
     assert unmoved, "no neighbour was left alone: the comparison compared nothing"
 
 
+def _basis_world(seed: int) -> tuple[Dataset, Settings, Calibration]:
+    """`world` under w37, each advert on an area basis: realitymix mostly `floor`, so pairs sit
+    inside its exemption (8 to 15 % apart) and a guard that learns its basis answers anew."""
+    rng = random.Random(seed)
+    listings, images = world(rng, 14, 22)
+    for listing in listings.values():
+        listing.attrs = {"area_basis": (rng.choice(["floor", "floor", "usable"])
+                                        if listing.source == "realitymix"
+                                        else rng.choice(["usable", "total", None]))}
+    ds = dataset(listings, images)
+    settings = replace(harness.named_settings("w37"), max_candidates_per_listing=2)
+    return ds, settings, _calibration(ds, settings)
+
+
+def _passes(conn: FakePg, ds: Dataset, settings: Settings, calibration: Calibration,
+            items: Iterable[tuple[int, bool]], released: set[int] | None = None) -> None:
+    """A drain with a store per pass, as the lane builds them: nothing a pass cached is read by
+    the next. `released` collects the neighbours the rule left alone."""
+    work, facts = Work(items), CohortFacts(ds)
+    limits = Limits(max_listings=3, max_pairs=10 ** 9, max_component=400)
+    rule = incremental.unreached_by_arrivals
+
+    def watched(guard: GuardRow, *args: Any, **kwargs: Any) -> bool:
+        out = rule(guard, *args, **kwargs)
+        if out and released is not None:
+            released.add(guard.listing_id)
+        return out
+
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(incremental, "unreached_by_arrivals", watched)
+        while not work.exhausted():
+            run_pass(SqlStore(conn, GEN, store_floor=0.0, **LEDGER_KEY), facts, work, settings,
+                     hand_initialised(), calibration, limits=limits, generation=GEN)
+
+
+def _verdicts(conn: FakePg) -> dict[tuple[int, int], tuple]:
+    return {(lo, hi): (row["zone"], row["decision"], row["guard_veto"], sorted(row["probes"]))
+            for (gen, lo, hi), row in conn.pairs.items() if gen == GEN}
+
+
+def test_a_row_from_before_the_guard_columns_is_filled_and_nothing_else_moves() -> None:
+    """E1008: a row written before migration 769 has no `source`, so the rule recomputes it at
+    every pass. The pass that does writes the two guard columns unless the basis is `floor`,
+    and the rule then leaves the filled row alone. Nothing else moves: the store ends where
+    the same passes end with no fill, where every such row is recomputed at every pass. A
+    `floor` row filled the same way breaks that (its guard answers anew, its stamped list does
+    not), which is what the exclusion is for."""
+    freed = filled_rows = floors = 0
+    for seed in range(8):
+        ds, settings, calibration = _basis_world(seed)
+        for shuffle in range(3):
+            order = sorted(ds.listings)
+            random.Random(seed * 10 + shuffle).shuffle(order)
+            half = len(order) // 2
+            ends = []
+            for fill in (False, True):
+                conn = FakePg()
+                _passes(conn, ds, settings, calibration, [(i, False) for i in order[:half]])
+                if fill:   # the fake reads the two columns here; with no row it fills nothing
+                    conn.listings = {i: {"source": row.source, "area_basis": row.area_basis}
+                                     for i, row in ds.listings.items()}
+                bare = {i: row for (gen, i), row in conn.rt_fp.items() if gen == GEN}
+                for row in bare.values():
+                    row["source"] = row["area_basis"] = None
+                released: set[int] = set()
+                _passes(conn, ds, settings, calibration, [(i, False) for i in order[half:]],
+                        released)
+                filled = {i for i, row in bare.items() if row["source"] is not None}
+                assert bool(filled) is fill or not bare
+                assert all(ds.listings[i].area_basis != "floor"
+                           and bare[i]["source"] == ds.listings[i].source
+                           and bare[i]["area_basis"] == ds.listings[i].area_basis for i in filled)
+                assert not (released & set(bare)) - filled, "a row with no source was left alone"
+                ends.append(_verdicts(conn))
+            assert ends[0] == ends[1], (seed, shuffle)
+            freed += len(released & filled)
+            filled_rows += len(filled)
+            floors += sum(ds.listings[i].area_basis == "floor" for i in set(bare) - filled)
+    assert freed and filled_rows and floors, (freed, filled_rows, floors)
+
+
+def test_a_filled_row_that_then_changes_stands_as_a_row_written_whole_does() -> None:
+    """E1008 meets E1003. A changed advert stands only when its stored guard row equals today's.
+    A filled row's does, so it stands on its first claim, exactly as the same row does when a
+    refresh wrote it whole; a row left bare (a `floor` row in the fill arm, every bare row with
+    no fill) does not stand until that claim has written its guard. Standing or not, the stored
+    pairs end where the same passes end with no fill."""
+    stood_filled = bare_floor = compared = 0
+    for seed in range(8):
+        ds, settings, calibration = _basis_world(seed)
+        for shuffle in range(2):
+            rng = random.Random(seed * 10 + shuffle)
+            order = sorted(ds.listings)
+            rng.shuffle(order)
+            half = len(order) // 2
+            flips = rng.sample(order[:half], min(4, half))
+            after = dict(ds.listings)
+            for i in flips:
+                after[i] = replace(ds.listings[i], is_active=False,
+                                   inactive_at="2026-03-05T08:00:00+00:00")
+            final = Dataset(meta=ds.meta, listings=after,
+                            images_by_listing=ds.images_by_listing)
+            limits = Limits(max_listings=1, max_pairs=10 ** 9, max_component=400)
+            stood: dict[str, dict[int, int]] = {}
+            guards: dict[str, dict[int, Any]] = {}
+            ends = {}
+            for arm in ("whole", "bare", "fill"):
+                conn = FakePg()
+                _passes(conn, ds, settings, calibration, [(i, False) for i in order[:half]])
+                if arm == "fill":
+                    conn.listings = {i: {"source": row.source, "area_basis": row.area_basis}
+                                     for i, row in ds.listings.items()}
+                if arm != "whole":
+                    for (gen, _i), row in conn.rt_fp.items():
+                        if gen == GEN:
+                            row["source"] = row["area_basis"] = None
+                _passes(conn, ds, settings, calibration, [(i, False) for i in order[half:]])
+                guards[arm] = {i: conn.rt_fp[(GEN, i)]["source"] for i in flips}
+                stood[arm] = {}
+                for i in flips:
+                    work = Work([(i, False)])
+                    out = run_pass(SqlStore(conn, GEN, store_floor=0.0, **LEDGER_KEY),
+                                   CohortFacts(final), work, settings, hand_initialised(),
+                                   calibration, limits=limits, generation=GEN)
+                    stood[arm][i] = out.stood
+                ends[arm] = _verdicts(conn)
+            for i in flips:
+                assert stood["bare"][i] == 0, "a row with no guard source stood"
+                if guards["fill"][i] is not None:
+                    assert ds.listings[i].area_basis != "floor"
+                    assert stood["fill"][i] == stood["whole"][i], (seed, shuffle, i)
+                    stood_filled += stood["fill"][i]
+                else:
+                    assert stood["fill"][i] == 0, "a row left bare stood on its first claim"
+                    bare_floor += ds.listings[i].area_basis == "floor"
+            assert ends["fill"] == ends["bare"], (seed, shuffle)
+            compared += len(ends["fill"])
+    # 47 filled rows stood, 17 floor rows stayed bare, 318 stored pairs compared (2026-12-25).
+    assert stood_filled > 20 and bare_floor > 5 and compared > 100, (
+        stood_filled, bare_floor, compared)
+
+
 def test_a_re_cut_with_no_sweep_decides_the_same_at_every_pass_with_the_rule_and_without(
         monkeypatch: pytest.MonkeyPatch) -> None:
     """A re-cut moves exploded keys and price deciles under every listing without touching one,

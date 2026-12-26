@@ -69,7 +69,7 @@ def test_a_claim_the_arrivals_do_not_fill_is_theirs_whole_and_the_cursor_ends_th
     assert db.cursors[CURSOR_NEW]["last_listing_id"] == 115, "past the window, out of scope too"
 
 
-def test_the_sweep_takes_what_the_arrivals_leave_never_less_than_its_fifth() -> None:
+def test_the_sweep_takes_what_the_arrivals_leave_never_less_than_its_tenth() -> None:
     db = FakePg()
     _arrivals(db, range(101, 171))
     before = db.now - timedelta(hours=2)
@@ -80,9 +80,9 @@ def test_the_sweep_takes_what_the_arrivals_leave_never_less_than_its_fifth() -> 
                                        "updated_at": before}
     record = {"since": db.now.isoformat(), "settings": "w31"}
     db.settings[rescore_key(GEN)] = dict(record)
-    # Arrivals waiting: they fill the limit and the sweep keeps the fifth it is never denied.
+    # Arrivals waiting: they fill the limit and the sweep keeps the tenth it is never denied.
     work = _work(db, rescore=record)
-    assert _feeds(work.claim(50)) == {"new": 50, "rescore": 10}
+    assert _feeds(work.claim(50)) == {"new": 50, "rescore": 5}
     # No arrival waiting: the sweep has the whole claim, as before.
     quiet = FakePg()
     quiet.rt_fp, quiet.locations = dict(db.rt_fp), dict(db.locations)
