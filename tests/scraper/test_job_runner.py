@@ -1240,13 +1240,20 @@ def test_an_empty_registry_registers_nothing_and_still_beats() -> None:
     assert len(rig.ledger.named("beat")) == 2
 
 
-def test_the_boot_line_and_identity_carry_the_replica_limits(tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
-                                                             caplog: pytest.LogCaptureFixture) -> None:
-    """The replica's own cgroup limits on the BOOT line and in every beat's details, so Railway's 8 GB (8e9 B, 7,629
-    MiB) and 4 vCPU are one SELECT away, as the worker reports its 22,888 MiB."""
+@pytest.mark.parametrize(("memory_max", "limit_mb", "warned"), [
+    (12_000_000_000, 11444.1, []),
+    (8_000_000_000, 7629.4, ["LIMIT memory_limit_mb=7629.4 is below jobs.REPLICA_MEMORY_MB=11444: "]),
+])
+def test_the_boot_line_and_identity_carry_the_replica_limits(
+        memory_max: int, limit_mb: float, warned: list[str], tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+        caplog: pytest.LogCaptureFixture) -> None:
+    """The replica's own cgroup limits on the BOOT line and in every beat's details, so Railway's 12 GB (12e9 B,
+    11,444 MiB) and 4 vCPU are one SELECT away, as the worker reports its 22,888 MiB; a replica given less than the
+    jobs are sized for (#2782: the 8 GB before #2031) says so once, in a WARNING."""
     from scraper import cgroup, cpus, stop
 
-    (tmp_path / "memory.max").write_text("12000000000\n")
+    monkeypatch.setattr(job_runner.jobs, "REPLICA_MEMORY_MB", 11444)
+    (tmp_path / "memory.max").write_text(f"{memory_max}\n")
     (tmp_path / "cpu.max").write_text("400000 100000\n")
     (tmp_path / "self.cgroup").write_text("0::/\n")
     read = cgroup.memory_limit_mb
@@ -1265,11 +1272,12 @@ def test_the_boot_line_and_identity_carry_the_replica_limits(tmp_path: Path, mon
     with caplog.at_level("INFO", logger="scraper.job_runner"):
         assert job_runner.serve(registry=()) == 0
     [boot] = [r.getMessage() for r in caplog.records if r.getMessage().startswith("BOOT ")]
-    assert "heartbeat=job-runner/0f3c9a1e" in boot and boot.endswith("jobs=0 memory_limit_mb=11444.1 cpus=4"), boot
+    assert "heartbeat=job-runner/0f3c9a1e" in boot and boot.endswith(f"jobs=0 memory_limit_mb={limit_mb} cpus=4"), boot
     [runner] = served
-    assert {k: runner.identity[k] for k in ("memory_limit_mb", "cpus")} == {"memory_limit_mb": 11444.1, "cpus": 4}
+    assert {k: runner.identity[k] for k in ("memory_limit_mb", "cpus")} == {"memory_limit_mb": limit_mb, "cpus": 4}
     assert {"version", "holder"} <= set(runner.identity), "the beat's details carry the identity whole"
-    assert [r.getMessage() for r in caplog.records if r.levelname == "WARNING"] == [], "11444.1 is not below 11444"
+    warnings = [r.getMessage() for r in caplog.records if r.levelname == "WARNING"]
+    assert len(warnings) == len(warned) and all(w.startswith(want) for w, want in zip(warnings, warned)), warnings
 
 
 @pytest.mark.parametrize(("limit", "said"), [(7629.4, True), (11444.1, False), (11444.0, False), (None, False)])

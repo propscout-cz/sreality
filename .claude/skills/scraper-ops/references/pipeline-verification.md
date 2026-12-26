@@ -925,7 +925,7 @@ live row was inside its budget at build.
 `scraper.jobs.runner_jobs()` (the code the worker runs, main's) against the live registered job-runner rows
 (`_REGISTERED_SQL`, the runner's due-list predicate), since a job with no row has no `job/<name>` cell in the
 watcher. Facts `declared`, `registered`, `missing`, `undeclared`, `worker_up_s`, `replica_memory_limit_mb`
-(each live replica's cgroup limit from its beats of the last 5 minutes), `declared_replica_memory_mb`.
+(each live replica's cgroup limit from its beats of the last 10 minutes), `declared_replica_memory_mb`.
 
 | reads | when |
 | --- | --- |

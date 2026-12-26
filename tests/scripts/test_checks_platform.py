@@ -704,17 +704,33 @@ def test_a_live_replica_under_less_memory_than_the_jobs_are_sized_for_is_a_watch
     monkeypatch.setattr(plat, "_REPLICA_MEMORY_MB", 11444)
     cell = _registry_under(11444.1, 7629.4)
     assert cell["status"] == "warn" and cell["value"] == 0
-    assert cell["message"].startswith("1 of 2 live replicas run under 7,629 MiB, below the 11,444 MiB the jobs are")
+    assert cell["message"].startswith("1 of 2 live replicas run under 7,629.4 MiB, below the 11,444 MiB the jobs are")
     assert cell["facts"]["replica_memory_limit_mb"] == {"job-runner/0": 11444.1, "job-runner/1": 7629.4}
     assert cell["facts"]["declared_replica_memory_mb"] == 11444
 
 
-@pytest.mark.parametrize("limits", [(11444.1, 11444.1), (22888.0,), ()])
-def test_replicas_at_or_above_the_declared_memory_or_none_live_say_nothing(
-        limits: tuple[float, ...], monkeypatch: pytest.MonkeyPatch) -> None:
+@pytest.mark.parametrize(("limits", "note"), [((11444.1, 11444.1), ""), ((22888.0,), ""),
+                                              ((), " (no replica reports a memory limit)")])
+def test_replicas_at_or_above_the_declared_memory_are_a_pass_and_none_reporting_says_so(
+        limits: tuple[float, ...], note: str, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(plat, "_REPLICA_MEMORY_MB", 11444)
     cell = _registry_under(*limits)
-    assert cell["status"] == "ok" and cell["message"] == "1 jobs declared on the job runner, all registered"
+    assert cell["status"] == "ok" and cell["message"] == f"1 jobs declared on the job runner, all registered{note}"
+
+
+def test_a_limit_just_under_the_declared_memory_reads_apart_from_it(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(plat, "_REPLICA_MEMORY_MB", 11444)
+    assert _registry_under(11443.6)["message"].startswith("1 of 1 live replicas run under 11,443.6 MiB, below the 11,444")
+
+
+def test_the_limits_read_takes_the_runner_heartbeat_prefix_and_the_shared_freshness() -> None:
+    from scraper import job_runner
+
+    conn = _Conn({plat._REGISTERED_SQL: [("x",)], plat._HEARTBEAT_SQL: [(_ago(seconds=20), _NOW, {})]})
+    plat._registry_cell(conn, T, _NOW, declared={"x"})
+    assert [params for sql, params, _ in conn.sent if sql == plat._REPLICA_LIMITS_SQL] == [
+        {"prefix": job_runner.HEARTBEAT_PREFIX, "fresh_s": plat._BEAT_FRESH_S}]
+    assert "starts_with(worker, %(prefix)s)" in plat._REPLICA_LIMITS_SQL
 
 
 def _held_registry(*missing: str) -> list[dict[str, Any]]:
@@ -749,7 +765,7 @@ def test_inside_the_grace_a_declared_job_with_no_row_is_the_runners_deploy_in_pr
 def test_every_declared_job_registered_is_ok() -> None:
     cell, _ = _registry({"x"}, ["x"])
     assert (cell["status"], cell["message"], cell["value"]) == (
-        "ok", "1 jobs declared on the job runner, all registered", 0)
+        "ok", "1 jobs declared on the job runner, all registered (no replica reports a memory limit)", 0)
 
 
 def test_a_row_this_code_does_not_declare_is_watch_past_the_grace() -> None:

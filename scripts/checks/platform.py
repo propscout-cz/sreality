@@ -534,14 +534,16 @@ select job_name from scheduled_jobs
  where runner = %(runner)s and registry_at is not null and retired_at is null
  order by job_name
 """
-# Each live replica's cgroup limit, as its beats carry it (scraper/job_runner.serve); a replica gone over five minutes
-# is a past deployment's row, not a reading.
+# Each live replica's cgroup limit, as its beats carry it (scraper/job_runner.serve); a replica whose beat is older
+# than BEAT_FRESH_S is a past deployment's row, not a reading. The prefix is job_runner.HEARTBEAT_PREFIX (a test pins it).
 _REPLICA_LIMITS_SQL = """
 select worker, (details ->> 'memory_limit_mb')::float8 from worker_heartbeats
- where worker like %(prefix)s and beat_at > now() - interval '5 minutes' and details ->> 'memory_limit_mb' is not null
+ where starts_with(worker, %(prefix)s) and beat_at > now() - make_interval(secs => %(fresh_s)s)
+   and details ->> 'memory_limit_mb' is not null
  order by worker
 """
 _REGISTRY = "job-runner/registry"
+_REPLICA_PREFIX = f"{_RUNNER}/"
 
 
 def _registry_cell(conn: Any, thresholds: dict[str, Any], now: _dt.datetime,
@@ -575,11 +577,12 @@ def _registry_cell(conn: Any, thresholds: dict[str, Any], now: _dt.datetime,
                                        "can be a deploy overlap's, whose heartbeat is the predecessor's)"))
     if undeclared and settled:
         conditions.append(("warn", f"registered by a runner on other code than this worker's: {', '.join(undeclared)}"))
-    limits = {row[0]: float(row[1]) for row in fetchall(conn, _REPLICA_LIMITS_SQL, {"prefix": f"{_RUNNER}/%"})}
+    limits = {row[0]: float(row[1]) for row in fetchall(conn, _REPLICA_LIMITS_SQL,
+                                                           {"prefix": _REPLICA_PREFIX, "fresh_s": _BEAT_FRESH_S})}
     short = {worker: limit for worker, limit in limits.items() if limit < _REPLICA_MEMORY_MB}
     facts |= {"replica_memory_limit_mb": limits, "declared_replica_memory_mb": _REPLICA_MEMORY_MB}
     if short:
-        conditions.append(("warn", f"{len(short)} of {len(limits)} live replicas run under {min(short.values()):,.0f} "
+        conditions.append(("warn", f"{len(short)} of {len(limits)} live replicas run under {min(short.values()):,.1f} "
                                    f"MiB, below the {_REPLICA_MEMORY_MB:,} MiB the jobs are sized for "
                                    "(jobs.REPLICA_MEMORY_MB): Railway's limit is not the file's; run the wizard's "
                                    "drift check"))
@@ -587,6 +590,8 @@ def _registry_cell(conn: Any, thresholds: dict[str, Any], now: _dt.datetime,
         ok = f"waiting for the runner's deploy (worker up {_ago(up)})"
     elif names:
         ok = f"{len(names)} jobs declared on the job runner, all registered"
+        if not limits:
+            ok += " (no replica reports a memory limit)"
     else:
         ok = "no job is declared on the job runner yet"
     return _judged(_REGISTRY, conditions, ok, value=len(missing), unit="jobs", facts=facts)
