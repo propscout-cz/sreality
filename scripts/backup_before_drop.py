@@ -5,8 +5,10 @@ then the operator's OK to apply). R2 and never a workflow artifact: an artifact 
 private storage (any reader of the repository can download it) and expires. A target is a whole relation (`table`: pg_dump, schema + data) or a column set
 (`table:key,col[,col...]`: a CSV of the key and the columns, only rows where one of them is
 set, so an absent row restores as the NULL it was), or a backup already made on disk (`--file`,
-the retired-claims CSV, an Actions artifact's zip), streamed as it is. Uses SUPABASE_DB_SESSION_URL when set:
-pg_dump and COPY want a stable session, which the transaction pooler does not give.
+the retired-claims CSV, an Actions artifact's zip), streamed as it is. A bare table is in public;
+one outside it names its schema, e.g. `dedup_sim.candidate_pairs` (R2: dedup_sim.candidate_pairs.sql.gz).
+Uses SUPABASE_DB_SESSION_URL when set: pg_dump and COPY want a stable session, which the
+transaction pooler does not give.
 """
 
 from __future__ import annotations
@@ -35,28 +37,36 @@ csv.field_size_limit(sys.maxsize)
 LOG = logging.getLogger(__name__)
 
 _LABEL = re.compile(r"^[a-z0-9][a-z0-9-]*$")
-_TARGET = re.compile(r"^([a-z_][a-z0-9_]*)(?::([a-z_][a-z0-9_]*(?:,[a-z_][a-z0-9_]*)+))?$")
+_IDENT = r"[a-z_][a-z0-9_]*"
+_TARGET = re.compile(rf"^(?:({_IDENT})\.)?({_IDENT})(?::({_IDENT}(?:,{_IDENT})+))?$")
 
 
 @dataclass(frozen=True)
 class Target:
     table: str
     columns: tuple[str, ...]  # empty: the whole relation; else the key first
+    schema: str = "public"
+
+    @property
+    def name(self) -> str:
+        # Bare in public, so a bare target's R2 key is what it always was; no bare name holds a dot.
+        return self.table if self.schema == "public" else f"{self.schema}.{self.table}"
 
     @property
     def filename(self) -> str:
-        return f"{self.table}.{'csv' if self.columns else 'sql'}.gz"
+        return f"{self.name}.{'csv' if self.columns else 'sql'}.gz"
 
 
 def parse_targets(specs: list[str]) -> list[Target]:
-    """`table` or `table:key,col[,col...]`, lowercase identifiers only, one per table."""
+    """`[schema.]table` or `[schema.]table:key,col[,col...]`, lowercase identifiers only, one per table."""
     targets: list[Target] = []
     for spec in specs:
         m = _TARGET.match(spec)
         if not m:
-            raise ValueError(f"bad target {spec!r}: want `table` or `table:key,col[,col...]`")
-        targets.append(Target(m.group(1), tuple(m.group(2).split(",")) if m.group(2) else ()))
-    tables = [t.table for t in targets]
+            raise ValueError(f"bad target {spec!r}: want `[schema.]table` or `[schema.]table:key,col[,col...]`")
+        schema, table, cols = m.groups()
+        targets.append(Target(table, tuple(cols.split(",")) if cols else (), schema or "public"))
+    tables = [t.name for t in targets]
     if len(set(tables)) != len(tables):
         raise ValueError(f"a table is named twice: {tables}")
     return targets
@@ -65,11 +75,11 @@ def parse_targets(specs: list[str]) -> list[Target]:
 def column_copy_sql(target: Target) -> sql.Composed:
     key, *cols = target.columns
     return sql.SQL(
-        "COPY (SELECT {cols} FROM public.{table} WHERE {any_set} ORDER BY {key})"
+        "COPY (SELECT {cols} FROM {table} WHERE {any_set} ORDER BY {key})"
         " TO STDOUT WITH (FORMAT csv, HEADER)"
     ).format(
         cols=sql.SQL(", ").join(map(sql.Identifier, target.columns)),
-        table=sql.Identifier(target.table),
+        table=sql.Identifier(target.schema, target.table),
         any_set=sql.SQL(" OR ").join(
             sql.SQL("{} IS NOT NULL").format(sql.Identifier(c)) for c in cols
         ),
@@ -91,7 +101,7 @@ def _dump_columns(db_url: str, target: Target) -> tuple[bytes, int]:
 def _dump_table(db_url: str, target: Target) -> tuple[bytes, int]:
     """Gzipped pg_dump of one relation, plus its COPY row count read out of the dump."""
     proc = subprocess.run(
-        ["pg_dump", db_url, "--no-owner", "--no-privileges", "--table", f"public.{target.table}"],
+        ["pg_dump", db_url, "--no-owner", "--no-privileges", "--table", f"{target.schema}.{target.table}"],
         capture_output=True,
         check=False,
     )
@@ -126,7 +136,7 @@ def main(argv: list[str] | None = None) -> int:
     logging.basicConfig(level=logging.INFO, format="%(message)s")
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("label", help="names the backup: R2 backups/<label>/<UTC date>/")
-    parser.add_argument("targets", nargs="*", help="`table` or `table:key,col[,col...]`")
+    parser.add_argument("targets", nargs="*", help="`[schema.]table` or `[schema.]table:key,col[,col...]`")
     parser.add_argument("--file", action="append", default=[], metavar="PATH",
                         help="a backup already made on disk (a gzip), streamed to R2 as it is")
     args = parser.parse_args(argv)
@@ -163,15 +173,15 @@ def main(argv: list[str] | None = None) -> int:
         try:
             data, rows = dump(db_url, target)
         except Exception as exc:  # noqa: BLE001 -- every target is attempted, then the run fails
-            LOG.error("FAILED %s: %s", target.table, exc)
-            failures.append(target.table)
+            LOG.error("FAILED %s: %s", target.name, exc)
+            failures.append(target.name)
             continue
         key = f"{prefix}/{target.filename}"
         r2.upload_bytes(key, data, content_type="application/gzip")
-        if not _landed(r2, key, len(data), target.table):
-            failures.append(target.table)
+        if not _landed(r2, key, len(data), target.name):
+            failures.append(target.name)
             continue
-        LOG.info("%s -> %s (%d rows, %d bytes gzipped)", target.table, key, rows, len(data))
+        LOG.info("%s -> %s (%d rows, %d bytes gzipped)", target.name, key, rows, len(data))
 
     if failures:
         LOG.error("Failed: %s", ", ".join(failures))
