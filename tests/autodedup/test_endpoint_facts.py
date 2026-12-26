@@ -155,13 +155,13 @@ def test_the_narrow_read_reaches_the_full_reads_state_after_every_pass(
     calibration = _calibration(ds, settings)
     order = arrival_order(ds) if order_name == "arrival" else list(reversed(arrival_order(ds)))
     full, narrow = _Engine(order, True), _Engine(order, False)
-    unread = 0
     while not narrow.work.exhausted():
-        _ref, out, asked = _lockstep(full, narrow, ds, settings, calibration, monkeypatch)
-        unread += out.dirty - len(asked)
+        _lockstep(full, narrow, ds, settings, calibration, monkeypatch)
     if world == "quarter":
         return
-    assert unread > 0, "the neighbourhood is re-retrieved without being read"
+    # E1002: a neighbour only new adverts reach is left alone or gains a pair, so a build's
+    # passes may read every listing they retrieve; the disturbances below are changes, whose
+    # neighbourhood is re-retrieved without being read.
 
     # The disturbances E943 pins, each claimed as its feed claims it: a re-price (`trigger`),
     # a body edit that keeps the SimHash, a broker identity, tags arriving; then a re-cut.
@@ -172,6 +172,7 @@ def test_the_narrow_read_reaches_the_full_reads_state_after_every_pass(
         if target is not None:
             mutate(ds, target)
         ds.listings[trigger].price = (ds.listings[trigger].price or 0) + 10_000
+        ds.listings[trigger].floor = (ds.listings[trigger].floor or 0) + 1
         claims = [trigger] if target is None else [trigger, target]
         _ref, out, asked = _lockstep(full, narrow, ds, settings, calibration, monkeypatch,
                                      claims)
@@ -221,6 +222,7 @@ def test_a_pass_reads_its_claim_and_the_sides_it_decides(monkeypatch: pytest.Mon
         _lockstep(full, narrow, ds, settings, calibration, monkeypatch)
     trigger = sorted(i for i in ds.listings if i >= 7000)[0]
     ds.listings[trigger].price = (ds.listings[trigger].price or 0) + 10_000
+    ds.listings[trigger].floor = (ds.listings[trigger].floor or 0) + 1
     seen: list[tuple[int, int]] = []
     real = incremental.decide_pair
 
@@ -991,6 +993,23 @@ def test_a_database_without_604_is_store_absent(tmp_path) -> None:
     assert rw._autodedup_store_present(world) is True
     out = incremental_lane.run_incremental(lambda: world)
     assert not out["aborted"] and set(out["counts"]["reads"]) <= READS
+
+
+def test_a_database_without_784_is_store_absent(tmp_path) -> None:
+    """As 604: code deployed before `rt_fp.cut` exists skips its passes and names 784."""
+    from autodedup import incremental_lane
+    from scraper import realtime_worker as rw
+    from tests.autodedup.test_reject_ledger import _seeded_reject_world
+
+    assert "attname = 'cut'" in S.RT_STORE_PRESENT_SQL
+    world = _seeded_reject_world(tmp_path)
+    world.absent_columns = {"rt_fp.cut"}
+    assert rw._autodedup_store_present(world) is False
+    with pytest.raises(SystemExit, match="784"):
+        incremental_lane.run_incremental(lambda: world)
+    world.absent_columns = set()
+    assert rw._autodedup_store_present(world) is True
+    assert not incremental_lane.run_incremental(lambda: world)["aborted"]
     assert all(row["dd"] for row in world.rt_fp.values())
 
 
@@ -1041,6 +1060,7 @@ def test_a_change_no_feed_claims_is_seen_when_its_advert_is_claimed(
     monkeypatch.setattr(incremental, "decide_pair", spy)
     ds.listings[target].broker_identity_id = 4242
     ds.listings[trigger].price = (ds.listings[trigger].price or 0) + 10_000
+    ds.listings[trigger].floor = (ds.listings[trigger].floor or 0) + 1
     out, _asked = narrow.run(ds, settings, calibration, monkeypatch, [trigger])
     assert out.ledger_skipped > 0
     assert not {pair for pair in seen if target in pair} - {

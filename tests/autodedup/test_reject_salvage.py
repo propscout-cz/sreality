@@ -52,6 +52,7 @@ def _neighbourhood_without_rows() -> tuple[Any, FakePg, Any, int]:
     db.reject_ledger.clear()
     trigger = sorted(i for i in ds.listings if i >= 7000)[0]
     ds.listings[trigger].price = (ds.listings[trigger].price or 0) + 10_000
+    ds.listings[trigger].floor = (ds.listings[trigger].floor or 0) + 1
     return ds, db, calibration, trigger
 
 
@@ -235,6 +236,7 @@ def test_the_lane_salvages_a_deadline_stopped_pass_and_the_next_pass_is_answered
     world.reject_ledger.clear()
     world.now += timedelta(hours=1)
     world.listings[4001]["price_czk"] += 10_000
+    world.listings[4001]["floor"] += 1
     world.snapshots.append({"id": max(row["id"] for row in world.snapshots) + 1,
                             "listing_id": 4001, "scraped_at": world.now - timedelta(minutes=30),
                             "price_czk": world.listings[4001]["price_czk"]})

@@ -164,7 +164,7 @@ def test_the_lane_writes_reads_and_checks_the_columns_it_adds() -> None:
     assert "area_basis       = excluded.area_basis" in S.RT_FP_UPSERT_SQL
     assert "%(source)s::text, %(area_basis)s::text" in S.RT_FP_UPSERT_SQL
     assert S.RT_FP_READ_SQL.split("from autodedup.rt_fp")[0].rstrip().endswith(
-        "f.dd, f.source, f.area_basis, f.block_key")
+        "f.dd, f.source, f.area_basis, f.block_key, f.cut")
     assert "attname = 'area_basis'" in S.RT_STORE_PRESENT_SQL
     assert "attname = 'block_key'" in S.RT_STORE_PRESENT_SQL
 
