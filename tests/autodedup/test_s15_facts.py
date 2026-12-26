@@ -243,15 +243,11 @@ def test_E300_the_real_time_lane_reaches_one_state_in_any_order_and_claim() -> N
     assert any(probes == (TOWN_PROBE,) for *_rest, probes in pairs.values())
 
 
-# --- E71's LIVE defect, named and not fixed in SW1 (the lane code is unchanged) -------------
-# `run_pass` re-probes the postings of an arrival's EXACT index keys (incremental.py
-# `neighbourhood`, and `touched_keys` += `new_keys` ahead of `dirty`). A listing that reaches
-# the arrival only through its OWN +-1 band, or through the town key the arrival posts but does
-# not probe (`probes_town_key`), is posted under a different key, so it is never re-probed and
-# the pair is missed when it arrives first. `neighbourhood`'s symmetry docstring is false for
-# exactly these. This is the c17/c18 B0 pair delta (84+15 / 4+1 reject pairs, SW1_MEASURE
-# difference 1). The fix is owed to a re-seed wave: widen the neighbourhood with the touched
-# listings' probe keys, including the reverse town-key postings, proven by B0 through fake_pg.
+# --- E71: a pass re-probes every listing that PROBES a claimed advert's key --------------------
+# A listing that reaches an arrival only through its OWN +-1 band, or through the town key the
+# arrival posts but does not probe (`probes_town_key`), is posted under a different key. The
+# neighbourhood is the posters of every key that probes the arrival's keys (`incremental.probers`),
+# so the pair is found in either arrival order.
 
 
 def _band_edge_pair() -> Dataset:
@@ -276,8 +272,6 @@ def test_E71_the_band_edge_pair_is_found_from_one_side_only() -> None:
     assert {key: sorted(row.probes) for key, row in store.pairs.items()} == {(1, 2): [TOWN_PROBE]}
 
 
-@pytest.mark.xfail(strict=True, reason="E71 live defect (SW1 review): the arrival's exact index "
-                   "keys are re-probed, not the +-1 / town keys that reach it; owed to a re-seed wave")
 def test_E71_the_band_edge_pair_is_found_in_either_arrival_order() -> None:
     ds = _band_edge_pair()
     calibration = _calibration(ds, S15)

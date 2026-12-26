@@ -14,6 +14,8 @@ from collections.abc import Mapping
 from copy import deepcopy
 from typing import Any
 
+from scraper.sreality_price import EUR_UNHASHED_KEYS, is_eur
+
 VOLATILE_TOP_KEYS: frozenset[str] = frozenset({
     # lister re-save / re-promotion date — the v1 form of the legacy
     # 'Aktualizace' item; alone it means a no-op edit (8.7% of churned pairs)
@@ -100,6 +102,9 @@ def sreality_hash_doc(raw: dict[str, Any]) -> dict[str, Any]:
     out = deepcopy(raw)
     for key in VOLATILE_TOP_KEYS:
         out.pop(key, None)
+    if is_eur(out):
+        for key in EUR_UNHASHED_KEYS:
+            out.pop(key, None)
     params = out.get("params")
     if isinstance(params, dict):
         for key in VOLATILE_PARAM_KEYS:

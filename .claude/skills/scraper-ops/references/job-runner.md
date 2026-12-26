@@ -7,7 +7,7 @@ rulings: `docs/design/actions-exit/PROGRAM.md` § 4.2. Since #2025's move PR it 
 and since #2028 `location_intake`, whose workflows those PRs deleted, since #2604 `ruian_buildings` (13:00 UTC, born
 on the runner; `docs/architecture.md` § Register facts), since #2029 the walks of web, maxima and bezrealitky, since
 #2033 the daily `ruian_load` (below), since #2030 the hourly sreality walk and the walks of remax and mmreality, and
-since #2031 the bazos walk; each later #2031 PR flips more entries' host. On Railway it is the service `job-runner` in the realtime-worker project, two replicas of 4 vCPU and 8 GB
+since #2031 the bazos walk; each later #2031 PR flips more entries' host. On Railway it is the service `job-runner` in the realtime-worker project, two replicas of 4 vCPU and 12 GB
 (`.railway/railway.ts` `jobRunner`; settings, drain and image: `docs/architecture.md` § Railway service
 configuration). Its Health cells and the "Jobs: run now" form are #2026's (below).
 
@@ -82,7 +82,7 @@ Recipes:
 
 | Line | Meaning |
 |---|---|
-| `BOOT pid1=… version=… holder=… deployment=… heartbeat=… pooler_addresses=… jobs=N memory_limit_mb=… cpus=…` | Once per start. `pid1=False` on Railway means the start command is not exec form; `pooler_addresses` above 2 breaks the drain's connect budget. The limits are the replica's cgroup's (a Railway replica: ≈ 7629 MiB, 4); every beat's `worker_heartbeats.details` carries them too. |
+| `BOOT pid1=… version=… holder=… deployment=… heartbeat=… pooler_addresses=… jobs=N memory_limit_mb=… cpus=…` | Once per start. `pid1=False` on Railway means the start command is not exec form; `pooler_addresses` above 2 breaks the drain's connect budget. The limits are the replica's cgroup's (a Railway replica: 11444 MiB, 4, since #2031; 7629 before, so 7629 after that merge means the 12 GB limit was not applied); every beat's `worker_heartbeats.details` carries them too. |
 | `LIMIT memory_limit_mb=… is below jobs.REPLICA_MEMORY_MB=…` | WARNING at boot (#2782): the replica's cgroup gives less memory than the co-tenancy census sized the jobs for, so `.railway/railway.ts` was not applied or Railway was edited outside it. The worker's `job-runner/registry` Health cell reads Watch for the same reason (fact `replica_memory_limit_mb`, live replicas' beats of the last 5 minutes). Admission is unchanged (child count). |
 | `JOBS register entries=… inserted=[…] adopted=[…] unretired=[…] retired=[…] skipped=[…]` | The boot upsert landed (retried every tick until it does; nothing is claimed before). |
 | `JOBS registry moved by another image jobs=[…]: registering again` | With each beat a live replica compares `scheduled_jobs` with its own registry (`job_lease.drift`, #2778: a row of its registry missing, retired or declared differently, or a live runner row it does not name). Another image's boot registers and retires by ITS registry, and a merge group makes one deployment per commit, of which an older one may boot last (2026-12-23: `walk_bazos` retired 8 s after the newest image registered it). The replica registers again at the next tick (an un-retire under the hour keeps `due_at`); a stopping replica never does, so the image the deploy keeps has the last word. Two live images of different registries rewrite the rows every 30 s until one is removed: during a deploy the replaced image's beat can un-retire and claim a job the new image removed, so the pause recipe (pause the row before the deploy) is what makes a removal safe. |
@@ -221,11 +221,11 @@ of a sibling on its resource seen since its clock started. The worst condition w
 - **Which walks run here:** every walk whose Portal class's `walk_timeout_s` is at most `jobs.RUNNER_WALK_TIMEOUT_S`
   (130 min since #2031: `walk_web` 15 min, `walk_maxima` and `walk_bezrealitky` 30 min, `walk_remax` 60 min
   and `walk_bazos` 130 min, each every 6 h, `walk_mmreality` 60 min every 12 h (proxied; operator decision 2026-11-27), and
-  `walk_sreality` 50 min, hourly (R24); 512 MB,
-  1 CPU). The rest wait on their GitHub workflows (`github-actions-until-moved`). A batch raises the cutoff and deletes
+  `walk_sreality` 50 min, hourly (R24); 1,536 MB,
+  1 CPU, since #2031 for every walk). The rest wait on their GitHub workflows (`github-actions-until-moved`). A batch raises the cutoff and deletes
   the workflows it takes over, and names no portal (rule 21); the registry census `test_a_walks_host_is_the_cutoffs`
-  refuses a per-portal host value (one would need a ruling). The next cutoff (180 min) would take realitymix and
-  ceskereality (the `browser` extra) together, then idnes (240): their order or the image needs a ruling (PROGRAM § W4).
+  refuses a per-portal host value (one would need a ruling). The next cutoff (180 min) takes realitymix and
+  ceskereality (the `browser` extra, in the image since #2031) together, then idnes (240) (PROGRAM § W4).
 - **One budget:** the argv is `scraper.<source>_main --index-only` with no `--max-seconds`; the runner's SIGTERM at
   `timeout_s` is the walk's deadline (`stop` → `portal.deadline_reached`). A deploy's SIGTERM ends it 143,
   `interrupted`, re-claimed at once and resumed inside its cycle (a cut group nominates nothing; only the fragment
