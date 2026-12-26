@@ -24,8 +24,7 @@ set when the operator ends the offer (`POST /documents/{sha}/end`). So rule 3 ru
 
 The page the drain stages (`portal_raw_pages`, page_kind 'detail') is the document's text as
 the parser read it (`file_parser.ParsedDocument.staged`), so `scripts/reparse.py` re-derives a
-listing from it without R2. The walk fits `jobs.RUNNER_WALK_TIMEOUT_S`, so it runs on the job
-runner. Only the upload adds to the index and it arms the queue itself, so the worker's probe
+listing from it without R2. The walk runs on the job runner, as every walk does. Only the upload adds to the index and it arms the queue itself, so the worker's probe
 skips the portal (`index_is_ours`); the Chrome extension never reaches a `file` ad.
 """
 
