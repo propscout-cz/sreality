@@ -132,6 +132,14 @@ def child_env(job: Job, run_id: int, base: Mapping[str, str]) -> dict[str, str]:
             "JOB_RUN_ID": str(run_id), "PYTHONUNBUFFERED": "1"}
 
 
+def memory_shortfall(limit_mb: float | None) -> str | None:
+    """The census sizes jobs against jobs.REPLICA_MEMORY_MB; nothing else says when Railway gives less (#2782)."""
+    if limit_mb is None or limit_mb >= jobs.REPLICA_MEMORY_MB:
+        return None
+    return (f"memory_limit_mb={limit_mb} is below jobs.REPLICA_MEMORY_MB={jobs.REPLICA_MEMORY_MB}: the jobs were "
+            "sized for a replica Railway has not given (.railway/railway.ts not applied, or edited outside it)")
+
+
 def heartbeat_name(env: Mapping[str, str]) -> str | None:
     """One liveness subject per Railway replica; off Railway (a local run, a test) none, so nothing turns red."""
     replica = env.get("RAILWAY_REPLICA_ID")
@@ -607,6 +615,8 @@ def serve(registry: Sequence[Job] | None = None) -> int:
     LOG.info("BOOT pid1=%s version=%s holder=%s deployment=%s heartbeat=%s pooler_addresses=%s jobs=%d "
              "memory_limit_mb=%s cpus=%s", os.getpid() == 1, ledger.version, ledger.holder, ledger.deployment,
              heartbeat, _pooler_addresses(db.database_url()), len(entries), limits["memory_limit_mb"], limits["cpus"])
+    if (short := memory_shortfall(limits["memory_limit_mb"])) is not None:
+        LOG.warning("LIMIT %s", short)
     guard = _guard(watchdog=True)
     runner = Runner(entries, ledger=ledger, spawner=spawn_process, guard=guard, clock=job_lease.clock,
                     pid1=os.getpid() == 1, beats=heartbeat is not None,
