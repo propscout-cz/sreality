@@ -223,7 +223,7 @@ of a sibling on its resource seen since its clock started. The worst condition w
   `walk_every_s`/`walk_timeout_s`: `walk_web` 15 min, `walk_maxima` and `walk_bezrealitky` 30 min, `walk_remax` 60 min,
   `walk_bazos` 130 min, `walk_realitymix` 180 min and `walk_idnes` 240 min, each every 6 h, `walk_mmreality` 60 min
   and `walk_ceskereality` 180 min every 12 h (proxied; operator decision 2026-11-27), and `walk_sreality` 50 min,
-  hourly (R24); 1,536 MB, 1 CPU). A new portal's walk is born here; the stuck-run census bounds its timeout.
+  hourly (R24); 2,048 MB, 1 CPU). A new portal's walk is born here; the stuck-run census bounds its timeout.
 - **One budget:** the argv is `scraper.<source>_main --index-only` with no `--max-seconds`; the runner's SIGTERM at
   `timeout_s` is the walk's deadline (`stop` → `portal.deadline_reached`). A deploy's SIGTERM ends it 143,
   `interrupted`, re-claimed at once and resumed inside its cycle (a cut group nominates nothing; only the fragment
