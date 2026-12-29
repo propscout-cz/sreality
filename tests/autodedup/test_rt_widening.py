@@ -972,6 +972,68 @@ def test_a_flipped_key_a_moved_decile_and_a_moved_photo_population_each_stay_sta
     assert fresh[moved_photo][1] != stored[moved_photo][1]
 
 
+def test_the_three_classes_built_to_their_end_match_an_unswept_build(tmp_path: Path) -> None:
+    """E1013: the widening that meets a flipped key, a moved decile and a moved photo population,
+    built to its end with the sweep and without: the same keys, pairs, clusters, cells and
+    ledger, the same stored digests, and strictly fewer old rows left for the release to
+    recompute with it."""
+    ends: dict[str, dict[str, Any]] = {}
+    dirty: dict[str, int] = {}
+    for mode in ("on", "off"):
+        conn, expected = _three_classes(tmp_path / mode)
+        out = _seed(conn, tmp_path / mode, f"obec:{TOWN} obec:{OTHER_TOWN}", stamp_sweep=mode)
+        if mode == "on":
+            assert 0 < out["stamp_sweep"]["stamped"] <= len(OLD_IDS) - len(expected)
+        # What the lane's release would recompute of the old rows, were each a neighbour. This
+        # world's build claims every old advert itself (its evidence feed), so its `dirty`
+        # cannot tell the arms apart; the replay's does (E1013, Evidence).
+        new = next(cut for cut in _stamps(conn).values()
+                   if cut.endswith(":" + conn.calibration[GEN]["digest"])) if mode == "on" \
+            else "none"
+        dirty[mode] = len(SqlStore(conn, GEN, calibration_digest="x").uncut(list(OLD_IDS), new))
+        _build(conn)
+        state = _kept(conn)
+        state["rt_fp"] = {key: {name: value for name, value in row.items()
+                                if name not in ("updated_at", "cut")}
+                          for key, row in state["rt_fp"].items()}
+        ends[mode] = state
+    for name in _KEPT:
+        assert ends["on"][name] == ends["off"][name], name
+    assert 0 < dirty["on"] < dirty["off"] == len(OLD_IDS), dirty
+
+
+def test_a_slice_of_hashes_that_fails_is_read_again_as_two_halves(
+        tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """E1013: the image read is sliced like the facts read, and one slow slice does not throw
+    the cut away: it is read once more as two halves; a half that fails too fails the plan."""
+    conn, expected = _three_classes(tmp_path / "once")
+    real = incremental_lane._rows
+    asked: list[int] = []
+
+    def first_whole_slice_fails(conn_: Any, sql: str, params: Any = None) -> Any:
+        if sql == S.RT_STAMP_HASHES_SQL:
+            asked.append(len(params["ids"]))
+            if len(asked) == 1:
+                raise RuntimeError("canceling statement due to statement timeout")
+        return real(conn_, sql, params)
+
+    monkeypatch.setattr(incremental_lane, "_rows", first_whole_slice_fails)
+    sweep = _seed(conn, tmp_path / "once", f"obec:{TOWN} obec:{OTHER_TOWN}")["stamp_sweep"]
+    assert "error" not in sweep and sweep["moved"]["photo_population"] >= 1
+    assert len(asked) == 3 and asked[1] + asked[2] == asked[0]
+
+    conn, expected = _three_classes(tmp_path / "twice")
+
+    def every_slice_fails(conn_: Any, sql: str, params: Any = None) -> Any:
+        if sql == S.RT_STAMP_HASHES_SQL:
+            raise RuntimeError("canceling statement due to statement timeout")
+        return real(conn_, sql, params)
+
+    monkeypatch.setattr(incremental_lane, "_rows", every_slice_fails)
+    with pytest.raises(SystemExit, match="stamp_sweep=on: the plan failed"):
+        _seed(conn, tmp_path / "twice", f"obec:{TOWN} obec:{OTHER_TOWN}", stamp_sweep="on")
+
+
 def test_a_failed_plan_is_a_line_under_dry_and_a_refusal_under_on(
         tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """E1013: the sweep is a saving, never a condition of the seed. A plan that fails is

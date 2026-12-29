@@ -2947,6 +2947,9 @@ def storage_guard(conn: Any, generation: str, scope: Scope,
                      "its reset deleted" if replaced is not None else "")
             listed = (f", the walk's {report['snapshot_rows']:,} snapshot rows "
                       f"(~{report['snapshot_mb']:.1f} MB)" if snapshot_rows else "")
+            if restamp:
+                listed += (f", the stamp sweep's {report['restamp_rows']:,} rewritten rt_fp "
+                           f"rows (~{report['restamp_mb']:.1f} MB; stamp_sweep=dry writes none)")
             raise StorageRefusal(
                 f"after the seed's walk, schema autodedup is {mb:.1f} MB{freed}; the cut's "
                 f"pHash population (~{report['cut_mb']:.1f} MB){listed} and the build of the "
@@ -4363,6 +4366,29 @@ def exploded_flips(old: Mapping[str, Iterable[str]], new: Mapping[str, Iterable[
             for probe in sorted(set(old) | set(new))}
 
 
+def _sweep_rows(conn: Any, sql: str, params: Mapping[str, Any]) -> list[Any]:
+    """One read of the sweep's plan, as a step of the cut reads: a short transaction of its own
+    under the cut's statement bound (`_cut_read`), not the role's."""
+    with _cut_read(conn, True, None, None, bound=True):
+        return list(_rows(conn, sql, params))
+
+
+def _sweep_hashes(conn: Any, ids: Sequence[int]) -> list[Any]:
+    """The adverts' hashes, a slice the facts read's size at a time (`FACT_CHUNK`); a slice
+    that fails is read once more as two halves before the plan fails."""
+    out: list[Any] = []
+    for start in range(0, len(ids), FACT_CHUNK):
+        chunk = list(ids[start:start + FACT_CHUNK])
+        try:
+            out.extend(_sweep_rows(conn, RT_STAMP_HASHES_SQL, {"ids": chunk}))
+        except Exception:
+            half = max(len(chunk) // 2, 1)
+            for part in (chunk[:half], chunk[half:]):
+                if part:
+                    out.extend(_sweep_rows(conn, RT_STAMP_HASHES_SQL, {"ids": part}))
+    return out
+
+
 def moved_population(conn: Any, population: Mapping[int, int]) -> set[int]:
     """E1013, read-only: the hashes whose count `write_cut` will move in `autodedup.phash_pop`,
     in either direction and by any amount, a hash the table does not hold yet included. A hash
@@ -4372,7 +4398,7 @@ def moved_population(conn: Any, population: Mapping[int, int]) -> set[int]:
     for start in range(0, len(order), POP_CHUNK):
         chunk = order[start:start + POP_CHUNK]
         stored = {int(row[0]): int(row[1])
-                  for row in _rows(conn, RT_PHASH_POP_SQL, {"hashes": chunk})}
+                  for row in _sweep_rows(conn, RT_PHASH_POP_SQL, {"hashes": chunk})}
         moved.update(phash for phash in chunk if stored.get(phash) != int(population[phash]))
     return moved
 
@@ -4426,7 +4452,7 @@ def plan_stamp_sweep(conn: Any, generation: str, *, old_stamp: str, new_stamp: s
         return {**report, "skipped": "same_stamp"}, unmoved
     after = 0
     while True:
-        page = _rows(conn, RT_FP_STAMP_PAGE_SQL, {
+        page = _sweep_rows(conn, RT_FP_STAMP_PAGE_SQL, {
             "generation": generation, "after": after, "limit": KEY_CHUNK})
         if not page:
             break
@@ -4436,16 +4462,16 @@ def plan_stamp_sweep(conn: Any, generation: str, *, old_stamp: str, new_stamp: s
         if not ids:
             continue
         posted: dict[int, list[tuple[str, str]]] = {i: [] for i in ids}
-        for listing_id, probe, token in _rows(conn, RT_KEYS_MANY_SQL, {
+        for listing_id, probe, token in _sweep_rows(conn, RT_KEYS_MANY_SQL, {
                 "generation": generation, "ids": ids}):
             posted[int(listing_id)].append((str(probe), str(token)))
         brokered = [i for i in ids if any(probe == "broker" for probe, _token in posted[i])]
-        prices = ({int(row[0]): row[1] for row in _rows(conn, RT_STAMP_PRICES_SQL, {
+        prices = ({int(row[0]): row[1] for row in _sweep_rows(conn, RT_STAMP_PRICES_SQL, {
             "ids": brokered})} if brokered else {})
         why = {i: moved_by_cut(posted[i], prices.get(i), flips, before, keyer) for i in ids}
         rest = [i for i in ids if why[i] is None]
         if rest and moved_hashes:
-            for listing_id, phash in _rows(conn, RT_STAMP_HASHES_SQL, {"ids": rest}):
+            for listing_id, phash in _sweep_hashes(conn, rest):
                 if int(phash) in moved_hashes:
                     why[int(listing_id)] = "photo_population"
         for listing_id in ids:
