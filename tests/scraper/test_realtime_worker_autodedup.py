@@ -247,13 +247,16 @@ def test_the_engines_deadline_sits_inside_every_bound_around_it() -> None:
     """E913: the engine bounds its own time. Its deadline plus ONE statement at its
     statement_timeout must end before the jobs check's lane cell warns of a pass in flight,
     before the lane abandons the pass, and before the lease expires — or a seed could take
-    the lease mid-write."""
+    the lease mid-write. A build pass (E1012) is the one exception to the first: it may read
+    as in flight on the lane cell, and stays inside the other two."""
     from scripts.checks import platform as plat
 
     worst = PASS_DEADLINE_S + STATEMENT_TIMEOUT_MS / 1000.0
     assert worst < plat.LANE_INFLIGHT_WARN_S
     assert worst < rw.LANE_PASS_TIMEOUT_SECONDS
     assert worst < LEASE_TTL_S
+    build = incremental_lane.BUILD_DEADLINE_S + STATEMENT_TIMEOUT_MS / 1000.0
+    assert plat.LANE_INFLIGHT_WARN_S < build < rw.LANE_PASS_TIMEOUT_SECONDS < LEASE_TTL_S
     assert PASS_BUDGET_S * 2 <= PASS_DEADLINE_S, "claims are sized well inside the deadline"
 
 
@@ -810,7 +813,7 @@ def test_a_pass_past_its_own_deadline_rolls_back_and_halves_its_rate(
     seed_lane(world, tmp_path)
     cursors = {k: dict(v) for k, v in world.cursors.items()}
     rolled_back = world.rolled_back
-    monkeypatch.setattr(incremental_lane, "PASS_DEADLINE_S", -1.0)
+    monkeypatch.setattr(incremental_lane, "BUILD_DEADLINE_S", -1.0)  # the world is a build
     _worker_on(monkeypatch, world)
 
     last = rw._autodedup_sync()

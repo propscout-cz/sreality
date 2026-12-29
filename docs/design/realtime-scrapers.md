@@ -424,7 +424,7 @@ nothing else.
   when it left half of that unused (E1005, `reclaims_refused`). A deploy that cuts a pass halves the
   rate once a cut pass, so a batch of merges lands as one restart. The
   worker's statement-refusing deadline wrapper and in-process back-off are gone. Deadline + one
-  120 s statement stays under the 1,200 s stall warn and `LANE_PASS_TIMEOUT_SECONDS`; the 2,400 s
+  120 s statement stays under the 1,200 s stall warn and `LANE_PASS_TIMEOUT_SECONDS` (a build pass has 1,500 s, same budget, E1012: over the warn, under the timeout); the 2,400 s
   lease also covers the reconcile's last group. A calibration re-cut is a tick of its own under the
   same deadline (E944).
 - **A dead predecessor's lease, and the claim cap (E948).** One worker process runs per container

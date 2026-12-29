@@ -1494,8 +1494,10 @@ def test_a_seed_resets_the_rate_and_a_pass_times_its_reconcile(tmp_path, monkeyp
 def test_the_idle_guard_outlives_the_deadline_and_not_the_lease() -> None:
     """The scoring loop runs no statement while it decides every wanted pair, so an idle guard
     tighter than the pass's own deadline terminates a HEALTHY pass (2026-10-02: 300 s killed
-    every bootstrap pass past the seventh on the worker). It must sit above the deadline plus
-    one statement and under the lease E913 sized for that deadline."""
+    every bootstrap pass past the seventh on the worker). It must sit above the steady deadline
+    plus one statement and under the lease E913 sized for that deadline. A build's deadline
+    (E1012) is longer than the guard: what the guard bounds there is the longest stretch with
+    no statement, the scoring loop, not the whole pass."""
     from autodedup.incremental_lane import (IDLE_TIMEOUT_MS, LEASE_TTL_S, PASS_DEADLINE_S,
                                             STATEMENT_TIMEOUT_MS)
 
@@ -2058,10 +2060,14 @@ def test_only_a_deadline_writes_the_hold_and_only_a_commit_counts_it_down(
 
 def test_a_build_s_budget_is_three_quarters_of_the_deadline(tmp_path) -> None:
     """A build's pass need not finish fast for latency, and its fixed cost is spread over more
-    adverts; the deadline, the lease and the lane's timeout stay as they are."""
+    adverts. E1012: its deadline is longer and its budget is not, so the claim is sized as
+    before; the deadline, a statement and the rollback stay under the lane's timeout and the
+    lease, and a caller's own deadline stands."""
     from autodedup.incremental import bootstrap_key
-    from autodedup.incremental_lane import (BOOTSTRAP_BUDGET_FRACTION, PASS_BUDGET_S,
-                                            PASS_DEADLINE_S, run_incremental)
+    from autodedup.incremental_lane import (BOOTSTRAP_BUDGET_FRACTION, BUILD_DEADLINE_S,
+                                            LEASE_TTL_S, PASS_BUDGET_S, PASS_DEADLINE_S,
+                                            STATEMENT_TIMEOUT_MS, run_incremental)
+    from scraper.realtime_worker import LANE_PASS_TIMEOUT_SECONDS
     from tests.autodedup import lane_world
 
     assert BOOTSTRAP_BUDGET_FRACTION * PASS_DEADLINE_S == BUILD_BUDGET_S
@@ -2071,12 +2077,41 @@ def test_a_build_s_budget_is_three_quarters_of_the_deadline(tmp_path) -> None:
     building = run_incremental(lambda: conn)
     assert building["bootstrap"]["active"] is True
     assert building["claim_bound"]["pass_budget_s"] == BUILD_BUDGET_S
-    assert building["deadline_s"] == PASS_DEADLINE_S
+    assert building["deadline_s"] == BUILD_DEADLINE_S == 1500.0
+    assert (BUILD_DEADLINE_S + STATEMENT_TIMEOUT_MS / 1000.0 + 120.0
+            <= LANE_PASS_TIMEOUT_SECONDS < LEASE_TTL_S)
+    conn.settings[bootstrap_key()] = True
+    own = run_incremental(lambda: conn, deadline_s=900.0)
+    assert own["bootstrap"]["active"] is True and own["deadline_s"] == 900.0
 
     conn.settings[bootstrap_key()] = False
     built = run_incremental(lambda: conn)
     assert built["bootstrap"]["active"] is False
     assert built["claim_bound"]["pass_budget_s"] == PASS_BUDGET_S
+    assert built["deadline_s"] == PASS_DEADLINE_S
+
+
+def test_a_build_pass_is_stopped_by_the_build_s_deadline_alone(tmp_path, monkeypatch) -> None:
+    """E1012: in a build the instant the pass is stopped at is the build's. With the steady
+    deadline already past, a build pass commits (its budget is negative, so it claims the
+    build's minimum); with the build's past, it is cut."""
+    from autodedup import incremental_lane
+    from autodedup.incremental_lane import run_incremental
+    from tests.autodedup import lane_world
+
+    conn = lane_world.world()
+    lane_world.seed_lane(conn, tmp_path)
+    with monkeypatch.context() as patch:
+        patch.setattr(incremental_lane, "PASS_DEADLINE_S", -1.0)
+        committed = run_incremental(lambda: conn)
+    assert committed["bootstrap"]["active"] is True
+    assert not committed.get("aborted") and committed["counts"]["claimed"] >= 1
+
+    conn = lane_world.world()
+    lane_world.seed_lane(conn, tmp_path)
+    monkeypatch.setattr(incremental_lane, "BUILD_DEADLINE_S", -1.0)
+    cut = run_incremental(lambda: conn)
+    assert cut["aborted"] == "deadline" and cut["deadline_s"] == -1.0
 
 
 # ------------------- E952/E943: one pair budget, build and live; the pass reports its attempts
