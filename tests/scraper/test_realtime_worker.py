@@ -3170,8 +3170,8 @@ def test_the_autodedup_pass_hands_the_lane_a_fresh_connection_factory(monkeypatc
 
     assert last["errors"] == 0 and last["skipped"] == 0
     assert seen["fresh"] is not seen["conn"]
-    assert len(opened) == 2 and opened[1] == {
-        "attempts": 1, "connect_timeout": rw.AUTODEDUP_RESCUE_CONNECT_TIMEOUT_SECONDS}
+    bounded = {"attempts": 1, "connect_timeout": rw.AUTODEDUP_RESCUE_CONNECT_TIMEOUT_SECONDS}
+    assert opened == [{}, bounded], "an idle pass writes no history row (E1006)"
 
 
 def test_a_browser_fetched_portal_is_skipped_while_playwright_is_absent(monkeypatch):
