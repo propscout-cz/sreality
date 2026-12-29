@@ -548,6 +548,21 @@ def _dispatch(db: FakePg, sql: str, p: Mapping[str, Any]) -> list[tuple]:  # noq
         return [(int(i),) for i in p["ids"]
                 if (row := db.rt_fp.get((gen, int(i)))) is not None
                 and row.get("cut") != p["cut"]]
+    if sql == S.RT_FP_STAMP_PAGE_SQL:
+        ids = sorted(i for (g, i), row in db.rt_fp.items()
+                     if g == gen and i > int(p["after"]) and row.get("cut") == p["cut"])
+        return [(i,) for i in ids[:int(p["limit"])]]
+    if sql == S.RT_STAMP_PRICES_SQL:
+        return [(int(i), db.listings[int(i)].get("price_czk")) for i in p["ids"]
+                if int(i) in db.listings]
+    if sql == S.RT_FP_RESTAMP_SQL:
+        done = []
+        for i in p["ids"]:
+            row = db.rt_fp.get((gen, int(i)))
+            if row is not None and row.get("cut") == p["cut"]:
+                row["cut"] = p["to"]
+                done.append((int(i),))
+        return done
     if sql == S.RT_FP_DD_SQL:
         for listing_id, dd in zip(p["ids"], p["dds"]):
             row = db.rt_fp.get((gen, int(listing_id)))

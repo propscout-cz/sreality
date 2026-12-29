@@ -778,3 +778,137 @@ def test_w8_reads_a_replaced_town_as_its_okres_and_a_quarter_as_its_town(tmp_pat
     conn.settings[scope_setting_key(GEN)] = [{"grain": "obec", "code": PRAHA}]
     conn.admin_parents[490105] = PRAHA
     assert AP.rt_walked_as(conn, ["cast_obce:490105"]) == {"cast_obce:490105": f"obec:{PRAHA}"}
+
+
+# ------------------------------------------------- E1013: the seed's stamp sweep
+
+
+def test_a_key_that_crossed_the_threshold_or_a_moved_decile_keeps_a_row_stale() -> None:
+    """E1013: a neighbour is retrieved off its posted keys and the calibration enters only
+    through the exploded sets, so a re-cut moves a stored row only where a key it PROBES (its
+    own, an area band beside it, a broker decile beside it) flipped, or where its own broker
+    key would carry another decile under the new cuts."""
+    from autodedup.incremental import Calibration, Keyer, key_token
+    from autodedup.incremental_lane import exploded_flips, moved_by_cut
+    from autodedup.settings import Settings
+
+    settings = Settings()
+    cuts = [float(n) * 1_000_000 for n in range(1, 10)]
+    cal = Calibration(generation=GEN, feature_version=1, built_at="x", n_listings=1,
+                      price_cuts={key_token(("byt", "prodej")): cuts})
+    keyer = Keyer(settings, cal)
+    area = ("attr_area", key_token(("t", "byt", "prodej", 40)))
+    broker = ("broker", key_token(("b1", "byt", "prodej", 2)))
+    posted = [area, broker, ("text", key_token(("t", 3, "abc")))]
+    none = exploded_flips({"text": ["x"]}, {"text": ["x"]})
+    assert none == {"text": frozenset()}
+    assert moved_by_cut(posted, 2_500_000, none, keyer) is None
+    assert moved_by_cut(posted, 3_500_000, none, keyer) == "decile"
+    assert moved_by_cut(posted, None, none, keyer) == "decile"
+    beside = exploded_flips({}, {"attr_area": [key_token(("t", "byt", "prodej", 41))]})
+    assert moved_by_cut(posted, 2_500_000, beside, keyer) == "exploded"
+    left = exploded_flips({"broker": [key_token(("b1", "byt", "prodej", 1))]}, {})
+    assert moved_by_cut(posted, 2_500_000, left, keyer) == "exploded"
+    far = exploded_flips({"attr_area": [key_token(("t", "byt", "prodej", 43))]}, {})
+    assert moved_by_cut(posted, 2_500_000, far, keyer) is None
+
+
+def _stamps(conn: FakePg) -> dict[int, str]:
+    return {i: row["cut"] for (g, i), row in conn.rt_fp.items() if g == GEN}
+
+
+def test_the_sweep_counts_by_default_stamps_when_asked_and_is_off_by_its_argument(
+        tmp_path: Path) -> None:
+    """E1013: a widening re-cuts, so the stamp moves under every stored row. `dry` (the default)
+    reports what it would stamp and writes no stamp; `on` stamps the rows the re-cut did not
+    move, inside the seed's transaction; `off` reads nothing. The stamps of rows another engine
+    stamped are never touched."""
+    conn = _built_town(tmp_path)
+    old = _stamps(conn)
+    assert set(old) == set(OLD_IDS) and len(set(old.values())) == 1
+    conn.rt_fp[(GEN, OLD_IDS[0])]["cut"] = "another:engine:stamp"
+    out = _seed(conn, tmp_path, f"obec:{TOWN}", recut="true")
+    assert out["calibration"]["moved"] is False
+    assert out["stamp_sweep"]["skipped"] == "same_stamp" and out["stamp_sweep"]["rows"] == 0
+
+    conn.listings[4002]["description"] = "Docela jiny text " * 30   # the calibration moves
+    out = _seed(conn, tmp_path, f"obec:{TOWN}", recut="true")
+    sweep = out["stamp_sweep"]
+    assert sweep["mode"] == "dry" and sweep["rows"] == len(OLD_IDS) - 1
+    assert sweep["unmoved"] + sum(sweep["moved"].values()) == sweep["rows"]
+    assert sweep["stamped"] == 0 and sweep["unmoved"] > 0
+    assert _stamps(conn) == {**old, OLD_IDS[0]: "another:engine:stamp"}, "dry writes no stamp"
+
+    # The rows still carry the stamp of the calibration BEFORE the dry seed, which the next
+    # seed does not replace: it finds none of them, and they stay for the lane.
+    conn.listings[4003]["description"] = "Zcela jiny text " * 30
+    out = _seed(conn, tmp_path, f"obec:{TOWN}", recut="true", stamp_sweep="on")
+    assert out["stamp_sweep"]["rows"] == 0 and out["stamp_sweep"]["stamped"] == 0
+
+    conn = _built_town(tmp_path)
+    old = _stamps(conn)
+    conn.rt_fp[(GEN, OLD_IDS[0])]["cut"] = "another:engine:stamp"
+    conn.listings[4003]["description"] = "Zcela jiny text " * 30   # the calibration moves
+    out = _seed(conn, tmp_path, f"obec:{TOWN}", recut="true", stamp_sweep="on")
+    sweep = out["stamp_sweep"]
+    assert out["calibration"]["moved"] is True and sweep["mode"] == "on"
+    assert sweep["stamped"] == sweep["unmoved"] > 0
+    now = _stamps(conn)
+    (new,) = set(now.values()) - set(old.values()) - {"another:engine:stamp"}
+    assert new.endswith(":" + conn.calibration[GEN]["digest"])
+    assert sum(1 for cut in now.values() if cut == new) == sweep["stamped"]
+    assert now[OLD_IDS[0]] == "another:engine:stamp"
+    stale = [i for i in OLD_IDS[1:] if now[i] != new]
+    assert len(stale) == sum(sweep["moved"].values())
+    assert SqlStore(conn, GEN, calibration_digest="x").uncut(OLD_IDS[1:], new) == set(stale)
+
+    conn.listings[4004]["description"] = "Uplne jiny popis " * 30
+    out = _seed(conn, tmp_path, f"obec:{TOWN}", recut="true", stamp_sweep="off")
+    assert out["stamp_sweep"] == {"mode": "off"} and _stamps(conn) == now
+    with pytest.raises(SystemExit, match="stamp_sweep= takes one of on, dry, off"):
+        _seed(conn, tmp_path, f"obec:{TOWN}", recut="true", stamp_sweep="yes")
+
+
+def test_a_lease_lost_under_the_widening_rolls_the_stamps_back(
+        tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """E1013: the stamps are written in the seed's one transaction, after the cut and before
+    the lease's fence, so a widening that does not commit leaves every stamp as it was."""
+    conn = _built_town(tmp_path)
+    old = _stamps(conn)
+    original = incremental_lane.write_stamp_sweep
+    wrote: list[int] = []
+
+    def stamp_then_lose_the_lease(conn_: Any, *args: Any, **kwargs: Any) -> int:
+        wrote.append(original(conn_, *args, **kwargs))
+        holder = conn_.lease[LANE_NAME]["holder"]
+        conn_.other_session().cursor().execute(job_lease._END_LANE_SQL,
+                                               {"job": LANE_NAME, "holder": holder})
+        return wrote[-1]
+
+    monkeypatch.setattr(incremental_lane, "write_stamp_sweep", stamp_then_lose_the_lease)
+    with pytest.raises(rt_lease.LeaseLost):
+        _seed(conn, tmp_path, f"obec:{TOWN} obec:{OTHER_TOWN}", stamp_sweep="on")
+    assert wrote and wrote[0] > 0 and _stamps(conn) == old
+
+
+def test_a_swept_widening_ends_where_an_unswept_one_does(tmp_path: Path) -> None:
+    """E1013: the sweep decides nothing. The same widening with the stamps swept and without,
+    each built to its end: the same keys, pairs, clusters, cells and ledger, and every row
+    under the new stamp; the swept one recomputed fewer neighbours on the way."""
+    ends: dict[str, dict[str, Any]] = {}
+    dirty: dict[str, int] = {}
+    for mode in ("on", "off"):
+        conn = _built_town(tmp_path / mode)
+        out = _seed(conn, tmp_path / mode, f"obec:{TOWN} obec:{OTHER_TOWN}", stamp_sweep=mode)
+        assert out["calibration"]["moved"] is True
+        passes = _build(conn)
+        dirty[mode] = sum(int(done["counts"]["dirty"]) for done in passes if done.get("counts"))
+        state = _kept(conn)
+        state["rt_fp"] = {key: {name: value for name, value in row.items()
+                                if name not in ("updated_at", "cut")}
+                          for key, row in state["rt_fp"].items()}
+        ends[mode] = state
+        assert out["stamp_sweep"].get("stamped", 0) == (len(OLD_IDS) if mode == "on" else 0)
+    for name in _KEPT:
+        assert ends["on"][name] == ends["off"][name], name
+    assert dirty["on"] <= dirty["off"]

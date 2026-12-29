@@ -96,7 +96,8 @@ data. The legacy engine's history is [`dedup-track.md`](dedup-track.md) — neve
   (the store reads 15,490 MB at 611k ads; 14,000 on 10-30, 16,000 on 11-23), the cut's memory bound 699,050 ads at 12 kB (E962); the worker's calibration is
   ~2.9 GB through every pass (resident ~1.6 + `context_for`'s copy ~1.2) and ~4.5–5 GB at a
   digest change — under its 22.9 GB (one row a block of `block_token_df` would let the read
-  parse a block at a time; not built).
+  parse a block at a time; not built). A widening's re-cut made every stored row stale (12-29, ~15 h of near-stopped
+  dedup); the seed's stamp sweep (E1013, #2809, `stamp_sweep=on`) stamps the rows it did not move: no widening before it is live.
   **E964 (built 2026-10-17): the country by widening**, one okres batch at a time (a kraj's
   okresy, or fewer), each a WIDENING seed — `rt_seed settings=<the generation's>,model=<its
   model>,rt_scope=<the scope + the batch>`, no `fresh`: every row stays, only the batch is walked

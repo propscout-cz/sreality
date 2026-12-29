@@ -1081,6 +1081,33 @@ select f.listing_id
    and f.cut is distinct from %(cut)s::text
 """
 
+# E1013: the seed's stamp sweep. A page of the rows one stamp marks, by the primary key; the
+# prices its broker keys' deciles are taken from; the rows a re-cut did not move, stamped.
+RT_FP_STAMP_PAGE_SQL = """
+select f.listing_id
+  from autodedup.rt_fp f
+ where f.generation = %(generation)s::text
+   and f.listing_id > %(after)s::bigint
+   and f.cut = %(cut)s::text
+ order by f.listing_id
+ limit %(limit)s::int
+"""
+
+RT_STAMP_PRICES_SQL = """
+select l.id, l.price_czk
+  from public.listings l
+ where l.id = any(%(ids)s::bigint[])
+"""
+
+RT_FP_RESTAMP_SQL = """
+update autodedup.rt_fp f
+   set cut = %(to)s::text
+ where f.generation = %(generation)s::text
+   and f.listing_id = any(%(ids)s::bigint[])
+   and f.cut = %(cut)s::text
+returning f.listing_id
+"""
+
 RT_FP_DD_SQL = """
 update autodedup.rt_fp f
    set dd = w.dd
