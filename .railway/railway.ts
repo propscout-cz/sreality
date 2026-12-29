@@ -10,6 +10,9 @@ const REGION = "europe-west4-drams3a";       // a plan cannot see this (one regi
 const DOCKERFILE = { builder: "DOCKERFILE", dockerfilePath: "Dockerfile" };
 // No override existed before #2060, so each replica had the Pro ceiling (the worker's cgroup reads 22,888 MiB = 24e9 B).
 const LIMITS = { containers: { cpu: 24, memoryBytes: 24_000_000_000 } };
+// The worker alone: 32 GB for the engine over the whole database (stage 6, operator 2026-12-21 and 2026-12-29).
+// The lane reads the limit from its cgroup and keeps a cap a hand wrote (E1010); billed by use.
+const WORKER_LIMITS = { containers: { cpu: 24, memoryBytes: 32_000_000_000 } };
 const API_DRAINING_SECONDS = 0;              // ruling R4
 const VITE_DRAINING_SECONDS = 0;             // ruling R4
 // The API and vite declare no start command: each runs its image's own (Dockerfile CMD; caddy:2-alpine CMD), ruling R5.
@@ -70,7 +73,7 @@ const worker = (name: string) => {
   build: DOCKERFILE,
   start: WORKER_START,
   replicas: { [REGION]: 1 },
-  deploy: { restartPolicyType: "ALWAYS", drainingSeconds: WORKER_DRAINING_SECONDS, limitOverride: LIMITS },
+  deploy: { restartPolicyType: "ALWAYS", drainingSeconds: WORKER_DRAINING_SECONDS, limitOverride: WORKER_LIMITS },
   // No Mapy key: nothing in the worker calls Mapy, #2454.
   // `browser`: the worker drains ceskereality, whose pages sit behind a JS proof-of-work
   // interstitial, so this image bakes chromium (#2529). The API's EXTRAS stays "api".
