@@ -7,9 +7,10 @@
 -- decide inside the deadline) could be read only from that sample.
 --
 -- WHAT. The heartbeat's `last` of every pass that RAN, appended as it ends: committed, refused
--- by the pair budget or cut by its deadline. Four values are lifted out of the JSON because they
+-- by the pair budget, cut by its deadline, stopped by a shutdown or ended by a lost lease (the
+-- last three carry no counts: `claimed` and `pairs_to_decide` are NULL). Four values are lifted out of the JSON because they
 -- are what a reader filters and sorts on. An idle tick (nothing claimed, nothing merged), a
--- skipped tick (leased, unseeded, a re-cut) and a pass that raised write none.
+-- skipped tick (leased, unseeded, a re-cut) and any pass that raised write none.
 --
 -- EPHEMERAL, as `listing_freshness_checks` is (CLAUDE.md rule 9): observability, not history.
 -- No auto-prune; a row older than 30 days is safe to delete. Size: ~4 KB a row, 60 to 300
@@ -24,7 +25,7 @@ create table if not exists autodedup.rt_pass_history (
   ended_at        timestamptz not null default now(),
   seconds         real        not null,
   aborted         text,
-  claimed         integer     not null,
+  claimed         integer,
   pairs_to_decide integer,
   details         jsonb       not null
 );
@@ -38,8 +39,13 @@ comment on table autodedup.rt_pass_history is
   'days are safe to delete.';
 
 -- RLS posture: service-role only, zero policies, as migration 539 left every table of the lane.
+comment on column autodedup.rt_pass_history.claimed is
+  'The adverts the pass claimed. NULL (as pairs_to_decide) when the pass carried no counts: '
+  'one its deadline cut, a shutdown stopped or a lost lease ended. 0 is never such a pass.';
+
 alter table autodedup.rt_pass_history enable row level security;
 
 revoke all on autodedup.rt_pass_history from anon, authenticated;
+revoke all on sequence autodedup.rt_pass_history_id_seq from anon, authenticated;
 
 reset lock_timeout;

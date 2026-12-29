@@ -128,6 +128,8 @@ class FakePg:
         self.retire_events: list[dict[str, Any]] = []
         self.transactions = 0
         self.rolled_back = 0
+        # The worker's own rows (migration 789): one per pass that ran, as it bound them.
+        self.pass_history: list[dict[str, Any]] = []
         # What `pg_total_relation_size` over schema `autodedup` answers — the storage guard's
         # one input (E79). Tests move it to put the lane over budget.
         self.schema_bytes = 64 * 1_048_576
@@ -358,6 +360,11 @@ def _in_scope(db: FakePg, listing_id: Any, p: Mapping[str, Any]) -> bool:
 def _dispatch(db: FakePg, sql: str, p: Mapping[str, Any]) -> list[tuple]:  # noqa: C901
     gen = str(p.get("generation") or "")
 
+    if sql.startswith("SET LOCAL "):
+        return []
+    if "INSERT INTO autodedup.rt_pass_history" in sql:
+        db.pass_history.append(dict(p))
+        return []
     if sql == S.RT_STORE_PRESENT_SQL:
         named = re.findall(r"to_regclass\('autodedup\.(\w+)'\)", sql)
         columns = re.findall(

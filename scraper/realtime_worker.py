@@ -2123,8 +2123,8 @@ def _autodedup_store_present(conn: Any) -> bool:
 
 
 # The adverts each feed gave the committed passes of the last 24 hours, one entry per pass,
-# held in this process: the store keeps no per-pass history, and which feed fills the claim
-# decides what a pass costs. A restart starts it again, so `feeds_24h_hours` is how much of the
+# held in this process (`rt_pass_history`, migration 789, is not read here): which feed fills
+# the claim decides what a pass costs. A restart starts it again, so `feeds_24h_hours` is how much of the
 # day this process has watched (from its first autodedup tick, capped at 24). Blind spot: a
 # pass that commits and then raises (the reconcile) hands back no summary and is not counted.
 AUTODEDUP_FEED_WINDOW_S = 86_400.0
@@ -2386,10 +2386,16 @@ def _autodedup_history(last: dict[str, Any]) -> None:
     try:
         conn = db.connect(attempts=1, connect_timeout=AUTODEDUP_RESCUE_CONNECT_TIMEOUT_SECONDS)
         try:
-            with conn.cursor() as cur:
+            # A pass its deadline cut, a shutdown stopped or a lost lease ended carries no
+            # counts (`attempts` is every counted pass's): the heartbeat's 0 is NULL here.
+            counted = last.get("attempts") is not None
+            with conn.transaction(), conn.cursor() as cur:
+                cur.execute("SET LOCAL statement_timeout = '5s'")
+                cur.execute("SET LOCAL lock_timeout = '5s'")
                 cur.execute(_AUTODEDUP_HISTORY_SQL, {
                     "seconds": last["seconds"], "aborted": last.get("aborted"),
-                    "claimed": last["claimed"], "pairs_to_decide": last.get("pairs_to_decide"),
+                    "claimed": last["claimed"] if counted else None,
+                    "pairs_to_decide": last.get("pairs_to_decide"),
                     "details": Jsonb(last)})
         finally:
             with contextlib.suppress(Exception):

@@ -14,6 +14,7 @@ inspection. No network, no DB.
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import gc
 import inspect
 import io
@@ -85,6 +86,9 @@ class _Conn:
 
     def cursor(self) -> "_Cur":
         return _Cur(self)
+
+    def transaction(self) -> Any:
+        return contextlib.nullcontext()
 
     def close(self) -> None:
         self.closed = True
@@ -291,7 +295,8 @@ def test_the_lane_hands_the_engine_its_connection_and_nothing_else(
     seen["kwargs"]["fresh_conn"]()
     bounded = {"attempts": 1, "connect_timeout": rw.AUTODEDUP_RESCUE_CONNECT_TIMEOUT_SECONDS}
     assert connects == [{}, bounded, bounded], "the pass's, the history row's (E1006), the rescue"
-    assert conn.executed == [RT_STORE_PRESENT_SQL, rw._AUTODEDUP_HISTORY_SQL]
+    assert conn.executed == [RT_STORE_PRESENT_SQL, "SET LOCAL statement_timeout = '5s'",
+                             "SET LOCAL lock_timeout = '5s'", rw._AUTODEDUP_HISTORY_SQL]
     assert conn.closed
     assert last == {
         "feeds_24h": {"new": 9, "changed": 3}, "feeds_24h_passes": 1, "feeds_24h_hours": 0.0,
@@ -518,20 +523,29 @@ def _history(monkeypatch: pytest.MonkeyPatch, fail: bool = False) -> list[tuple[
     return seen
 
 
-@pytest.mark.parametrize("aborted", ["", "deadline", "pair_budget"])
+@pytest.mark.parametrize("aborted, counted", [
+    ("", True), ("pair_budget", True),
+    # the three endings the lane returns with `counts: {}` (`run_incremental`)
+    ("deadline", False), ("stopping", False), ("lease_lost", False)])
 def test_a_pass_that_ran_is_one_row_of_the_pass_history(monkeypatch: pytest.MonkeyPatch,
-                                                        aborted: str) -> None:
+                                                        aborted: str, counted: bool) -> None:
     # E1006: the heartbeat is latest-wins, so each pass that ran (committed, refused, cut by
-    # its deadline) is appended as it ends, with the heartbeat's own `last` as the row.
+    # its deadline, stopped, its lease lost) is appended as it ends, with the heartbeat's own
+    # `last` as the row. A pass with no counts stores NULL, never the heartbeat's 0.
     seen = _history(monkeypatch)
     _settings(monkeypatch)
-    _stub_engine(monkeypatch, _summary(aborted=aborted))
+    _stub_engine(monkeypatch, _summary(aborted=aborted) if counted
+                 else _summary(aborted=aborted, counts={}))
 
     last = rw._autodedup_sync()
 
     rows = [params for sql, params in seen if "rt_pass_history" in sql]
     assert len(rows) == 1
-    assert rows[0]["claimed"] == 12 and rows[0]["pairs_to_decide"] == 21
+    assert (rows[0]["claimed"], rows[0]["pairs_to_decide"]) == ((12, 21) if counted
+                                                               else (None, None))
+    assert last["claimed"] == (12 if counted else 0), "the heartbeat's shape stands"
+    bounds = [sql for sql, _ in seen if sql.startswith("SET LOCAL")]
+    assert bounds == ["SET LOCAL statement_timeout = '5s'", "SET LOCAL lock_timeout = '5s'"]
     assert rows[0]["aborted"] == (aborted or None) and rows[0]["seconds"] == last["seconds"]
     assert rows[0]["details"].obj == last and "rss_after_trim_mb" in last, "the whole `last`"
 
@@ -804,6 +818,9 @@ def test_a_pass_past_its_own_deadline_rolls_back_and_halves_its_rate(
     assert last["ran"] is True and last["errors"] == 1 and last["deadline_exceeded"] is True
     assert last["aborted"] == "deadline" and last["rate_doubled"] is False
     assert world.rolled_back == rolled_back + 1
+    # E1006: the lane returned no counts, so the history row holds NULL, not the heartbeat's 0.
+    assert [(row["aborted"], row["claimed"], row["pairs_to_decide"])
+            for row in world.pass_history] == [("deadline", None, None)] and last["claimed"] == 0
     assert world.cursors == cursors and not world.pairs and not world.rt_fp
     rate = world.settings[incremental_lane.pass_rate_key(incremental_lane.GENERATION)]
     assert rate == pytest.approx(incremental_lane.PASS_RATE_PER_S / 2)

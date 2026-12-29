@@ -42,6 +42,8 @@ def test_a_row_is_one_pass_keyed_by_an_identity_and_read_by_its_end() -> None:
     assert "id bigint generated always as identity primary key" in code
     assert "ended_at timestamptz not null default now()" in code
     assert "details jsonb not null" in code
+    # A pass with no counts (deadline, stopping, lease lost) stores NULL, never a false 0.
+    assert "claimed integer," in code and "pairs_to_decide integer," in code
     assert "on autodedup.rt_pass_history (ended_at);" in code
     assert "unique" not in code
 
@@ -50,6 +52,8 @@ def test_rls_is_on_and_the_browser_roles_are_revoked() -> None:
     code = _code()
     assert "alter table autodedup.rt_pass_history enable row level security;" in code
     assert "revoke all on autodedup.rt_pass_history from anon, authenticated;" in code
+    assert ("revoke all on sequence autodedup.rt_pass_history_id_seq from anon, authenticated;"
+            in code)
     assert "create policy" not in code and "grant " not in code
 
 
