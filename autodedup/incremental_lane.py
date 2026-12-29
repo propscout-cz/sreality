@@ -44,6 +44,7 @@ from contextlib import contextmanager, nullcontext, suppress
 from dataclasses import dataclass, replace
 from datetime import datetime, timezone
 from pathlib import Path
+from typing import AbstractSet as Set
 from typing import Any, Callable, ContextManager, Iterable, Iterator, Mapping, Sequence
 
 try:
@@ -127,6 +128,7 @@ from autodedup.incremental_sql import (
     ENTER_SLICE,
     RT_FP_RESTAMP_SQL,
     RT_FP_STAMP_PAGE_SQL,
+    RT_STAMP_HASHES_SQL,
     RT_STAMP_PRICES_SQL,
     RT_CALIBRATION_PRESENT_SQL,
     RT_CALIBRATION_READ_SQL,
@@ -611,6 +613,8 @@ CUT_BYTES_PER_LISTING: int = 1100
 # writes its walk before its second storage check reads it off the schema; the widening (E964)
 # walks read-only and writes last, so it projects it.
 SNAPSHOT_BYTES_PER_ROW: int = 300
+# E1013: one `rt_fp` row with its index entries, measured 2026-12-29 (250.4 MB for 624,094 rows).
+RESTAMP_BYTES_PER_ROW: int = 400
 # What the cut HOLDS for one advert at its peak. Until E962 it kept every scope advert's facts
 # and fingerprint until the calibration was built (~41 kB held, ~58 kB at the peak, cohort 18);
 # it now folds each chunk and drops it (`calibration_cut`), so an advert costs its counts and
@@ -2863,7 +2867,7 @@ def storage_guard(conn: Any, generation: str, scope: Scope,
                   max_schema_mb: float = MAX_SCHEMA_MB, *,
                   replacing: bool = False, replaced_bytes: int | None = None,
                   build_listings: int | None = None, snapshot_rows: int = 0,
-                  widening: bool = False) -> dict[str, Any]:
+                  widening: bool = False, restamp_rows: int = 0) -> dict[str, Any]:
     """Read what schema `autodedup` costs BEFORE the pass writes anything, and refuse over
     budget (E79) — non-zero, cursor unmoved, nothing written, never a warning in a log line.
     It also holds the second half of the whole-corpus gate: `all` is a scope only when the
@@ -2922,7 +2926,13 @@ def storage_guard(conn: Any, generation: str, scope: Scope,
         build = listings * BUILD_BYTES_PER_LISTING
         cut = listings * CUT_BYTES_PER_LISTING
         snapshot = max(int(snapshot_rows), 0) * SNAPSHOT_BYTES_PER_ROW
-        checked_mb += (build + cut + snapshot) / 1_048_576.0
+        # E1013: the stamp sweep's UPDATE leaves one dead `rt_fp` version a row it stamps, at
+        # most every held row.
+        restamp = max(int(restamp_rows), 0) * RESTAMP_BYTES_PER_ROW
+        checked_mb += (build + cut + snapshot + restamp) / 1_048_576.0
+        if restamp:
+            report["restamp_rows"] = int(restamp_rows)
+            report["restamp_mb"] = round(restamp / 1_048_576.0, 2)
         report["build_listings"] = listings
         report["build_mb"] = round(build / 1_048_576.0, 2)
         report["cut_mb"] = round(cut / 1_048_576.0, 2)
@@ -4353,14 +4363,26 @@ def exploded_flips(old: Mapping[str, Iterable[str]], new: Mapping[str, Iterable[
             for probe in sorted(set(old) | set(new))}
 
 
+def moved_population(conn: Any, population: Mapping[int, int]) -> set[int]:
+    """E1013, read-only: the hashes whose count `write_cut` will move in `autodedup.phash_pop`,
+    in either direction and by any amount, a hash the table does not hold yet included. A hash
+    the cut did not count keeps its stored row (the upsert never deletes) and is no move."""
+    moved: set[int] = set()
+    order = sorted(population)
+    for start in range(0, len(order), POP_CHUNK):
+        chunk = order[start:start + POP_CHUNK]
+        stored = {int(row[0]): int(row[1])
+                  for row in _rows(conn, RT_PHASH_POP_SQL, {"hashes": chunk})}
+        moved.update(phash for phash in chunk if stored.get(phash) != int(population[phash]))
+    return moved
+
+
 def moved_by_cut(posted: Sequence[tuple[str, str]], price: Any,
-                 flips: Mapping[str, frozenset[str]], keyer: Keyer) -> str | None:
-    """E1013: why a re-cut can move a stored row's retrieval, or None when it cannot. A
-    neighbour is retrieved off its POSTED keys (`retrieve_posted`, E960), and the calibration
-    enters there only through `is_exploded`: `exploded` when a key it probes is exploded under
-    one calibration and not the other. `decile` when its own broker key would carry another
-    price decile under `keyer`'s cuts (the new ones): the one path that reads a neighbour's
-    facts (`retrieve_posted` -> None) posts that key again, so such a row is left to the lane."""
+                 flips: Mapping[str, frozenset[str]], before: Keyer, keyer: Keyer) -> str | None:
+    """E1013: why a re-cut can move what the lane would compute for a stored row, or None. The
+    calibration enters a row's retrieval through `Keyer` alone: `exploded` when a key the row
+    probes is exploded under one calibration and not the other; `decile` unless each broker key
+    it posted carries the decile its price has under BOTH cuts (`before`'s and `keyer`'s)."""
     for probe, token in keyer.probe_keys_of(posted):
         if token in flips.get(probe, ()):
             return "exploded"
@@ -4371,34 +4393,48 @@ def moved_by_cut(posted: Sequence[tuple[str, str]], price: Any,
         cohort = head.rsplit(_SEP, 2)[1:]
         if len(cohort) != 2:
             return "decile"
-        decile = decile_of(None if price is None else float(int(price)),
-                           keyer.index.price_cuts.get((cohort[0] or None, cohort[1] or None)))
-        if ("" if decile is None else str(decile)) != last:
-            return "decile"
+        key = (cohort[0] or None, cohort[1] or None)
+        value = None if price is None else float(int(price))
+        for cuts in (before.index.price_cuts, keyer.index.price_cuts):
+            decile = decile_of(value, cuts.get(key))
+            if ("" if decile is None else str(decile)) != last:
+                return "decile"
     return None
 
 
+STAMP_SWEEP_CLASSES: tuple[str, ...] = ("exploded", "decile", "photo_population")
+
+
 def plan_stamp_sweep(conn: Any, generation: str, *, old_stamp: str, new_stamp: str,
-                     flips: Mapping[str, frozenset[str]], keyer: Keyer
+                     before: Keyer, keyer: Keyer, moved_hashes: Set[int]
                      ) -> tuple[dict[str, Any], list[int]]:
-    """E1013, read-only: the rows `old_stamp` marks, a slice at a time by the primary key, and
-    which of them the re-cut cannot have moved. The report, and those rows' ids. A stamp holds
-    the engine and the retrieval code beside the calibration (`retrieval_stamp`), so a row
-    another engine or other retrieval code stamped is not `old_stamp`'s and is never read."""
+    """E1013, read-only: every stored row, a slice at a time by the primary key, and which of
+    the rows `old_stamp` marks the re-cut cannot have moved (`STAMP_SWEEP_CLASSES`, the first
+    that holds names the row; `photo_population`: the advert holds a hash in `moved_hashes`).
+    The report, and those rows' ids. A stamp holds the engine and the retrieval code beside the
+    calibration (`retrieval_stamp`), so a row of another stamp, or of none, is counted
+    (`other_stamps`) and never judged."""
     began = time.perf_counter()
+    flips = exploded_flips(before.index.exploded, keyer.index.exploded)
     report: dict[str, Any] = {
         "flipped_keys": {probe: len(keys) for probe, keys in flips.items() if keys},
-        "rows": 0, "moved": {"exploded": 0, "decile": 0}, "unmoved": 0, "stamped": 0}
+        "moved_hashes": len(moved_hashes),
+        "rows": 0, "other_stamps": 0, "moved": dict.fromkeys(STAMP_SWEEP_CLASSES, 0),
+        "unmoved": 0, "stamped": 0}
     unmoved: list[int] = []
     if old_stamp == new_stamp:
         return {**report, "skipped": "same_stamp"}, unmoved
     after = 0
     while True:
-        ids = [int(row[0]) for row in _rows(conn, RT_FP_STAMP_PAGE_SQL, {
-            "generation": generation, "after": after, "cut": old_stamp, "limit": KEY_CHUNK})]
-        if not ids:
+        page = _rows(conn, RT_FP_STAMP_PAGE_SQL, {
+            "generation": generation, "after": after, "limit": KEY_CHUNK})
+        if not page:
             break
-        after = ids[-1]
+        after = int(page[-1][0])
+        ids = [int(row[0]) for row in page if row[1] == old_stamp]
+        report["other_stamps"] += len(page) - len(ids)
+        if not ids:
+            continue
         posted: dict[int, list[tuple[str, str]]] = {i: [] for i in ids}
         for listing_id, probe, token in _rows(conn, RT_KEYS_MANY_SQL, {
                 "generation": generation, "ids": ids}):
@@ -4406,12 +4442,17 @@ def plan_stamp_sweep(conn: Any, generation: str, *, old_stamp: str, new_stamp: s
         brokered = [i for i in ids if any(probe == "broker" for probe, _token in posted[i])]
         prices = ({int(row[0]): row[1] for row in _rows(conn, RT_STAMP_PRICES_SQL, {
             "ids": brokered})} if brokered else {})
+        why = {i: moved_by_cut(posted[i], prices.get(i), flips, before, keyer) for i in ids}
+        rest = [i for i in ids if why[i] is None]
+        if rest and moved_hashes:
+            for listing_id, phash in _rows(conn, RT_STAMP_HASHES_SQL, {"ids": rest}):
+                if int(phash) in moved_hashes:
+                    why[int(listing_id)] = "photo_population"
         for listing_id in ids:
-            why = moved_by_cut(posted[listing_id], prices.get(listing_id), flips, keyer)
-            if why is None:
+            if why[listing_id] is None:
                 unmoved.append(listing_id)
             else:
-                report["moved"][why] += 1
+                report["moved"][why[listing_id]] += 1
         report["rows"] += len(ids)
     report["unmoved"] = len(unmoved)
     report["plan_s"] = round(time.perf_counter() - began, 3)
@@ -4596,8 +4637,10 @@ def widen_generation(conn: Any, plan: Widening, scope: Scope, *, parents: Mappin
     held = _held(conn, generation, ids)
     snapshot_rows = sum(len(page.rows) for _block, walk in listed for page in walk)
     try:
-        build_storage = storage_guard(conn, generation, scope, build_listings=len(ids) - held,
-                                      snapshot_rows=snapshot_rows, widening=True)
+        build_storage = storage_guard(
+            conn, generation, scope, build_listings=len(ids) - held,
+            snapshot_rows=snapshot_rows, widening=True,
+            restamp_rows=held if stamp_sweep == "on" and rescore is None else 0)
     except StorageRefusal as exc:
         raise SystemExit(str(exc)) from exc
     memory = seed_memory(len(ids))
@@ -4623,13 +4666,22 @@ def widen_generation(conn: Any, plan: Widening, scope: Scope, *, parents: Mappin
     # row still holds it and before the cut's memory: its stamp and its exploded keys. Never
     # under a switch of settings (E991 re-reads every advert then, and the stamps differ).
     sweeping = stamp_sweep != "off" and rescore is None
-    old_stamp, old_exploded = "", {}
+    sweep: dict[str, Any] = {"mode": stamp_sweep if rescore is None else "off"}
+    old_stamp, before = "", None
     if sweeping:
-        replaced = read_calibration(conn, generation)[1]
-        old_stamp = retrieval_stamp(settings, model, replaced)
-        old_exploded = {probe: frozenset(keys) for probe, keys in replaced.exploded.items()}
+        try:
+            replaced = read_calibration(conn, generation)[1]
+        except (Exception, SystemExit) as exc:
+            # The sweep is a saving, never a condition of the seed: under either mode a
+            # calibration this code cannot read leaves every row to the lane.
+            sweep.update(skipped="old calibration unreadable, sweep skipped",
+                         error=f"{type(exc).__name__}: {exc}")
+            sweeping = False
+        else:
+            old_stamp = retrieval_stamp(settings, model, replaced)
+            before = Keyer(settings, replaced)
+            del replaced
         _CALIBRATIONS.pop(generation, None)
-        del replaced
     cut_began = time.perf_counter()
     # The cut's hours of reads run BEFORE the transaction, each step in a short transaction of
     # its own (E964 review F6): no XID, and no lock on `public` held past its step.
@@ -4638,15 +4690,25 @@ def widen_generation(conn: Any, plan: Widening, scope: Scope, *, parents: Mappin
     except CalibrationRefusal as exc:
         raise SystemExit(f"{scope.label()!r}: {exc}") from exc
     cut_s = round(time.perf_counter() - cut_began, 3)
-    sweep: dict[str, Any] = {"mode": stamp_sweep if rescore is None else "off"}
     unmoved: list[int] = []
     new_stamp = retrieval_stamp(settings, model, computed.calibration)
-    if sweeping:
-        planned, unmoved = plan_stamp_sweep(
-            conn, generation, old_stamp=old_stamp, new_stamp=new_stamp,
-            flips=exploded_flips(old_exploded, computed.calibration.exploded),
-            keyer=Keyer(settings, computed.calibration))
-        sweep.update(planned)
+    if sweeping and before is not None:
+        try:
+            planned, unmoved = plan_stamp_sweep(
+                conn, generation, old_stamp=old_stamp, new_stamp=new_stamp, before=before,
+                keyer=Keyer(settings, computed.calibration),
+                moved_hashes=moved_population(conn, computed.population))
+        except Exception as exc:
+            # `dry` only counts, so its failure is a line in the receipt; `on` would stamp
+            # from a plan it does not have, so it refuses before the transaction opens.
+            if stamp_sweep == "on":
+                raise SystemExit(
+                    f"{STAMP_SWEEP_ARG}=on: the plan failed ({type(exc).__name__}: {exc}). "
+                    "Nothing was written. Seed again, or with "
+                    f"{STAMP_SWEEP_ARG}=off to leave every row to the lane.") from exc
+            sweep["error"] = f"{type(exc).__name__}: {exc}"
+        else:
+            sweep.update(planned)
     with _transaction(conn):
         cut = write_cut(conn, computed, settings, model.version, generation)
         if stamp_sweep == "on" and unmoved:
@@ -4770,6 +4832,10 @@ def run_rt_seed(
         if stamp_sweep not in STAMP_SWEEP_MODES:
             raise SystemExit(f"{STAMP_SWEEP_ARG}= takes one of {', '.join(STAMP_SWEEP_MODES)} "
                              f"(E1013), not {stamp_sweep!r}. Nothing was written.")
+        if stamp_sweep == "on" and (rescore or fresh or not existing):
+            raise SystemExit(f"{STAMP_SWEEP_ARG}=on stamps the rows a WIDENING's re-cut did not "
+                             "move (E1013): a first or fresh seed holds no row, and rescore=true "
+                             "re-reads every advert. Nothing was written.")
         if recut and (fresh or not existing):
             raise SystemExit("recut=true re-cuts a seeded generation over its own scope; a first "
                              "or fresh seed cuts anyway. Nothing was written.")

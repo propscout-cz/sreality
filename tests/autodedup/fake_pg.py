@@ -549,9 +549,13 @@ def _dispatch(db: FakePg, sql: str, p: Mapping[str, Any]) -> list[tuple]:  # noq
                 if (row := db.rt_fp.get((gen, int(i)))) is not None
                 and row.get("cut") != p["cut"]]
     if sql == S.RT_FP_STAMP_PAGE_SQL:
-        ids = sorted(i for (g, i), row in db.rt_fp.items()
-                     if g == gen and i > int(p["after"]) and row.get("cut") == p["cut"])
-        return [(i,) for i in ids[:int(p["limit"])]]
+        rows = sorted((i, row.get("cut")) for (g, i), row in db.rt_fp.items()
+                      if g == gen and i > int(p["after"]))
+        return rows[:int(p["limit"])]
+    if sql == S.RT_STAMP_HASHES_SQL:
+        wanted = set(int(i) for i in p["ids"])
+        return sorted((int(row["listing_id"]), int(row["phash"])) for row in db.image_rows
+                      if row.get("listing_id") in wanted and row.get("phash") is not None)
     if sql == S.RT_STAMP_PRICES_SQL:
         return [(int(i), db.listings[int(i)].get("price_czk")) for i in p["ids"]
                 if int(i) in db.listings]
