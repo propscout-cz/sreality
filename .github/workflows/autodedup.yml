@@ -421,7 +421,8 @@ name: "AUTODEDUP: engine lane"
 # its pairs are skipped rather than flooding the label set, default 12),
 # sample_seed (the seed the UI's unbiased group order ran under, default v1, which is
 # what each implied label's `sample_rank` is a rank UNDER) and timeout_ms; rt_seed accepts
-# settings (required), model (required), rt_scope, fresh, recut, rescore and release_lease; rt_equivalence accepts
+# settings (required), model (required), rt_scope, fresh, recut, rescore, stamp_sweep (on, dry or off; a widening or
+# re-cut stamps the stored rows whose retrieval the new cut did not move, E1013; dry, the default, only counts) and release_lease; rt_equivalence accepts
 # generation (default rt), run or score_run (exactly one) and tol (the score tolerance,
 # default 1e-6); apply accepts generation (REQUIRED),
 # dry_run (1, the default, or

@@ -778,3 +778,343 @@ def test_w8_reads_a_replaced_town_as_its_okres_and_a_quarter_as_its_town(tmp_pat
     conn.settings[scope_setting_key(GEN)] = [{"grain": "obec", "code": PRAHA}]
     conn.admin_parents[490105] = PRAHA
     assert AP.rt_walked_as(conn, ["cast_obce:490105"]) == {"cast_obce:490105": f"obec:{PRAHA}"}
+
+
+# ------------------------------------------------- E1013: the seed's stamp sweep
+
+
+def test_a_key_that_crossed_the_threshold_or_a_moved_decile_keeps_a_row_stale() -> None:
+    """E1013: a neighbour is retrieved off its posted keys and the calibration enters only
+    through the exploded sets, so a re-cut moves a stored row only where a key it PROBES (its
+    own, an area band beside it, a broker decile beside it) flipped, or where its own broker
+    key would carry another decile under the new cuts."""
+    from autodedup.incremental import Calibration, Keyer, key_token
+    from autodedup.incremental_lane import exploded_flips, moved_by_cut
+    from autodedup.settings import Settings
+
+    settings = Settings()
+    cuts = [float(n) * 1_000_000 for n in range(1, 10)]
+    cal = Calibration(generation=GEN, feature_version=1, built_at="x", n_listings=1,
+                      price_cuts={key_token(("byt", "prodej")): cuts})
+    keyer = Keyer(settings, cal)
+    area = ("attr_area", key_token(("t", "byt", "prodej", 40)))
+    broker = ("broker", key_token(("b1", "byt", "prodej", 2)))
+    posted = [area, broker, ("text", key_token(("t", 3, "abc")))]
+    none = exploded_flips({"text": ["x"]}, {"text": ["x"]})
+    assert none == {"text": frozenset()}
+    assert moved_by_cut(posted, 2_500_000, none, keyer, keyer) is None
+    assert moved_by_cut(posted, 3_500_000, none, keyer, keyer) == "decile"
+    assert moved_by_cut(posted, None, none, keyer, keyer) == "decile"
+    # The decile must hold under BOTH cuts: a row posted under cuts that are not the replaced
+    # calibration's (its price moved since) is left to the lane even where the new cuts agree.
+    shifted = Keyer(settings, Calibration(
+        generation=GEN, feature_version=1, built_at="x", n_listings=1,
+        price_cuts={key_token(("byt", "prodej")): [value + 600_000 for value in cuts]}))
+    assert moved_by_cut(posted, 2_500_000, none, shifted, keyer) == "decile"
+    assert moved_by_cut(posted, 2_500_000, none, keyer, shifted) == "decile"
+    beside = exploded_flips({}, {"attr_area": [key_token(("t", "byt", "prodej", 41))]})
+    assert moved_by_cut(posted, 2_500_000, beside, keyer, keyer) == "exploded"
+    left = exploded_flips({"broker": [key_token(("b1", "byt", "prodej", 1))]}, {})
+    assert moved_by_cut(posted, 2_500_000, left, keyer, keyer) == "exploded"
+    far = exploded_flips({"attr_area": [key_token(("t", "byt", "prodej", 43))]}, {})
+    assert moved_by_cut(posted, 2_500_000, far, keyer, keyer) is None
+
+
+def _stamps(conn: FakePg) -> dict[int, str]:
+    return {i: row["cut"] for (g, i), row in conn.rt_fp.items() if g == GEN}
+
+
+def test_the_sweep_counts_by_default_stamps_when_asked_and_is_off_by_its_argument(
+        tmp_path: Path) -> None:
+    """E1013: a widening re-cuts, so the stamp moves under every stored row. `dry` (the default)
+    reports what it would stamp and writes no stamp; `on` stamps the rows the re-cut did not
+    move, inside the seed's transaction; `off` reads nothing. The stamps of rows another engine
+    stamped are never touched."""
+    conn = _built_town(tmp_path)
+    old = _stamps(conn)
+    assert set(old) == set(OLD_IDS) and len(set(old.values())) == 1
+    conn.rt_fp[(GEN, OLD_IDS[0])]["cut"] = "another:engine:stamp"
+    out = _seed(conn, tmp_path, f"obec:{TOWN}", recut="true")
+    assert out["calibration"]["moved"] is False
+    assert out["stamp_sweep"]["skipped"] == "same_stamp" and out["stamp_sweep"]["rows"] == 0
+
+    conn.listings[4002]["description"] = "Docela jiny text " * 30   # the calibration moves
+    out = _seed(conn, tmp_path, f"obec:{TOWN}", recut="true")
+    sweep = out["stamp_sweep"]
+    assert sweep["mode"] == "dry" and sweep["rows"] == len(OLD_IDS) - 1
+    assert sweep["other_stamps"] == 1
+    assert sweep["unmoved"] + sum(sweep["moved"].values()) == sweep["rows"]
+    assert sweep["stamped"] == 0 and sweep["unmoved"] > 0
+    assert _stamps(conn) == {**old, OLD_IDS[0]: "another:engine:stamp"}, "dry writes no stamp"
+
+    # The rows still carry the stamp of the calibration BEFORE the dry seed, which the next
+    # seed does not replace: it finds none of them, and they stay for the lane.
+    conn.listings[4003]["description"] = "Zcela jiny text " * 30
+    out = _seed(conn, tmp_path, f"obec:{TOWN}", recut="true", stamp_sweep="on")
+    assert out["stamp_sweep"]["rows"] == 0 and out["stamp_sweep"]["stamped"] == 0
+    assert out["stamp_sweep"]["other_stamps"] == len(OLD_IDS)
+
+    conn = _built_town(tmp_path)
+    old = _stamps(conn)
+    conn.rt_fp[(GEN, OLD_IDS[0])]["cut"] = "another:engine:stamp"
+    conn.listings[4003]["description"] = "Zcela jiny text " * 30   # the calibration moves
+    out = _seed(conn, tmp_path, f"obec:{TOWN}", recut="true", stamp_sweep="on")
+    sweep = out["stamp_sweep"]
+    assert out["calibration"]["moved"] is True and sweep["mode"] == "on"
+    assert sweep["stamped"] == sweep["unmoved"] > 0
+    now = _stamps(conn)
+    (new,) = set(now.values()) - set(old.values()) - {"another:engine:stamp"}
+    assert new.endswith(":" + conn.calibration[GEN]["digest"])
+    assert sum(1 for cut in now.values() if cut == new) == sweep["stamped"]
+    assert now[OLD_IDS[0]] == "another:engine:stamp"
+    stale = [i for i in OLD_IDS[1:] if now[i] != new]
+    assert len(stale) == sum(sweep["moved"].values())
+    assert SqlStore(conn, GEN, calibration_digest="x").uncut(OLD_IDS[1:], new) == set(stale)
+
+    conn.listings[4004]["description"] = "Uplne jiny popis " * 30
+    out = _seed(conn, tmp_path, f"obec:{TOWN}", recut="true", stamp_sweep="off")
+    assert out["stamp_sweep"] == {"mode": "off"} and _stamps(conn) == now
+    with pytest.raises(SystemExit, match="stamp_sweep= takes one of on, dry, off"):
+        _seed(conn, tmp_path, f"obec:{TOWN}", recut="true", stamp_sweep="yes")
+    for refused in ({"recut": "true", "rescore": "true"}, {"fresh": "true"}):
+        with pytest.raises(SystemExit, match="stamp_sweep=on stamps the rows a WIDENING"):
+            _seed(conn, tmp_path, f"obec:{TOWN}", stamp_sweep="on", **refused)
+    assert _stamps(conn) == now
+
+
+def _three_classes(tmp_path: Path) -> tuple[FakePg, dict[int, str]]:
+    """A built town whose widening meets one row of each class: the replaced calibration holds
+    a pHash key of 4001 as exploded and the new one will not (a flip), 4003's price left the
+    decile its broker key posted, and an advert of the new block carries a photograph of 4002,
+    so that hash's population moves."""
+    from autodedup.calibration_cut import decode_payload, encode_payload
+
+    conn = _built_town(tmp_path)
+    row = conn.calibration[GEN]
+    replaced = decode_payload(bytes(row["payload_zlib"]))
+    token = sorted(key[2] for key in conn.fp_key
+                   if key[0] == GEN and key[1] == "phash" and key[3] == 4001)[0]
+    holders = {key[3] for key in conn.fp_key if key[1] == "phash" and key[2] == token}
+    replaced.exploded["phash"] = [token]
+    replaced._digest = None
+    was = row["digest"]
+    row.update(digest=replaced.digest(), payload_zlib=encode_payload(replaced))
+    for (gen, _listing_id), stored in conn.rt_fp.items():
+        if gen == GEN:
+            stored["cut"] = stored["cut"].rsplit(":", 1)[0] + ":" + row["digest"]
+    assert was != row["digest"]
+    conn.listings[4003]["price_czk"] = 9_900_000
+    shared = next(int(image["phash"]) for image in conn.image_rows
+                  if image["listing_id"] == 4002 and int(image["phash"]) != 111000)
+    conn.image_rows.append({"image_id": 599_999, "listing_id": NEW_IDS[0], "sequence": 90,
+                            "storage_path": "img/599999.jpg", "phash": shared})
+    expected = {i: "exploded" for i in holders}
+    expected.setdefault(4003, "decile")
+    for image in conn.image_rows:
+        if int(image["phash"]) == shared and image["listing_id"] in OLD_IDS:
+            expected.setdefault(int(image["listing_id"]), "photo_population")
+    assert sorted(set(expected.values())) == ["decile", "exploded", "photo_population"]
+    return conn, expected
+
+
+def test_a_flipped_key_a_moved_decile_and_a_moved_photo_population_each_stay_stale(
+        tmp_path: Path) -> None:
+    """E1013, the three classes through a real widening: a key exploded under the replaced
+    calibration and not the new one, a broker decile the price no longer has, a hash whose
+    population the cut moves. `dry` counts each and stamps nothing; `on` stamps every other
+    row, and the three stay under the old stamp, where the lane's release reads them as uncut
+    (`SqlStore.uncut`)."""
+    conn, expected = _three_classes(tmp_path / "dry")
+    old = _stamps(conn)
+    sweep = _seed(conn, tmp_path / "dry", f"obec:{TOWN} obec:{OTHER_TOWN}")["stamp_sweep"]
+    counted = {name: sum(1 for why in expected.values() if why == name)
+               for name in ("exploded", "decile", "photo_population")}
+    # 4003's new price also shifts the cuts, so a neighbour's decile may move with it.
+    assert sweep["mode"] == "dry" and sweep["moved"]["decile"] >= counted["decile"], sweep
+    assert {name: sweep["moved"][name] for name in ("exploded", "photo_population")} == {
+        name: counted[name] for name in ("exploded", "photo_population")}, sweep
+    assert sweep["flipped_keys"] == {"phash": 1} and sweep["moved_hashes"] >= 1
+    assert sweep["unmoved"] == len(OLD_IDS) - sum(sweep["moved"].values()) > 0
+    assert sweep["stamped"] == 0 and _stamps(conn) == old
+    dry = sweep
+
+    conn, expected = _three_classes(tmp_path / "on")
+    old = _stamps(conn)
+    out = _seed(conn, tmp_path / "on", f"obec:{TOWN} obec:{OTHER_TOWN}", stamp_sweep="on")
+    sweep = out["stamp_sweep"]
+    assert sweep["moved"] == dry["moved"] and sweep["stamped"] == dry["unmoved"]
+    assert out["storage_build"]["restamp_rows"] == len(OLD_IDS)
+    now = _stamps(conn)
+    (new,) = set(now.values()) - set(old.values())
+    stale = {i for i in OLD_IDS if now[i] != new}
+    assert stale >= set(expected) and len(stale) == sum(sweep["moved"].values())
+    assert all(now[i] == old[i] for i in stale)
+    assert SqlStore(conn, GEN, calibration_digest="x").uncut(list(OLD_IDS), new) == stale
+    # The invariant a stamp claims: read from its facts under the new cut, a stamped row has
+    # the fingerprint digest and the decision digest its row stores. The advert whose photo
+    # population moved does not (both digests hash every image's population).
+    from autodedup.fingerprint import build_fingerprint
+    from autodedup.incremental import decision_digest, fp_digest
+    from autodedup.settings import Settings
+
+    settings = Settings()
+    fresh = {}
+    for listing_id, (listing, images) in incremental_lane.SqlFacts(conn).facts(OLD_IDS).items():
+        fingerprint = build_fingerprint(listing, images, settings)
+        fresh[listing_id] = (fp_digest(fingerprint, images),
+                             decision_digest(listing, images, settings))
+    stored = {i: (conn.rt_fp[(GEN, i)]["fp_digest"], conn.rt_fp[(GEN, i)]["dd"])
+              for i in OLD_IDS}
+    assert {i for i in OLD_IDS if i not in stale} and all(
+        fresh[i] == stored[i] for i in OLD_IDS if i not in stale)
+    moved_photo = next(i for i, why in expected.items() if why == "photo_population")
+    assert fresh[moved_photo][0] != stored[moved_photo][0]
+    assert fresh[moved_photo][1] != stored[moved_photo][1]
+
+
+def test_the_three_classes_built_to_their_end_match_an_unswept_build(tmp_path: Path) -> None:
+    """E1013: the widening that meets a flipped key, a moved decile and a moved photo population,
+    built to its end with the sweep and without: the same keys, pairs, clusters, cells and
+    ledger, the same stored digests, and strictly fewer old rows left for the release to
+    recompute with it."""
+    ends: dict[str, dict[str, Any]] = {}
+    dirty: dict[str, int] = {}
+    for mode in ("on", "off"):
+        conn, expected = _three_classes(tmp_path / mode)
+        out = _seed(conn, tmp_path / mode, f"obec:{TOWN} obec:{OTHER_TOWN}", stamp_sweep=mode)
+        if mode == "on":
+            assert 0 < out["stamp_sweep"]["stamped"] <= len(OLD_IDS) - len(expected)
+        # What the lane's release would recompute of the old rows, were each a neighbour. This
+        # world's build claims every old advert itself (its evidence feed), so its `dirty`
+        # cannot tell the arms apart; the replay's does (E1013, Evidence).
+        new = next(cut for cut in _stamps(conn).values()
+                   if cut.endswith(":" + conn.calibration[GEN]["digest"])) if mode == "on" \
+            else "none"
+        dirty[mode] = len(SqlStore(conn, GEN, calibration_digest="x").uncut(list(OLD_IDS), new))
+        _build(conn)
+        state = _kept(conn)
+        state["rt_fp"] = {key: {name: value for name, value in row.items()
+                                if name not in ("updated_at", "cut")}
+                          for key, row in state["rt_fp"].items()}
+        ends[mode] = state
+    for name in _KEPT:
+        assert ends["on"][name] == ends["off"][name], name
+    assert 0 < dirty["on"] < dirty["off"] == len(OLD_IDS), dirty
+
+
+def test_a_slice_of_hashes_that_fails_is_read_again_as_two_halves(
+        tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """E1013: the image read is sliced like the facts read, and one slow slice does not throw
+    the cut away: it is read once more as two halves; a half that fails too fails the plan."""
+    conn, expected = _three_classes(tmp_path / "once")
+    real = incremental_lane._rows
+    asked: list[int] = []
+
+    def first_whole_slice_fails(conn_: Any, sql: str, params: Any = None) -> Any:
+        if sql == S.RT_STAMP_HASHES_SQL:
+            asked.append(len(params["ids"]))
+            if len(asked) == 1:
+                raise RuntimeError("canceling statement due to statement timeout")
+        return real(conn_, sql, params)
+
+    monkeypatch.setattr(incremental_lane, "_rows", first_whole_slice_fails)
+    sweep = _seed(conn, tmp_path / "once", f"obec:{TOWN} obec:{OTHER_TOWN}")["stamp_sweep"]
+    assert "error" not in sweep and sweep["moved"]["photo_population"] >= 1
+    assert len(asked) == 3 and asked[1] + asked[2] == asked[0]
+
+    conn, expected = _three_classes(tmp_path / "twice")
+
+    def every_slice_fails(conn_: Any, sql: str, params: Any = None) -> Any:
+        if sql == S.RT_STAMP_HASHES_SQL:
+            raise RuntimeError("canceling statement due to statement timeout")
+        return real(conn_, sql, params)
+
+    monkeypatch.setattr(incremental_lane, "_rows", every_slice_fails)
+    with pytest.raises(SystemExit, match="stamp_sweep=on: the plan failed"):
+        _seed(conn, tmp_path / "twice", f"obec:{TOWN} obec:{OTHER_TOWN}", stamp_sweep="on")
+
+
+def test_a_failed_plan_is_a_line_under_dry_and_a_refusal_under_on(
+        tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """E1013: the sweep is a saving, never a condition of the seed. A plan that fails is
+    reported by a `dry` seed, which widens as it would have; an `on` seed refuses before its
+    transaction, with nothing written. A replaced calibration nothing can read skips the sweep
+    under either mode and the seed widens."""
+    def broken(*_args: Any, **_kwargs: Any) -> Any:
+        raise RuntimeError("canceling statement due to statement timeout")
+
+    monkeypatch.setattr(incremental_lane, "plan_stamp_sweep", broken)
+    conn = _built_town(tmp_path / "dry")
+    old = _stamps(conn)
+    out = _seed(conn, tmp_path / "dry", f"obec:{TOWN} obec:{OTHER_TOWN}")
+    assert out["calibration"]["moved"] is True and _stamps(conn) == old
+    assert out["stamp_sweep"] == {"mode": "dry", "error": "RuntimeError: canceling statement "
+                                  "due to statement timeout"}
+    assert "restamp_rows" not in out["storage_build"]
+
+    conn = _built_town(tmp_path / "on")
+    old, digest = _stamps(conn), conn.calibration[GEN]["digest"]
+    with pytest.raises(SystemExit, match="stamp_sweep=on: the plan failed"):
+        _seed(conn, tmp_path / "on", f"obec:{TOWN} obec:{OTHER_TOWN}", stamp_sweep="on")
+    assert _stamps(conn) == old and conn.calibration[GEN]["digest"] == digest
+    monkeypatch.undo()
+
+    def unreadable(*_args: Any, **_kwargs: Any) -> Any:
+        raise SystemExit("the calibration decodes to another digest")
+
+    for mode in ("dry", "on"):
+        conn = _built_town(tmp_path / f"unreadable-{mode}")
+        old = _stamps(conn)
+        monkeypatch.setattr(incremental_lane, "read_calibration", unreadable)
+        out = _seed(conn, tmp_path / f"unreadable-{mode}", f"obec:{TOWN} obec:{OTHER_TOWN}",
+                    stamp_sweep=mode)
+        monkeypatch.undo()
+        assert out["calibration"]["moved"] is True and _stamps(conn) == old
+        assert out["stamp_sweep"] == {
+            "mode": mode, "skipped": "old calibration unreadable, sweep skipped",
+            "error": "SystemExit: the calibration decodes to another digest"}
+
+
+def test_a_lease_lost_under_the_widening_rolls_the_stamps_back(
+        tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """E1013: the stamps are written in the seed's one transaction, after the cut and before
+    the lease's fence, so a widening that does not commit leaves every stamp as it was."""
+    conn = _built_town(tmp_path)
+    old = _stamps(conn)
+    original = incremental_lane.write_stamp_sweep
+    wrote: list[int] = []
+
+    def stamp_then_lose_the_lease(conn_: Any, *args: Any, **kwargs: Any) -> int:
+        wrote.append(original(conn_, *args, **kwargs))
+        holder = conn_.lease[LANE_NAME]["holder"]
+        conn_.other_session().cursor().execute(job_lease._END_LANE_SQL,
+                                               {"job": LANE_NAME, "holder": holder})
+        return wrote[-1]
+
+    monkeypatch.setattr(incremental_lane, "write_stamp_sweep", stamp_then_lose_the_lease)
+    with pytest.raises(rt_lease.LeaseLost):
+        _seed(conn, tmp_path, f"obec:{TOWN} obec:{OTHER_TOWN}", stamp_sweep="on")
+    assert wrote and wrote[0] > 0 and _stamps(conn) == old
+
+
+def test_a_swept_widening_ends_where_an_unswept_one_does(tmp_path: Path) -> None:
+    """E1013: the sweep decides nothing. The same widening with the stamps swept and without,
+    each built to its end: the same keys, pairs, clusters, cells and ledger, and every row
+    under the new stamp; the swept one recomputed fewer neighbours on the way."""
+    ends: dict[str, dict[str, Any]] = {}
+    dirty: dict[str, int] = {}
+    for mode in ("on", "off"):
+        conn = _built_town(tmp_path / mode)
+        out = _seed(conn, tmp_path / mode, f"obec:{TOWN} obec:{OTHER_TOWN}", stamp_sweep=mode)
+        assert out["calibration"]["moved"] is True
+        passes = _build(conn)
+        dirty[mode] = sum(int(done["counts"]["dirty"]) for done in passes if done.get("counts"))
+        state = _kept(conn)
+        state["rt_fp"] = {key: {name: value for name, value in row.items()
+                                if name not in ("updated_at", "cut")}
+                          for key, row in state["rt_fp"].items()}
+        ends[mode] = state
+        assert out["stamp_sweep"].get("stamped", 0) == (len(OLD_IDS) if mode == "on" else 0)
+    for name in _KEPT:
+        assert ends["on"][name] == ends["off"][name], name
+    assert dirty["on"] <= dirty["off"]
