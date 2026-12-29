@@ -437,7 +437,8 @@ BOOTSTRAP_MIN_CLAIM: int = 1
 # listings per second of pass wall time, reconcile included) into
 # `rt_pass_rate_per_s:<generation>`, and the next pass claims at most `budget x rate`. The
 # budget is half the deadline (a build's three quarters, E951), so a pass may run twice (a
-# build's 4/3) as slow as its measured rate before the deadline stops it. The default rate is
+# build's 1.9 times, 1,500 s over 787.5 s, E1012) as slow as its measured rate before the
+# deadline stops it. The default rate is
 # the one measurement taken before any was recorded — a conservative start the second pass
 # corrects. The row is halved BEFORE every pass, put back as soon as the pass commits and then
 # overwritten by its measurement (E941), so a pass the system kills mid-way has already halved
@@ -486,8 +487,8 @@ RAMP_HOLD_COMMITS: int = 8
 # old at deploy, and at 24 h this tier would have taken every slot from the next morning on.
 ENTRANT_MAX_WAIT_S: float = 72 * 3600.0
 # E951: a build's pass budget as a share of the deadline: a build's pass need not finish fast
-# for latency, and its fixed cost is spread over more adverts. The margin is 4/3, not 2, so most
-# deadline hits a build meets come from here: each rolls back, halves the rate, costs ~18 min
+# for latency, and its fixed cost is spread over more adverts. The margin was 4/3, not 2 (1.9 since
+# E1012 gave a build pass 1,500 s), so most deadline hits a build met came from here: each rolls back, halves the rate, costs ~18 min
 # and holds the rate there for `RAMP_HOLD_COMMITS` commits (E1004).
 BOOTSTRAP_BUDGET_FRACTION: float = 0.75
 # E1012: a BUILD pass's own deadline. A widening re-cuts the calibration, so the stamp moves
@@ -496,7 +497,8 @@ BOOTSTRAP_BUDGET_FRACTION: float = 0.75
 # claims of 50 and about 19, both cut at 1,050 s with nothing kept. The budget still sizes the
 # claim from PASS_DEADLINE_S; the 450 s more are room to commit, and a commit returns stamps.
 # Deadline, one statement and the rollback stay under the worker's 1,800 s lane timeout and the
-# lease; the jobs check's 1,200 s in-flight Watch shows on such a pass. Ends with the build.
+# lease; the jobs check's lane cell reads in flight (1,200 s) or late on such a pass: no
+# reason to restart the worker. Ends with the build.
 BUILD_DEADLINE_S: float = 1500.0
 # --- the claim cap (E948) --------------------------------------------------------------------
 #
@@ -652,7 +654,8 @@ FACT_CHUNK: int = 500
 LEDGER_CHUNK: int = 20_000
 STATEMENT_TIMEOUT_MS: int = 120_000
 LOCK_TIMEOUT_MS: int = 5_000
-# Above the pass's own deadline (PASS_DEADLINE_S) and under the lease (LEASE_TTL_S): the scoring
+# Above the steady deadline (PASS_DEADLINE_S) and under the lease (LEASE_TTL_S); a build's
+# deadline (E1012) is above it, and what it bounds there is one DB-silent stretch: the scoring
 # loop is DB-silent by design (no statement between the endpoint reads and `upsert_pairs`) and
 # the deadline already bounds it, so an idle guard tighter than the deadline bites a HEALTHY
 # pass — at 300 s it terminated every bootstrap pass past the seventh on the worker (2026-10-02).
