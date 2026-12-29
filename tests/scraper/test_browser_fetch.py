@@ -14,6 +14,7 @@ from concurrent.futures import ThreadPoolExecutor
 
 import pytest
 
+from scraper import browser_fetch
 from scraper.browser_fetch import (
     BrowserFetcher,
     BrowserResponse,
@@ -226,6 +227,43 @@ def test_close_from_a_foreign_thread_is_clean_and_final() -> None:
         fetcher.fetch("https://www.ceskereality.cz/prodej/byty/")
 
 
+def test_a_close_that_never_returns_gives_up_at_its_limit_and_never_raises(monkeypatch, caplog) -> None:
+    """#2800: a walk closes its browser BEFORE it finalizes its scrape_runs row, with a SIGKILL 90 s behind the
+    stop. The owner thread stays the only one that touches the browser: close() stops waiting, nothing more."""
+    monkeypatch.setattr(browser_fetch, "CLOSE_TIMEOUT_S", 0.05)
+    release, touched = threading.Event(), set()
+    fetcher = BrowserFetcher(page=_FakePage(200, [REAL_HTML]), proxy_url=None)
+
+    def stuck() -> None:
+        touched.add(threading.get_ident())
+        release.wait(5)
+
+    monkeypatch.setattr(fetcher, "_close_on_owner", stuck)
+    began = time.monotonic()
+    with caplog.at_level("WARNING", logger="scraper.browser_fetch"):
+        fetcher.close()
+    try:
+        assert time.monotonic() - began < 2
+        assert "BROWSER teardown gave up after" in caplog.text
+        assert touched and threading.get_ident() not in touched
+        with pytest.raises(BrowserTransportError):
+            fetcher.fetch("https://www.ceskereality.cz/prodej/byty/")
+        fetcher.close()  # still idempotent
+    finally:
+        release.set()
+
+
+def test_the_owner_thread_is_a_daemon_so_a_stuck_close_cannot_hold_the_process() -> None:
+    """An executor's worker is joined at interpreter exit; a daemon thread is not."""
+    fetcher = BrowserFetcher(page=_FakePage(200, [REAL_HTML]), proxy_url=None)
+    seen: list[threading.Thread] = []
+    fetcher._on_owner(lambda: seen.append(threading.current_thread()))
+    fetcher.close()
+    assert seen[0].daemon and seen[0].name == "browser-fetch"
+    seen[0].join(2)
+    assert not seen[0].is_alive(), "a clean close ends the owner thread"
+
+
 def test_close_without_a_launched_browser_is_safe() -> None:
     BrowserFetcher(page=_FakePage(200, [REAL_HTML]), proxy_url=None).close()
     BrowserFetcher(proxy_url=None).close()
@@ -325,7 +363,6 @@ def test_closing_a_launched_browser_reaps_its_orphans_and_says_what_is_held(
     monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture,
 ) -> None:
     """#2565: the reap runs on every close and rotation of a browser that was launched."""
-    from scraper import browser_fetch
 
     class _Playwright:
         stopped = 0
