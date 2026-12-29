@@ -221,7 +221,7 @@ of a sibling on its resource seen since its clock started. The worst condition w
 - **Which walks run here:** every walk whose Portal class's `walk_timeout_s` is at most `jobs.RUNNER_WALK_TIMEOUT_S`
   (180 min since #2031: `walk_web` 15 min, `walk_maxima` and `walk_bezrealitky` 30 min, `walk_remax` 60 min,
   `walk_bazos` 130 min and `walk_realitymix` 180 min, each every 6 h, `walk_mmreality` 60 min and `walk_ceskereality`
-  180 min every 12 h (proxied; operator decision 2026-11-27), and `walk_sreality` 50 min, hourly (R24); 1,536 MB,
+  180 min every 12 h (proxied; operator decision 2026-11-27), and `walk_sreality` 50 min, hourly (R24); 2,048 MB,
   1 CPU, since #2031 for every walk). idnes (240 min) waits on its workflow (`github-actions-until-moved`). A batch
   raises the cutoff and deletes the workflows it takes over, and names no portal (rule 21); the registry census
   `test_a_walks_host_is_the_cutoffs` refuses a per-portal host value (one would need a ruling).
