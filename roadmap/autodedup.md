@@ -93,7 +93,7 @@ data. The legacy engine's history is [`dedup-track.md`](dedup-track.md) — neve
   the 10-16 calibration). Owed, scheduled right after that sitting is verified: the DROP of
   `payload` / `artifact_url` (destructive: the operator's OK + a backup; the old reader then
   fails loudly). Still binding at the nation's size: `MAX_SCHEMA_MB` 20,000 since 2026-12-19
-  (the store reads 15,490 MB at 611k ads; 14,000 on 10-30, 16,000 on 11-23), the cut's memory bound 699,050 ads at 12 kB (E962); the worker's calibration is
+  (the store reads 15,490 MB at 611k ads; 14,000 on 10-30, 16,000 on 11-23), the cut's memory bound 1,363,797 ads at 6 kB (E1011, #2803; 699,050 at E962's 12 kB); the worker's calibration is
   ~2.9 GB through every pass (resident ~1.6 + `context_for`'s copy ~1.2) and ~4.5–5 GB at a
   digest change — under its 22.9 GB (one row a block of `block_token_df` would let the read
   parse a block at a time; not built).

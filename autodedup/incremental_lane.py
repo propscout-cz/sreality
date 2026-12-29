@@ -623,7 +623,15 @@ SNAPSHOT_BYTES_PER_ROW: int = 300
 # 699,050 adverts on a public runner (E940's whole cut: 56 kB, ~149,800; MAX_SCHEMA_MB
 # bound first above ~660k while it was 14,000; at 20,000 the memory bound is the first). The
 # 323,128 of the re-seed: ~3.7 GiB.
-CUT_PEAK_BYTES_PER_LISTING: int = 12 * 1024
+#
+# 6 kB since #2803 (2026-12-29), measured, not reasoned: the widening that added kraj 51 (run
+# 52491932354) cut 666,744 adverts and its whole process peaked at 2,991.9 MiB (`peak_rss_mb`
+# in rt_seed.json), 4.7 kB an advert, where 12 kB projected 7,813 MiB of that runner's 7,991
+# and stood 178 MiB from refusing a cut that used 38 % of it. 6 kB is the measured cost plus a
+# quarter. It is ONE measurement, and a village-heavy scope costs more an advert (above), so
+# each seed's `peak_rss_mb` is read against its `cut_peak_mb` before the next widening. The
+# bound is now 7,991 MiB / 6 kB = 1,363,797 adverts on that runner (the country: ~1.27 M).
+CUT_PEAK_BYTES_PER_LISTING: int = 6 * 1024
 SEED_MEMORY_MB: float = memory_ceiling_mb() / 2
 # How many `phash_pop` rows one `executemany` carries. The trial cohort's 41,791 hashes are
 # 9 chunks; the number is the score lane's, for the same reason (bound-parameter size).
