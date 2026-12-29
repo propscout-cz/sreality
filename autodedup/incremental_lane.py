@@ -250,7 +250,7 @@ LANE_NAME: str = rt_lease.NAME
 # the engine now bounds itself: `run_pass` checks it between steps, a pass past it rolls back
 # (E75: nothing written, no cursor moved) and records its rate HALVED, so the next claim is
 # half the size. Sized so the deadline plus one statement at `statement_timeout` stays under
-# the worker's 1,200 s stall warning.
+# the worker's 1,200 s stall warning. A build pass has BUILD_DEADLINE_S (E1012).
 PASS_DEADLINE_S: float = 1050.0
 # The lease outlives the longest pass by construction: the deadline, one statement past it and
 # the reconcile's last group. A calibration re-cut (A10) is a tick of its own under the same
@@ -490,6 +490,14 @@ ENTRANT_MAX_WAIT_S: float = 72 * 3600.0
 # deadline hits a build meets come from here: each rolls back, halves the rate, costs ~18 min
 # and holds the rate there for `RAMP_HOLD_COMMITS` commits (E1004).
 BOOTSTRAP_BUDGET_FRACTION: float = 0.75
+# E1012: a BUILD pass's own deadline. A widening re-cuts the calibration, so the stamp moves
+# under every stored row, and an entrant's whole key neighbourhood is recomputed whatever the
+# claim (E1002 releases only a row of the current stamp): 2026-12-29, 53,641 and 39,995 rows for
+# claims of 50 and about 19, both cut at 1,050 s with nothing kept. The budget still sizes the
+# claim from PASS_DEADLINE_S; the 450 s more are room to commit, and a commit returns stamps.
+# Deadline, one statement and the rollback stay under the worker's 1,800 s lane timeout and the
+# lease; the jobs check's 1,200 s in-flight Watch shows on such a pass. Ends with the build.
+BUILD_DEADLINE_S: float = 1500.0
 # --- the claim cap (E948) --------------------------------------------------------------------
 #
 # The rate bounds a pass's TIME, never its MEMORY, and the neighbourhood a pass re-reads grows
@@ -3899,6 +3907,7 @@ def run_incremental(conn_factory: Callable[[], Any], *,
     A raised pass also lets go of the raise it noted (`original`) before it leaves: the raise's
     traceback holds this frame, so keeping it made a cycle, and every local of the pass stayed
     alive after the lane loop dropped the raise, until the next full collection."""
+    default_deadline = deadline_s is None
     deadline_s = float(PASS_DEADLINE_S if deadline_s is None else deadline_s)
     started = time.perf_counter()
     deadline = started + deadline_s
@@ -3940,6 +3949,9 @@ def run_incremental(conn_factory: Callable[[], Any], *,
         except ScopeError as exc:
             raise SystemExit(f"{SCOPE_SETTING}: {exc}") from exc
         bootstrap = setting_flag(control.get(bootstrap_setting_key(generation)))
+        if bootstrap and default_deadline:
+            deadline_s = BUILD_DEADLINE_S
+            deadline = started + deadline_s
         rate_per_s = max(1e-6, _number(control.get(pass_rate_key(generation)),
                                        PASS_RATE_PER_S))
         try:

@@ -2058,10 +2058,14 @@ def test_only_a_deadline_writes_the_hold_and_only_a_commit_counts_it_down(
 
 def test_a_build_s_budget_is_three_quarters_of_the_deadline(tmp_path) -> None:
     """A build's pass need not finish fast for latency, and its fixed cost is spread over more
-    adverts; the deadline, the lease and the lane's timeout stay as they are."""
+    adverts. E1012: its deadline is longer and its budget is not, so the claim is sized as
+    before; the deadline, a statement and the rollback stay under the lane's timeout and the
+    lease, and a caller's own deadline stands."""
     from autodedup.incremental import bootstrap_key
-    from autodedup.incremental_lane import (BOOTSTRAP_BUDGET_FRACTION, PASS_BUDGET_S,
-                                            PASS_DEADLINE_S, run_incremental)
+    from autodedup.incremental_lane import (BOOTSTRAP_BUDGET_FRACTION, BUILD_DEADLINE_S,
+                                            LEASE_TTL_S, PASS_BUDGET_S, PASS_DEADLINE_S,
+                                            STATEMENT_TIMEOUT_MS, run_incremental)
+    from scraper.realtime_worker import LANE_PASS_TIMEOUT_SECONDS
     from tests.autodedup import lane_world
 
     assert BOOTSTRAP_BUDGET_FRACTION * PASS_DEADLINE_S == BUILD_BUDGET_S
@@ -2071,12 +2075,16 @@ def test_a_build_s_budget_is_three_quarters_of_the_deadline(tmp_path) -> None:
     building = run_incremental(lambda: conn)
     assert building["bootstrap"]["active"] is True
     assert building["claim_bound"]["pass_budget_s"] == BUILD_BUDGET_S
-    assert building["deadline_s"] == PASS_DEADLINE_S
+    assert building["deadline_s"] == BUILD_DEADLINE_S == 1500.0
+    assert (BUILD_DEADLINE_S + STATEMENT_TIMEOUT_MS / 1000.0 + 120.0
+            <= LANE_PASS_TIMEOUT_SECONDS < LEASE_TTL_S)
+    assert run_incremental(lambda: conn, deadline_s=900.0)["deadline_s"] == 900.0
 
     conn.settings[bootstrap_key()] = False
     built = run_incremental(lambda: conn)
     assert built["bootstrap"]["active"] is False
     assert built["claim_bound"]["pass_budget_s"] == PASS_BUDGET_S
+    assert built["deadline_s"] == PASS_DEADLINE_S
 
 
 # ------------------- E952/E943: one pair budget, build and live; the pass reports its attempts

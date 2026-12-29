@@ -811,6 +811,7 @@ def test_a_pass_past_its_own_deadline_rolls_back_and_halves_its_rate(
     cursors = {k: dict(v) for k, v in world.cursors.items()}
     rolled_back = world.rolled_back
     monkeypatch.setattr(incremental_lane, "PASS_DEADLINE_S", -1.0)
+    monkeypatch.setattr(incremental_lane, "BUILD_DEADLINE_S", -1.0)
     _worker_on(monkeypatch, world)
 
     last = rw._autodedup_sync()
