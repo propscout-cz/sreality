@@ -40,11 +40,7 @@ vi.mock('@/lib/queries', async (importOriginal) => ({
 
 const row: WatchdogDispatch = {
   id: 'd1',
-  source_kind: 'collection_monitor',
-  subscription_id: null,
-  subscription_name: null,
-  collection_id: 7,
-  collection_name: 'Vinohrady investice',
+  triggers: [{ kind: 'collection_monitor', id: '7', name: 'Vinohrady investice' }],
   property_id: 999,
   listing_id: 501,
   change_kind: 'price_drop',
@@ -77,12 +73,10 @@ const row: WatchdogDispatch = {
 const share: WatchdogDispatch = {
   ...row,
   id: 'd2',
-  source_kind: 'share',
+  triggers: [],
   change_kind: 'shared_collection',
   share_kind: 'collection',
   share_ref: '42',
-  collection_id: 42,
-  collection_name: 'Vinohrady',
   property_id: null,
   listing_id: null,
   display_label: null,

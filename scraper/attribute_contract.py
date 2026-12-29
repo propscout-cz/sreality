@@ -133,7 +133,9 @@ CONTRACT: dict[str, dict[str, Cell]] = {
     "sreality": {
         "category_main": _cell("structured", "category_main_cb"),
         "category_type": _cell("structured", "category_type_cb"),
-        "price_czk": _cell("structured", "price_summary_czk", "price_czk"),
+        "price_czk": _cell("structured", "price_summary_czk", "price_czk",
+                           note="a EUR ad (price_currency_cb.value 3) reads price_summary, then "
+                                "price, at the fixed rate instead (scraper.sreality_price)"),
         "price_unit": _cell("structured", "price_summary_unit_cb", "price_unit_cb"),
         "area_m2": _cell("structured", "usable_area", "estate_area"),
         "area_basis": _cell("derived", note="stamped by scraper.area from the two measures"),
@@ -633,10 +635,11 @@ IGNORED: dict[str, dict[str, str]] = {
         "since": "no column", "sale_date": "no column", "ready_date": "no column",
         "rus": "no column", "rus_reply": "no column", "state_cb": "no column",
         "price": "price_czk", "price_summary": "price_czk",
-        # NOT "CZK only": 134 of the newest 8,000 active rows quote EUR. Unlike
-        # bezrealitky, `price` is already the CZK amount (those rows' median rent is 8x
-        # the CZK cohort's, not 1/25th), so there is nothing to refuse here.
-        "price_currency_cb": "the advert's quoted currency; `price` is CZK regardless",
+        # NOT "CZK only": about 1,500 active rows quote EUR, and for those `price` is the
+        # EUR amount (`price_czk` is sreality's conversion at the day's rate). EUR converts
+        # at the fixed rate (scraper.sreality_price, #2792); any other currency keeps
+        # sreality's own CZK figure.
+        "price_currency_cb": "the advert's quoted currency; `price` is stated in it",
         "price_czk_m2": "computed per-m², not stored",
         "price_note": "no column", "price_summary_old": "no column",
         "price_summary_old_czk": "no column",

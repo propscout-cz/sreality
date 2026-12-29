@@ -56,6 +56,9 @@ select to_regclass('autodedup.fp_key')         is not null
                 where attrelid = to_regclass('autodedup.rt_fp')
                   and attname = 'ref_codes' and not attisdropped)
    and exists (select 1 from pg_attribute
+                where attrelid = to_regclass('autodedup.rt_fp')
+                  and attname = 'cut' and not attisdropped)
+   and exists (select 1 from pg_attribute
                 where attrelid = to_regclass('autodedup.rt_calibration')
                   and attname = 'payload_zlib' and not attisdropped) as present
 """
@@ -1019,6 +1022,65 @@ on conflict (generation, listing_id) do update set
 # whose digest moved without its fingerprint, or a row written before migration 604), so a
 # later pass keys the reject ledger on it without reading the listing again. Nothing else on
 # the row moves: it is not a refresh.
+# E1002: the calibration digest a listing's retrieval was computed under. A row that already
+# carries it is not written: in a store of one cut a pass stamps its arrivals and nothing else.
+# `updated_at` moves only on a refresh, so this leaves it alone, as `RT_FP_DD_SQL` does.
+RT_FP_CUT_SQL = """
+update autodedup.rt_fp f
+   set cut = %(cut)s::text
+ where f.generation = %(generation)s::text
+   and f.listing_id = any(%(ids)s::bigint[])
+   and f.cut is distinct from %(cut)s::text
+"""
+
+# E1008: the two guard columns of a row written before migration 769, for a neighbour the pass
+# just recomputed. E1002 releases only a row that has them, the rescore sweep (E991) reaches an
+# inactive advert in months, and a neighbour's facts are not in the pass's hands (E960); so they
+# are read here, off the columns a refresh reads them from (`fingerprint.build_fingerprint`:
+# `listings.source`, `listings.area_basis`).
+# NOT a `floor` row. The pass built this row's candidate list, and every prober's, under the
+# NULL guard and stamped them; a filled guard must answer the rule floor as the NULL one did or
+# those lists are stale and E1002 keeps them. The one reader of the two columns is
+# `guards.area_basis_exempt`, which fires only for a side whose basis is `floor`, so every
+# other basis answers as NULL does, on either side of a pair
+# (`test_a_filled_guard_answers_as_the_null_one_unless_floor`). A `floor` row waits for the
+# rescore sweep, whose refresh dirties its neighbourhood.
+# Not a row whose advert has a snapshot the changed feed has not passed either: its claim
+# writes the whole row. A heal with no snapshot (`area_basis` is not hashed) is read as it
+# stands today, as a refresh would read it. `block_key` and `ref_codes` stay NULL (the key says
+# which block the POSTINGS were keyed under, and the drift sweep reads it), and so does
+# `updated_at`: the rescore sweep still owes the row its re-read. Its own statement and not a
+# clause of `RT_FP_CUT_SQL`: the two write different rows.
+RT_FP_GUARD_FILL_SQL = """
+update autodedup.rt_fp f
+   set source     = l.source,
+       area_basis = l.area_basis
+  from public.listings l
+ where f.generation = %(generation)s::text
+   and f.listing_id = any(%(ids)s::bigint[])
+   and f.source is null
+   and l.id = f.listing_id
+   and l.area_basis is distinct from 'floor'
+   and not exists (
+         select 1
+           from public.listing_snapshots s
+          where s.listing_id = f.listing_id
+            and s.id > coalesce((select c.last_snapshot_id
+                                   from autodedup.scan_cursor c
+                                  where c.name = %(cursor)s::text), 0))
+returning f.listing_id
+"""
+
+# E1003: which of these listings were retrieved under another stamp: a standing advert's pass
+# recomputes them (their rows witness another engine).
+RT_FP_UNCUT_SQL = """
+select f.listing_id
+  from autodedup.rt_fp f
+ where f.generation = %(generation)s::text
+   and f.listing_id = any(%(ids)s::bigint[])
+   and f.cut is distinct from %(cut)s::text
+"""
+
 RT_FP_DD_SQL = """
 update autodedup.rt_fp f
    set dd = w.dd
@@ -1077,7 +1139,7 @@ select f.listing_id, f.category_main, f.category_type, f.area_m2, f.disposition,
        f.fp_digest, f.cell_key, f.cell_group, f.is_active,
        f.ev_images, f.ev_phash, f.ev_clip, f.ev_tags,
        extract(epoch from f.first_decided_at)::double precision as first_decided_epoch,
-       f.dd, f.source, f.area_basis, f.block_key
+       f.dd, f.source, f.area_basis, f.block_key, f.cut
   from autodedup.rt_fp f
  where f.generation = %(generation)s::text
    and f.listing_id = any(%(ids)s::bigint[])
@@ -1211,11 +1273,16 @@ _PAIR_COLUMNS = f"""p.listing_lo, p.listing_hi, p.probes, p.from_lo, p.from_hi, 
        p.zone, p.decision, p.guard_veto, p.families, p.certificate, p.evidence, p.context,
        p.fp_lo, p.fp_hi, {_SLOTS}"""
 
+# One slice (`chunk`) of the listings asked for (`ids`), so no statement grows with a pass's
+# neighbourhood (E1007). Every pair touching `ids` is in exactly one slice: by its `listing_lo`
+# when that is one of `ids`, else by its `listing_hi`.
 RT_PAIRS_TOUCHING_SQL = f"""
 select {_PAIR_COLUMNS}
   from autodedup.pairs p
  where p.generation = %(generation)s::text
-   and (p.listing_lo = any(%(ids)s::bigint[]) or p.listing_hi = any(%(ids)s::bigint[]))
+   and (p.listing_lo = any(%(chunk)s::bigint[])
+        or (p.listing_hi = any(%(chunk)s::bigint[])
+            and p.listing_lo <> all(%(ids)s::bigint[])))
 """
 
 RT_PAIRS_WITHIN_SQL = f"""
@@ -1319,6 +1386,17 @@ select l.listing_lo, l.listing_hi
  where l.dd_lo = k.dd_lo
    and l.dd_hi = k.dd_hi
    and l.decided_at >= greatest(a.updated_at, b.updated_at)
+"""
+
+# E1003: which of these pairs the ledger holds at all, whatever digests it was decided on: a
+# pair some retrieval once wanted and no row in `pairs` names. One primary-key probe a pair.
+RT_REJECT_LEDGER_HELD_SQL = """
+select l.listing_lo, l.listing_hi
+  from unnest(%(los)s::bigint[], %(his)s::bigint[]) as k(lo, hi)
+  join autodedup.rt_reject_ledger l
+    on l.generation = %(generation)s::text
+   and l.listing_lo = k.lo
+   and l.listing_hi = k.hi
 """
 
 # At most one row a pair: a re-decision overwrites it, so nothing ever prunes the table.

@@ -68,7 +68,7 @@ class _World:
 
     def alerts(self) -> dict[Any, tuple[int, Any]]:
         rows = self.conn.execute("SELECT id, property_id, duplicate_of FROM notification_dispatches "
-                                 "WHERE subscription_id = %s", (self.sub,)).fetchall()
+                                 "WHERE account_id = %s", (self.account,)).fetchall()
         return {nid: (int(pid), dup) for nid, pid, dup in rows}
 
     def merge(self, conn: Any) -> dict[str, Any]:
@@ -77,7 +77,7 @@ class _World:
 
     def cleanup(self) -> None:
         c = self.conn
-        c.execute("DELETE FROM notification_dispatches WHERE subscription_id = %s", (self.sub,))
+        c.execute("DELETE FROM notification_dispatches WHERE account_id = %s", (self.account,))
         c.execute("DELETE FROM notification_subscriptions WHERE id = %s", (self.sub,))
         c.execute("DELETE FROM property_merge_events WHERE survivor_property_id = ANY(%(p)s) "
                   "OR retired_property_id = ANY(%(p)s)", {"p": [self.s, self.r]})

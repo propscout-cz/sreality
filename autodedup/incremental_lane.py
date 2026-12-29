@@ -94,12 +94,14 @@ from autodedup.incremental import (
     Limits,
     PairRow,
     PassDeadline,
+    PassResult,
     PassStopped,
     SET_CAP,
     WorkItem,
     _in_time,
     bootstrap_key,
     engine_digest,
+    retrieval_stamp,
     key_token,
     rss_mb,
     run_pass_bounded,
@@ -160,6 +162,9 @@ from autodedup.incremental_sql import (
     RT_FRESH_SCOPE_IDS_SQL,
     RT_FRESH_SCOPE_SCAN_SQL,
     RT_ENGINE_WRITE_SQL,
+    RT_FP_CUT_SQL,
+    RT_FP_GUARD_FILL_SQL,
+    RT_FP_UNCUT_SQL,
     RT_FP_DD_SQL,
     RT_FP_READ_SQL,
     RT_FP_UPSERT_SQL,
@@ -186,6 +191,7 @@ from autodedup.incremental_sql import (
     RT_PAIRS_TOUCHING_SQL,
     RT_PAIRS_WITHIN_SQL,
     RT_REJECT_LEDGER_DELETE_SQL,
+    RT_REJECT_LEDGER_HELD_SQL,
     RT_REJECT_LEDGER_LOOKUP_SQL,
     RT_REJECT_LEDGER_SALVAGE_SQL,
     RT_REJECT_LEDGER_UPSERT_SQL,
@@ -454,6 +460,14 @@ PASS_RATE_ALPHA: float = 0.5
 # database is no slower (2 s to spare at the threshold); the margin is E71's neighbourhood
 # saturating (2026-10-10: 62/125/250 adverts in 331/395/450 s, x1.14-1.19 a doubling).
 RAMP_HEADROOM: float = 0.5
+# E1005: the pairs a pass that carries re-claims (E960) may have to decide. The re-claims ride on
+# top of the claim, so the rate does not size them, and every pair of theirs is decided again:
+# 25 of them took a pass past its deadline seven times in the night of 2026-12-21, each abort
+# 1,050 s lost, the rate halved and held (E913, E1004) for a size it did not set. The deadline
+# holds about 36,000 decisions (score ~21 ms each beside 180 to 300 s of everything else;
+# 40,383 committed at 1,050.6 s); 30,000 leaves a pass about 200 s. Over it, the pair budget
+# refuses the claim before a write (E75) and the pass runs its feeds without them.
+RECLAIM_PAIRS: int = 30_000
 # E1004: the rate a deadline cut is not tried again at once. A claim the deadline cut is claimed
 # again at half its size, and the salvage (E997) has already paid for part of what the next
 # passes owe, so their seconds say nothing about a claim of the size that was cut. For
@@ -495,9 +509,10 @@ BOOTSTRAP_BUDGET_FRACTION: float = 0.75
 # a seed or a reset writes its container's, every later one the bigger of the row's and its
 # own (an unknown limit keeps the row's), so a death in a smaller container never lets the
 # bigger one reset to a size that already died there. A pass whose limit is at least
-# `CLAIM_CAP_LIMIT_GROWTH` above it resets the cap to `max_listings` (a cap already there only
-# takes the new limit); a smaller limit resets nothing, so after a reset a move back down
-# claims the whole `max_listings` again and its deaths walk the cap down from there. Every pass
+# `CLAIM_CAP_LIMIT_GROWTH` above it resets a cap a death halved to `max_listings` (a cap already
+# there, or one a hand wrote, only takes the new limit: E1010); a smaller limit resets nothing,
+# so after a reset a move back down claims the whole `max_listings` again and its deaths walk
+# the cap down from there. Every pass
 # fits the row to its own limit and commits that before its take, so a growth a boot sees
 # proves its dead predecessor ran under the smaller limit: that boot releases the lease and
 # halves nothing, since the death was the smaller container's.
@@ -513,10 +528,11 @@ CLAIM_CAP_FLOOR: int = 25
 # halved under, to reset the cap to `max_listings`; a limit that merely jitters must not.
 CLAIM_CAP_LIMIT_GROWTH: float = 0.25
 # E948 wrote its rows without a `limit_mb` key, and halved only in the 8 GB container, whose
-# cgroup limit reads 7,629.4 MiB (8,000,000,000 bytes). A halved row without the key grows from
+# cgroup limit reads 7,629.4 MiB (8,000,000,000 bytes). A death's row without the key grows from
 # it, so the row E948 left resets in a bigger container whether or not a pass ran in the 8 GB
-# one first. E948b always writes the key, so any other row without a limit (a seed's, or one
-# halved while no limit could be read) takes the limit its next pass reads and resets nothing.
+# one first. E948b always writes the key, so any other row without a limit (a seed's, a death's
+# halved while no limit could be read, or a hand's: E1010) takes the limit its next pass reads
+# and resets nothing.
 E948_LIMIT_MB: float = 7_629.4
 # The window the retirement rail is measured over (W9e/R2). A slice-sized rail could only fire
 # while one drift slice was itself a twentieth of the store; a rolling day is independent of
@@ -620,7 +636,8 @@ HELD_CHUNK: int = 50_000
 # with the store (~3,300 listings and ~40,000 images with a ~kB CLIP vector each by the eighth
 # pass of a dense scope), so unsliced the galleries' reads were the statements that grew towards
 # STATEMENT_TIMEOUT_MS. Every cohort statement is a plain `= any(ids)` filter ordered within a
-# listing, so slices of whole listings read exactly what the whole array would.
+# listing, so slices of whole listings read exactly what the whole array would. The stored
+# pairs of that neighbourhood are read in the same slices (`SqlStore.pairs_touching`, E1007).
 FACT_CHUNK: int = 500
 # How many pairs one reject-ledger statement carries (E943): a lookup or a write of a full
 # 150k-pair pass is eight statements of ~1 MB of bound arrays each, not one that grows with it.
@@ -721,9 +738,17 @@ class SqlStore:
     claim."""
 
     def __init__(self, conn: Any, generation: str = GENERATION, *, calibration_digest: str,
-                 store_floor: float = 0.02, model_version: str | None = None) -> None:
+                 store_floor: float = 0.02, model_version: str | None = None,
+                 deadline: float | None = None,
+                 stopping: Callable[[], bool] | None = None) -> None:
         self.conn = conn
         self.generation = generation
+        # The pass's deadline and shutdown signal, read before each slice of `pairs_touching`
+        # as `SqlFacts._slices` reads them (E931, E1007).
+        self.deadline = deadline
+        self.stopping = stopping
+        # E1008: the rows whose guard columns `put_cuts` filled in this pass.
+        self.guards_filled = 0
         # WHICH SCORER TOOK THE DECISION, stamped on every row this store writes (E90a). The
         # columns existed and the lane wrote `evidence["_model"]` into them — a key nothing has
         # ever set — so all 15,923 rows of the live generation `rt` carry a NULL model_version
@@ -845,6 +870,29 @@ class SqlStore:
         self._touched.add(int(listing_id))
         self._fp[int(listing_id)] = row
 
+    def put_cuts(self, ids: Sequence[int], cut: str) -> None:
+        stale = sorted(int(i) for i in ids
+                       if (self._fp.get(int(i)) is None or self._fp[int(i)].cut != cut))
+        # E1008. The rows this pass read keep the guard it retrieved under; the next pass
+        # reads the filled row.
+        bare = sorted(int(i) for i in ids
+                      if (self._fp.get(int(i)) is None
+                          or self._fp[int(i)].guard.source is None))
+        if not stale and not bare:
+            return
+        self._barrier()
+        if stale:
+            self._run(RT_FP_CUT_SQL, {"generation": self.generation, "ids": stale, "cut": cut})
+        for listing_id in stale:
+            row = self._fp.get(listing_id)
+            if row is not None:
+                self._fp[listing_id] = replace(row, cut=cut)
+        for start in range(0, len(bare), FACT_CHUNK):
+            _in_time(self.deadline, self.stopping)
+            self.guards_filled += len(self._query(RT_FP_GUARD_FILL_SQL, {
+                "generation": self.generation, "ids": bare[start:start + FACT_CHUNK],
+                "cursor": CURSOR_CHANGED}))
+
     def put_decision_digests(self, dds: Mapping[int, str]) -> None:
         ids = sorted(int(i) for i in dds)
         if not ids:
@@ -905,6 +953,7 @@ class SqlStore:
                 float(row[14]) if row[14] is not None else None,
                 str(row[15] or ""),
                 row[18],
+                cut=row[19],
             ) for row in self._query(RT_FP_READ_SQL,
                                      {"generation": self.generation, "ids": missing})}
             for listing_id in missing:
@@ -951,11 +1000,17 @@ class SqlStore:
         wanted = sorted({int(i) for i in ids})
         if not wanted:
             return {}
+        # E1007: in slices. Whole, this was the one statement of a pass that grew with its
+        # neighbourhood: 61 s for 16,230 listings (222,139 pairs) on 2026-12-23, half of
+        # STATEMENT_TIMEOUT_MS, and cancelled three times in the loaded hour before it.
         out: dict[tuple[int, int], PairRow] = {}
-        for row in self._query(RT_PAIRS_TOUCHING_SQL,
-                               {"generation": self.generation, "ids": wanted}):
-            pair = self._pair_row(row)
-            out[(pair.lo, pair.hi)] = pair
+        for start in range(0, len(wanted), FACT_CHUNK):
+            _in_time(self.deadline, self.stopping)
+            for row in self._query(RT_PAIRS_TOUCHING_SQL, {
+                    "generation": self.generation, "ids": wanted,
+                    "chunk": wanted[start:start + FACT_CHUNK]}):
+                pair = self._pair_row(row)
+                out[(pair.lo, pair.hi)] = pair
         return out
 
     def pairs_within(self, members: Iterable[int]) -> list[PairRow]:
@@ -1071,6 +1126,21 @@ class SqlStore:
                     "generation": self.generation,
                     "los": [key[0] for key in chunk], "his": [key[1] for key in chunk],
                     "dd_los": [key[2] for key in chunk], "dd_his": [key[3] for key in chunk]}))
+        return out
+
+    def uncut(self, ids: Sequence[int], cut: str) -> set[int]:
+        self._barrier()
+        return {int(row[0]) for row in self._query(RT_FP_UNCUT_SQL, {
+            "generation": self.generation, "ids": [int(i) for i in ids], "cut": cut})}
+
+    def ledgered(self, keys: Sequence[tuple[int, int]]) -> set[tuple[int, int]]:
+        out: set[tuple[int, int]] = set()
+        for start in range(0, len(keys), LEDGER_CHUNK):
+            chunk = keys[start:start + LEDGER_CHUNK]
+            out.update((int(row[0]), int(row[1])) for row in self._query(
+                RT_REJECT_LEDGER_HELD_SQL, {
+                    "generation": self.generation,
+                    "los": [key[0] for key in chunk], "his": [key[1] for key in chunk]}))
         return out
 
     def delete_pairs(self, keys: Sequence[tuple[int, int]]) -> None:
@@ -1470,6 +1540,8 @@ class SqlWork:
     as many passes as the corpus has arrivals to reach the handful that matter. When more rows
     survive than the claim's share, the list is cut and the cursor stops at the last row taken,
     so the invariant survives the optimisation: no cursor passes a row this pass did not decide.
+    The invariant is per ADVERT: a second snapshot of an advert the changed feed already holds
+    in this claim is crossed without a slot, because the pass reads that advert once (E1009).
 
     `scope` has no default on purpose. An unscoped `SqlWork` is the whole-corpus lane the
     operator refused, and the cheapest way to keep it unwritten is to keep it unconstructible."""
@@ -1531,6 +1603,10 @@ class SqlWork:
         self.rescore_report: dict[str, Any] | None = None
         self._rescore_ended = False
         self.attempt = 0
+        # E1005: the re-claims the clock's pair budget kept off this pass (`_pass_in_the_clock`),
+        # and the seconds their refused attempt took.
+        self.reclaims_refused = 0
+        self.refused_s = 0.0
         # Set by `claim` while the phase is on: the entrant backlog it measured, and whether
         # this pass is the one that empties it (E98).
         self.bootstrap_done = False
@@ -1612,6 +1688,9 @@ class SqlWork:
         cut = False
         # The arrivals this claim's window read past its fifth, for the top-up below.
         new_left: tuple[list[Any], list[Any], int] = ([], [], 0)
+        # The changes and the delistings the windows read past their fifths, likewise (E1009).
+        changed_left: tuple[list[int], list[Any], list[int], int] = ([], [], [], 0)
+        flipped_left: tuple[list[int], list[Any], Any, int] = ([], [], None, 0)
 
         after_new = cursors[CURSOR_NEW][0]
         # The straggler sweep FIRST: a row that committed after the cursor passed its id is
@@ -1651,12 +1730,11 @@ class SqlWork:
         self.windows["changed"] = size
         if size:
             taken = min(len(ids), share)
-            cut = cut or taken < len(ids)
-            self.waiting["changed"] = len(ids) - taken
             self._pending[CURSOR_CHANGED] = (int(snapshot_ids[taken - 1])
                                              if taken < len(ids) else int(end))
             for listing_id, stamp in zip(ids[:taken], stamps[:taken]):
                 items.append(WorkItem(int(listing_id), "changed", _epoch(stamp), None))
+            changed_left = (ids[taken:], stamps[taken:], snapshot_ids[taken:], int(end))
 
         stamp_end, id_end, size, ids, stamps = _flip_window(self._query(
             RT_FLIPPED_LISTINGS_SQL, {
@@ -1665,13 +1743,12 @@ class SqlWork:
         self.windows["flipped"] = size
         if size:
             taken = min(len(ids), share)
-            cut = cut or taken < len(ids)
-            self.waiting["flipped"] = len(ids) - taken
             self._pending[CURSOR_FLIPPED] = ((stamps[taken - 1], int(ids[taken - 1]))
                                              if taken < len(ids)
                                              else (stamp_end, int(id_end)))
             for listing_id, stamp in zip(ids[:taken], stamps[:taken]):
                 items.append(WorkItem(int(listing_id), "flipped", _epoch(stamp), None))
+            flipped_left = (ids[taken:], stamps[taken:], stamp_end, int(id_end))
 
         if self.revive_slice:
             after_revive = cursors[CURSOR_REVIVE][0]
@@ -1789,20 +1866,64 @@ class SqlWork:
                                          else new_end)
         self.waiting["new"] = len(left_ids) - extra
         cut = cut or extra < len(left_ids)
+        # THEN THE CHANGES AND THE DELISTINGS, BEFORE THE SWEEP (E1009). What the arrivals left
+        # goes to the two feeds whose windows were cut at their fifths, half each, the half one
+        # does not need to the other: on 2026-12-24 both cursors stood two days behind (3,044
+        # in-scope changes, 4,632 delistings) while each pass gave twelve slots to the sweep. A
+        # property whose advert changed or closed shows the old grouping until it is read; the
+        # sweep re-reads what a pass already decided. A change's row is a SNAPSHOT: one of an
+        # advert this feed already holds in this claim is the same read, so it costs no slot
+        # and the cursor crosses it. No statement, as above. Their room is what the limit
+        # still holds once the sweep's floor and the re-claims have theirs, so this top-up
+        # never makes a claim larger than the limit; and the re-claims' slots are kept on a
+        # retry too (E1005 refused them, the same deadline is running): the slots a refusal
+        # freed go to the arrivals and the sweep as before, never to the costliest rows.
+        c_ids, c_stamps, c_cursors, changed_end = changed_left
+        f_ids, f_stamps, flip_stamp_end, flip_id_end = flipped_left
+        retiring = {item.listing_id for item in items if item.retire}
+        kept = (sum(1 for i in self.stale_claims if i not in retiring)
+                + (max(1, limit // 10) if self.rescore is not None and self.rescore_slice
+                   else 0))
+        room = max(0, limit - len(items) - kept)
+        held = {item.listing_id for item in items if item.feed == "changed"}
+        # An odd room's extra slot is the delistings': theirs is the longer backlog.
+        f_extra = min(len(f_ids), room - min(room // 2, len(set(c_ids) - held)))
+        c_extra = 0
+        for listing_id, stamp in zip(c_ids, c_stamps):
+            if listing_id not in held:
+                if len(items) + kept + f_extra >= limit:
+                    break
+                held.add(listing_id)
+                items.append(WorkItem(int(listing_id), "changed", _epoch(stamp), None))
+            c_extra += 1
+        if c_extra:
+            self._pending[CURSOR_CHANGED] = (int(c_cursors[c_extra - 1])
+                                             if c_extra < len(c_ids) else changed_end)
+        self.waiting["changed"] = len(c_ids) - c_extra
+        for listing_id, stamp in zip(f_ids[:f_extra], f_stamps[:f_extra]):
+            items.append(WorkItem(int(listing_id), "flipped", _epoch(stamp), None))
+        if f_extra:
+            self._pending[CURSOR_FLIPPED] = ((f_stamps[f_extra - 1], int(f_ids[f_extra - 1]))
+                                             if f_extra < len(f_ids)
+                                             else (flip_stamp_end, flip_id_end))
+        self.waiting["flipped"] = len(f_ids) - f_extra
+        cut = cut or c_extra < len(c_ids) or f_extra < len(f_ids)
         # E991: the rescore sweep. After a seed switched the settings in place, every in-scope
         # row no pass refreshed since is re-claimed once, the live rows first (E976's order),
         # each cycle in id order behind its own cursor, and re-decided as the evidence sweep's
         # are (`redecide`): its retrieval runs under the new
         # settings (C4c's window candidates reach an advert nothing else re-claims) and every
         # pair it holds is decided again. It takes what the feeds above left of the limit, never
-        # less than a fifth (a build's entrant feed leaves it the fifth), as the build itself does.
+        # less than a tenth (E1009: a fifth until then). The changes and the delistings leave it
+        # that tenth inside the limit; only the arrivals can fill the limit, and the floor then
+        # rides on top of it, as it always did.
         if self.rescore is not None and self.rescore_slice:
             # The stale re-claims below ride on the same pass: the sweep leaves them their room
             # (`stale`, counted above, where the arrivals' top-up left it too), so a pass holds
             # what the feeds above took plus the sweep's room, never more. In a build too: the
             # entrant feed only SHRANK by them (`reserved`, above).
             items.extend(self._rescore_feed(self.rescore, cursors[CURSOR_RESCORE][0], limit,
-                                            share, items, scope, stale))
+                                            max(1, limit // 10), items, scope, stale))
             cut = cut or bool(self.rescore_report and self.rescore_report["left"])
         # E960: the groups a merge waits on, re-claimed WHOLE in `reconcile._rank`'s order
         # (E974: Praha, the scope's towns, the rest; E972, E974: flats for sale, flats for rent,
@@ -1826,7 +1947,7 @@ class SqlWork:
             self._claimed.setdefault(item.feed, set()).add(item.listing_id)
         return items
 
-    def _rescore_feed(self, rescore: Mapping[str, Any], after_id: int, limit: int, share: int,
+    def _rescore_feed(self, rescore: Mapping[str, Any], after_id: int, limit: int, floor: int,
                       items: Sequence[WorkItem], scope: Mapping[str, Any],
                       stale: int = 0) -> list[WorkItem]:
         """E991's one slice: the owed rows past the cursor, as many as the room allows; the
@@ -1841,7 +1962,7 @@ class SqlWork:
         owed = [int(i) for i in owed if int(i) not in retiring]
         # Never less than one: a stale queue as long as the limit would else hold the sweep for as
         # long as it stays that long, and the cursor below needs a row to stop at.
-        room = max(1, max(share, limit - len(items)) - stale)
+        room = max(1, max(floor, limit - len(items)) - stale)
         taken = owed[:room]
         self._rescore_ended = len(taken) == len(owed) and slice_size < self.rescore_slice
         self._pending[CURSOR_RESCORE] = (taken[-1] if len(taken) < len(owed)
@@ -2555,6 +2676,11 @@ def pass_rate_key(generation: str) -> str:
     return f"{PASS_RATE_SETTING}:{generation}"
 
 
+def pass_rate_cut_key(generation: str) -> str:
+    """`rt_pass_rate_cut:<generation>` — the retrieval stamp that rate was measured under."""
+    return f"rt_pass_rate_cut:{generation}"
+
+
 def ramp_hold_key(generation: str) -> str:
     """`rt_ramp_hold:<generation>` — the commits still owed before a doubling (E1004)."""
     return f"{RAMP_HOLD_SETTING}:{generation}"
@@ -2652,9 +2778,22 @@ def _utc_second(epoch: float) -> str:
     return datetime.fromtimestamp(int(epoch), timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
+DEATH_REASON: str = " died before "
+# The whole reason `halve_claim_cap` writes, so a hand's reason that only mentions a death is
+# no death's row: `<holder> died before 2026-10-10T07:40:53Z`.
+_DEATH_REASON_RE = re.compile(rf".+{DEATH_REASON}\d{{4}}-\d\d-\d\dT\d\d:\d\d:\d\dZ")
+
+
 def _halved(record: Mapping[str, Any]) -> bool:
-    """A cap below `max_listings` was halved by a death since the last seed or reset (E948b)."""
+    """A cap below `max_listings`: a death's halving, or a hand's (E948b)."""
     return int(record["cap"]) < PASS_LIMITS.max_listings
+
+
+def _died(record: Mapping[str, Any]) -> bool:
+    """The row is a death's halving, the only cap a bigger container resets: a cap a hand
+    wrote carries the hand's reason and stands (E1010). A hand that changes a death's row
+    must replace its reason."""
+    return _halved(record) and bool(_DEATH_REASON_RE.fullmatch(str(record.get("reason") or "")))
 
 
 def halve_claim_cap(record: Mapping[str, Any], died: str, booted_epoch: int,
@@ -2666,7 +2805,7 @@ def halve_claim_cap(record: Mapping[str, Any], died: str, booted_epoch: int,
     if recorded is not None and (limit_mb is None or (_halved(record) and recorded > limit_mb)):
         limit_mb = recorded
     return {"cap": max(CLAIM_CAP_FLOOR, int(record["cap"]) // 2),
-            "reason": f"{died} died before {_utc_second(booted_epoch)}", "limit_mb": limit_mb}
+            "reason": f"{died}{DEATH_REASON}{_utc_second(booted_epoch)}", "limit_mb": limit_mb}
 
 
 def read_scope_setting(control: Mapping[str, Any], generation: str) -> Any:
@@ -3407,6 +3546,25 @@ def _engine_since(conn: Any, generation: str, recorded: Any, digest: str) -> str
         "updated_by": f"{LANE_NAME}:engine"})[0][0])
 
 
+def _rate_under(conn: Any, generation: str, recorded: Any, cut: str,
+                rate_per_s: float) -> float:
+    """The claim rate a pass starts from: the stored one while the retrieval stamp is the one
+    it was measured under, else no more than the default. A rate learned on passes that
+    retrieved one advert a claim (E1003) says nothing of the first passes after the stamp moves
+    (a deploy, a switch, a re-cut, a widening's new calibration), which retrieve every
+    neighbour once; the doubling finds the new rate again. No stamp on record is another
+    stamp: the first pass of the engine that records it. The capped rate is written before the
+    stamp, so a pass that dies between the two is capped again."""
+    if recorded == cut:
+        return rate_per_s
+    rate_per_s = min(rate_per_s, PASS_RATE_PER_S)
+    _write_rate(conn, generation, rate_per_s, "stamp")
+    _exec(conn, RT_SETTING_WRITE_SQL, {
+        "key": pass_rate_cut_key(generation), "value": json.dumps(cut),
+        "updated_by": f"{LANE_NAME}:stamp"})
+    return rate_per_s
+
+
 def _stale_budget(conn: Any, generation: str, record: Mapping[str, Any], why: str) -> None:
     _exec(conn, RT_SETTING_WRITE_SQL, {
         "key": reconcile.budget_key(generation), "value": json.dumps(dict(record)),
@@ -3428,7 +3586,8 @@ def _stale_claims(conn: Any, generation: str, control: Mapping[str, Any],
     pass, a count a pass finds still in flight means the last pass that re-claimed died, so this
     one offers none and halves the budget. A pass takes at most the claim cap of it (E948): the
     re-claims are most of a pass, so the death that halved the cap must shrink them, and a pass
-    that commits restores the record, never past the cap. Returns the adverts, how many of the
+    that commits with them restores the record (outside a build only with room, E1005), never
+    past the cap. Returns the adverts, how many of the
     queue's adverts are stale, the budget and the back-off map."""
     record = control.get(reconcile.budget_key(generation))
     record = dict(record) if isinstance(record, Mapping) else {}
@@ -3453,6 +3612,39 @@ def _stale_claims(conn: Any, generation: str, control: Mapping[str, Any],
         _stale_budget(conn, generation, {"budget": budget, "inflight": len(taken)},
                       "redecide_ahead")
     return taken, sum(1 for row in ages.values() if row.stale), budget, stamps
+
+
+def _pass_in_the_clock(store: Any, facts: Any, work: Any, settings: Settings,
+                       model: LogisticModel, calibration: Calibration, **bounds: Any
+                       ) -> PassResult:
+    """The pass, its re-claims riding only when the whole of it fits the clock (E1005). Not in a
+    build: there the re-claims sit INSIDE the claim (E964), so the rate sizes them already, and
+    a refused attempt's seconds would come out of a claim sized for three quarters of the
+    deadline, whose retry the entrant feed then fills whole."""
+    if not work.stale_claims or work.bootstrap:
+        return run_pass_bounded(store, facts, work, settings, model, calibration,
+                                limits=PASS_LIMITS, **bounds)
+    narrow = replace(PASS_LIMITS, max_pairs=min(PASS_LIMITS.max_pairs, RECLAIM_PAIRS))
+    started = time.perf_counter()
+    first = run_pass_bounded(store, facts, work, settings, model, calibration,
+                             limits=narrow, attempts=1, **bounds)
+    if first.aborted != "pair_budget":
+        return first
+    # Refused before a write (E75). On record at once, so a pass the deadline cuts in its
+    # second claim still says its re-claims were refused. Then the feeds alone, which a second
+    # claim makes without the re-claims (`SqlWork.claim`) at the same limit, under the pass's
+    # own budget and the same deadline.
+    work.reclaims_refused = int((work.claim_bound or {}).get("stale") or 0)
+    work.refused_s = time.perf_counter() - started
+    result = run_pass_bounded(store, facts, work, settings, model, calibration,
+                              limits=PASS_LIMITS, **bounds)
+    result.attempts += first.attempts
+    result.wanted_by_attempt = [*first.wanted_by_attempt, *result.wanted_by_attempt]
+    result.pairs_to_decide_by_attempt = [*first.pairs_to_decide_by_attempt,
+                                         *result.pairs_to_decide_by_attempt]
+    result.reads = {reason: first.reads.get(reason, 0) + result.reads.get(reason, 0)
+                    for reason in {*first.reads, *result.reads}}
+    return result
 
 
 def _write_tried(conn: Any, generation: str, stamps: Mapping[str, str]) -> None:
@@ -3488,16 +3680,18 @@ def _fit_claim_cap(conn: Any, generation: str, stored: Any, limit_mb: float | No
         return cap, False
     stamped = cap["limit_mb"] is None
     if stamped:
-        # Only E948 wrote rows without the key, and it halved only in the 8 GB container; any
-        # other row without a limit (a seed's, one halved while none was read) takes this one.
-        e948 = _halved(cap) and isinstance(stored, Mapping) and "limit_mb" not in stored
+        # The only death's row without the key is E948's, halved in the 8 GB container; any
+        # other row without a limit (a seed's, a death's halved while none was read, a hand's
+        # written without the key) takes this one.
+        e948 = _died(cap) and isinstance(stored, Mapping) and "limit_mb" not in stored
         cap = {**cap, "limit_mb": E948_LIMIT_MB if e948 else limit_mb}
     if limit_mb < cap["limit_mb"] * (1.0 + CLAIM_CAP_LIMIT_GROWTH):
         if stamped:
             _write_claim_cap(conn, generation, cap, "limit_stamped")
         return cap, False
-    if not _halved(cap):
-        # Nothing to reset, but the row takes this limit: a death under it must halve.
+    if not _died(cap):
+        # Nothing of a death's to reset, but the row takes this limit: a death under it must
+        # halve.
         cap = {**cap, "limit_mb": limit_mb}
         _write_claim_cap(conn, generation, cap, "limit_stamped")
         return cap, True
@@ -3719,8 +3913,8 @@ def run_incremental(conn_factory: Callable[[], Any], *,
     try:
         present = _rows(conn, RT_STORE_PRESENT_SQL)
         if not present or not present[0][0]:
-            raise SystemExit("autodedup realtime store absent — migration 539, 596, 604, 616 or "
-                             "769 not applied")
+            raise SystemExit("autodedup realtime store absent — migration 539, 596, 604, 616, "
+                             "769 or 784 not applied")
         if not _rows(conn, RT_CALIBRATION_PRESENT_SQL, {"generation": generation}):
             return {"skipped": "unseeded",
                     "reason": (f"generation {generation!r} has no calibration — seed it with "
@@ -3730,6 +3924,7 @@ def run_incremental(conn_factory: Callable[[], Any], *,
                                        scope_setting_key(generation),
                                        bootstrap_setting_key(generation),
                                        pass_rate_key(generation),
+                                       pass_rate_cut_key(generation),
                                        seed_version_key(generation),
                                        claim_cap_key(generation),
                                        engine_key(generation),
@@ -3808,14 +4003,19 @@ def run_incremental(conn_factory: Callable[[], Any], *,
                     "generation": generation, "predecessor_released": predecessor,
                     "claim_cap": cap, "spent_usd": 0.0, **pass_memory()}
         store = SqlStore(conn, generation, calibration_digest=calibration.digest(),
-                         store_floor=settings.store_floor, model_version=model.version)
+                         store_floor=settings.store_floor, model_version=model.version,
+                         deadline=deadline, stopping=stopping)
         facts = SqlFacts(conn, deadline=deadline, stopping=stopping)
         engine = engine_digest(settings, model)
+        rate_per_s = _rate_under(conn, generation,
+                                 control.get(pass_rate_cut_key(generation)),
+                                 retrieval_stamp(settings, model, calibration), rate_per_s)
         engine_since = _engine_since(conn, generation, control.get(engine_key(generation)),
                                      engine)
         handed = reconcile.handed_groups(control.get(reconcile.redecide_key(generation)))
         stale_claims, stale_waiting, stale_budget, tried = _stale_claims(
             conn, generation, control, handed, engine_since, int(cap["cap"]))
+        offered = sum(1 for group in handed if set(group) & set(stale_claims))
         work = SqlWork(conn, scope, generation, parents=parents, districts=districts,
                        bootstrap=bootstrap,
                        pass_budget_s=(BOOTSTRAP_BUDGET_FRACTION * PASS_DEADLINE_S if bootstrap
@@ -3843,8 +4043,8 @@ def run_incremental(conn_factory: Callable[[], Any], *,
                 _exec(conn, RT_LOCK_GUARD_SQL, {"lock_timeout_ms": LOCK_TIMEOUT_MS})
                 _exec(conn, RT_IDLE_GUARD_SQL, {"idle_timeout_ms": IDLE_TIMEOUT_MS})
                 pass_now = time.time()
-                result = run_pass_bounded(
-                    store, facts, work, settings, model, calibration, limits=PASS_LIMITS,
+                result = _pass_in_the_clock(
+                    store, facts, work, settings, model, calibration,
                     generation=generation, now=pass_now,
                     hold=EvidenceHold(pass_now, EVIDENCE_HORIZON_HOURS * 3600.0),
                     deadline=deadline, stopping=stopping)
@@ -3896,7 +4096,8 @@ def run_incremental(conn_factory: Callable[[], Any], *,
             # and noted on the raise when none could — so the `finally` releases nothing twice.
             _after_raise(fresh_conn, conn, generation, rate_per_s, holder, exc,
                          halve=not shutting_down(),
-                         tried=tried if stale_claims and not shutting_down() else None)
+                         tried=(tried if stale_claims and not shutting_down()
+                                and (not work.reclaims_refused or offered <= 1) else None))
             leased = False
             raise
         if stopped == STOPPING:
@@ -3937,13 +4138,28 @@ def run_incremental(conn_factory: Callable[[], Any], *,
             # pass the shutdown stopped, whose lease was lost or that the system killed wrote
             # none, so a deploy never locks the head of the queue out (2026-10-20: 134 groups,
             # 616 adverts, for 6 h); its count in flight still pauses and halves the next one.
-            _write_tried(conn, generation, tried)
+            # E1005: an offer the clock's pair budget refused is judged whole, so it names no
+            # group: none is stamped and the next pass offers the head again at half the count,
+            # until an offer fits or is one group alone, and that group is the one stamped.
+            # Stamped whole, the groups that fit beside one that never does would wait 6 h with
+            # it each time its stamp ran out. Nor when the feeds alone then filled the budget:
+            # that refusal says nothing of the re-claims, at any count.
+            heavy = bool(work.reclaims_refused and not stopped and result is not None
+                         and result.pairs_to_decide >= RECLAIM_PAIRS)
+            if not work.reclaims_refused or (offered <= 1 and not heavy):
+                _write_tried(conn, generation, tried)
             if survived:
                 # E960: committed WITH them (its first attempt), the budget is whole again;
-                # refused or retried without them, it stands.
+                # refused or retried without them, it stands. E1005, outside a build: whole
+                # only when the pass left half the clock's pairs unused, the room twice as many
+                # need, else kept; and refused by the clock's budget, half, as after a death,
+                # unless the feeds alone filled it.
                 committed = not stopped and result is not None and result.attempts == 1
+                room = committed and (bootstrap or result.pairs_to_decide <= RECLAIM_PAIRS // 2)
                 _stale_budget(conn, generation,
-                              {"budget": reconcile.STALE_FLOOR if committed else stale_budget},
+                              {"budget": (reconcile.STALE_FLOOR if room
+                                          else stale_budget if committed or bootstrap or heavy
+                                          else max(1, stale_budget // 2))},
                               "redecide_committed" if committed else "redecide_refused")
         summary: dict[str, Any] = (result.to_json() if result is not None
                                    else {"counts": {}, "aborted": stopped})
@@ -4001,9 +4217,12 @@ def run_incremental(conn_factory: Callable[[], Any], *,
             # The pass's measurement, reconcile included, blended with the rate it started
             # from (or doubled, E951), replaces the rate put back above; a pass that claimed
             # too little to measure itself (an idle one) leaves that rate. Not once the lane is
-            # not its own: the next holder's rows are not its to write.
-            measured, doubled = _measure_rate(len(result.claimed), elapsed, rate_per_s,
-                                              work.claim_bound, held=ramp_hold > 0)
+            # not its own: the next holder's rows are not its to write. E1005: a refused
+            # attempt's seconds are not the feeds', so they come off, and such a pass may lower
+            # the rate and never raise it: its wall time is longer than the seconds measured.
+            measured, doubled = _measure_rate(
+                len(result.claimed), elapsed - work.refused_s, rate_per_s, work.claim_bound,
+                held=ramp_hold > 0 or bool(work.reclaims_refused))
             if measured is not None:
                 _write_rate(conn, generation, measured, "rate")
             if ramp_hold:
@@ -4060,6 +4279,8 @@ def run_incremental(conn_factory: Callable[[], Any], *,
         summary["rate_doubled"] = doubled
         # E1004: the commits still owed before a doubling, as the next pass will read it.
         summary["ramp_hold"] = ramp_hold
+        # E1005: the re-claims the clock's pair budget kept off this pass (0: none, or they rode).
+        summary["reclaims_refused"] = work.reclaims_refused
         summary["bootstrap"] = {
             "active": bool(bootstrap),
             "backlog": work.bootstrap_backlog,
@@ -4398,8 +4619,8 @@ def run_rt_seed(
     try:
         present = _rows(conn, RT_STORE_PRESENT_SQL)
         if not present or not present[0][0]:
-            raise SystemExit("autodedup realtime store absent — migration 539, 596, 604, 616 or "
-                             "769 not applied")
+            raise SystemExit("autodedup realtime store absent — migration 539, 596, 604, 616, "
+                             "769 or 784 not applied")
         existing = _rows(conn, RT_CALIBRATION_PRESENT_SQL, {"generation": generation})
         control = lane_settings(conn, [scope_setting_key(generation),
                                        seed_version_key(generation)])

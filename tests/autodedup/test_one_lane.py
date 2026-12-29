@@ -1503,6 +1503,18 @@ def test_the_idle_guard_outlives_the_deadline_and_not_the_lease() -> None:
     assert IDLE_TIMEOUT_MS < LEASE_TTL_S * 1000
 
 
+def _measured_here(conn, rate: float) -> float:
+    """`rate`, recorded as measured under the stamp the lane's next pass runs under (E1003): a
+    rate of another stamp, or of none, starts again at the default."""
+    from autodedup.incremental import retrieval_stamp
+    from autodedup.incremental_lane import pass_config, pass_rate_cut_key, read_calibration
+
+    row, calibration = read_calibration(conn, "rt")
+    conn.settings[pass_rate_cut_key("rt")] = retrieval_stamp(
+        *pass_config(row[4], row[5], "rt"), calibration)
+    return rate
+
+
 def _pass_that_raises(monkeypatch, exc: BaseException) -> None:
     from autodedup import incremental_lane
 
@@ -1622,7 +1634,7 @@ def test_a_pair_budget_refusal_puts_the_rate_back_and_a_dead_pass_halves_it(
     conn = lane_world.world()
     lane_world.seed_lane(conn, tmp_path)
     key = pass_rate_key("rt")
-    conn.settings[key] = 0.3
+    conn.settings[key] = _measured_here(conn, 0.3)
     budget = incremental_lane.PASS_LIMITS
     monkeypatch.setattr(incremental_lane, "PASS_LIMITS", replace(budget, max_pairs=-1))
 
@@ -1691,7 +1703,7 @@ def test_a_pass_that_cannot_measure_itself_puts_the_rate_back(tmp_path) -> None:
     conn = lane_world.world()
     lane_world.seed_lane(conn, tmp_path)
     key = pass_rate_key("rt")
-    conn.settings[key] = 0.3
+    conn.settings[key] = _measured_here(conn, 0.3)
     first = run_incremental(lambda: conn)
     bound = first["claim_bound"]
     assert 0 < first["counts"]["claimed"] < min(20, int(bound["limit"])), "too few to measure"
@@ -1711,7 +1723,7 @@ def test_a_committed_pass_puts_the_rate_back_before_its_reconcile(tmp_path,
     lane_world.seed_lane(conn, tmp_path)
     conn.settings[bootstrap_key()] = False
     key = pass_rate_key("rt")
-    conn.settings[key] = 0.3
+    conn.settings[key] = _measured_here(conn, 0.3)
     seen: dict = {}
 
     def reconcile_raises(*_a, **_k):
@@ -3196,3 +3208,31 @@ def test_the_pass_readout_names_its_slowest_statements() -> None:
     book = {f"S{i}": [1, float(i), i] for i in range(20)}
     top = lane.top_sql(book, {"S19": [2, 1.0, 5]})
     assert len(top) == lane.SQL_TOP and next(iter(top.items())) == ("S19", [3, 20.0, 24])
+
+
+def test_a_rate_learned_under_another_stamp_starts_again_at_the_default(monkeypatch) -> None:
+    """E1003: a pass of a standing claim retrieves one advert a claim, so the stored rate
+    outruns the first passes after the retrieval stamp moves (a deploy, a switch, a re-cut),
+    which retrieve every neighbour once. The rate is kept while the stamp is the recorded one,
+    never raised, and the capped rate is stored before the stamp."""
+    from autodedup import incremental_lane
+    from autodedup.incremental_lane import (PASS_RATE_PER_S, _rate_under, pass_rate_cut_key,
+                                            pass_rate_key)
+    from tests.autodedup import lane_world
+
+    conn = lane_world.world()
+    wrote: list[str] = []
+    real = incremental_lane._exec
+    monkeypatch.setattr(incremental_lane, "_exec", lambda c, sql, params: (
+        wrote.append(params["key"]), real(c, sql, params))[1])
+    assert _rate_under(conn, "rt", None, "cut-a", 4.0) == PASS_RATE_PER_S, (
+        "no stamp on record is another stamp: the first pass of the engine that records it")
+    assert wrote == [pass_rate_key("rt"), pass_rate_cut_key("rt")]
+    assert conn.settings[pass_rate_cut_key("rt")] == "cut-a"
+    assert _rate_under(conn, "rt", "cut-a", "cut-a", 4.0) == 4.0
+    assert len(wrote) == 2, "the recorded stamp writes nothing"
+    assert _rate_under(conn, "rt", "cut-a", "cut-b", 4.0) == PASS_RATE_PER_S
+    assert wrote[2:] == [pass_rate_key("rt"), pass_rate_cut_key("rt")]
+    assert conn.settings[pass_rate_key("rt")] == PASS_RATE_PER_S
+    assert conn.settings[pass_rate_cut_key("rt")] == "cut-b"
+    assert _rate_under(conn, "rt", "cut-b", "cut-a", PASS_RATE_PER_S / 4) == PASS_RATE_PER_S / 4

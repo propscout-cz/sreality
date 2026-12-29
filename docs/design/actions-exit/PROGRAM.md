@@ -61,7 +61,7 @@ flag, a settings knob that means "stop", or a portal name in shared scheduler co
 | GPU (autodedup seeds, DINOv3, bake-offs) | RunPod pods, dispatched from attended GitHub forms | each run is a spending decision a human makes; the pod fetches a presigned R2 archive, never the repo |
 | ATTENDED (migrations, backups, reparse, reextract, labelling, exams, boundaries, population, cities, retire, export, parked condition tools) | GitHub `workflow_dispatch` forms, unchanged | branch ref before merge, psql/pg_dump, artifacts, a typed confirm |
 | CI (`test` incl. frontend + docs-budget, `migrations`, `build-extension`) | GitHub-hosted runners | PR heads; schema-and-sql needs Docker |
-| CANARY (`verify_pipeline`, hourly) | GitHub-hosted, unchanged | the one alarm independent of Railway and pg_cron; its red run is the operator's e-mail |
+| CANARY (`verify_pipeline`, hourly) | GitHub-hosted; its `migration_drift` check moved to the worker's health lane (#2727) | the one alarm independent of Railway and pg_cron; its red run is the operator's e-mail |
 | Price stats (weekly, needs Playwright) | GitHub schedule, by ruling; ticks through the same claim path so it has a row and a cell | browser toolchain |
 | LATENCY lanes | Realtime worker, 17 → 16 lanes (`count_probe` deleted; images lane absorbs the inactive-image residue) | warm loops, not jobs |
 
@@ -108,13 +108,14 @@ production.
   when the last one moves; and, computed from the workflow files with no hand-kept ledger, every job runs on
   exactly one host.
 - **One service** (`python -m scraper.job_runner run`, exec form: a shell as PID 1 forwards no SIGTERM), **two
-  identical replicas**, 8 GB / 4 vCPU each,
+  identical replicas**, 12 GB / 4 vCPU each (8 GB until #2031),
   `restartPolicy ALWAYS`, built from the same Dockerfile, whose `ARG EXTRAS` shipped with
   #2060 (no default; unset installs `api`): the runner sets `EXTRAS: "api,clip,geo"` in its `.railway/railway.ts`
-  env, so CPU torch, the pinned CLIP weights (revision 3d74acf9) and the geo wheels live in this image only.
+  env (`api,browser,clip,geo` since #2031), so CPU torch, the pinned CLIP weights (revision 3d74acf9) and the geo
+  wheels live in this image only.
   `watchPatterns` cover the trees jobs import. **As built (#2025):** service `job-runner` in the realtime-worker
   project (no new project); `drainingSeconds` 250, outlasting the runner's own 180 s drain by its last tick and
-  forget (243 s); 8 GB is 8e9 B = 7,629 MiB (`jobs.REPLICA_MEMORY_MB`); the watch patterns are every tree the
+  forget (243 s); 12 GB is 12e9 B = 11,444 MiB (`jobs.REPLICA_MEMORY_MB`; 8e9 B = 7,629 MiB until #2031); the watch patterns are every tree the
   Dockerfile copies (a census); the torch and CLIP layer is keyed on the checkpoint pin alone and proven offline in
   the build and in `CI: runner image`. Its one secret is a reference to the worker service's `SUPABASE_DB_URL`
   (ruling #2025-R3's default, not a shared variable): one value to rotate, and a worker rotation redeploys it.
@@ -147,7 +148,7 @@ production.
 - **Retries**: an interrupted run (deploy, kill) is due again at once and is claimed by the new deployment
   within seconds; exit 75 ("more remains") re-dues after 60 s and replaces every self-chain and PAT; failed
   runs back off exponentially from 60 s, capped at the cadence and the next slot; a timeout retries on that
-  backoff floored at the job's own `timeout_s`; a lost run (lease expired) is re-run once, then backs off. A
+  backoff floored at the job's own `timeout_s` (a walk waits for its next slot instead, #2766); a lost run (lease expired) is re-run once, then backs off. A
   DB-heavy job's failure, timeout and lost retries wait for its own hour (the next day at most); its interrupted
   run is due at once like any other (#2024 R-a), and no DB-heavy job starts while another's run is open (#2027). A SIGKILL the runner did not send (likely the OOM killer) is
   `failed`, with the peak in its error. A pure request run never moves the schedule (its exit 75 only pulls it to
@@ -361,6 +362,44 @@ proxied portal's runner job without it. At 12 h the runner walks it twice a day,
 traffic holds at about 1,930 index pages a day. **This PR merges only after gate #2647 has read remax (2026-11-29) and the wizard
 apply has put the variable on job-runner.** remax's walk changed under #2646 on 11-24 (466 to 385 pages, and a
 deferral backlog of sold/let ads still draining), so its gate baseline is re-read on the day.
+**As built (#2031), batch 3 starts with bazos alone.** The cutoff rises to 130 min, which takes bazos (`walk_timeout_s`
+130 min, every 6 h) and nothing else (realitymix and ceskereality at 180 and idnes at 240 wait). `bazos_index_walk.yml`
+and its group `bazos-index-walk` are deleted; its dispatch inputs (`--sale-type`, `--category`, `--locality`,
+`--radius-km`, `--max-pages`, `--max-seconds`) are request args now. GitHub's throttled `0 */6` cron delivered 15 walks
+in the 7 days to 11-26 (1,300 pages on average, p50 3,053 s, p95 3,272 s against the 7,800 s timeout, none near the
+6,600 s budget it carried; 14 of 15 cycles closed, the fifteenth cut by one uncorroborated blank page). bazos needs
+neither the proxy nor the browser, and the runner already carries `SUPABASE_DB_URL` and the R2 set: no `.railway/`
+change, no migration. The runner walks it 4 times a day where GitHub managed about 2, so its direct index requests rise
+from about 2,800 to 5,200 a day beside the drain's 4,200, all inside bazos's one 0.7 req/s budget (60,480 slots a day).
+Its 51 min walk then spans about 3.4 h a day, so a deploy cuts one most days and the resumed walk re-reads the cut scope.
+**The runner image, before batch 3 (#2031):** the runner's `EXTRAS` gain `browser` (`api,browser,clip,geo`), so its
+image bakes chromium as the worker's does, and `CI: runner image` launches it through `scraper/browser_fetch.py` in the
+finished image with no network; no walk moves. The ceskereality walk needs `SCRAPER_PROXY_URL` (on job-runner by reference
+since #2030; a datacenter IP is refused before the interstitial) and a memory value that fits it: one exit IP's 250-page browser
+session of a full-size page held ~1,260 MB PSS (Python 231, Playwright's driver 252, chromium 780; 360 after one page;
+the image's Playwright 1.65.2 and chromium 159, 2026-11-26) against `WALK_MEMORY_MB` 512 and 35 MB of co-tenancy
+headroom (the operator chose option A on 2026-11-27: every walk declares 1,536 MB and each replica gets 12 GB, billed
+by use; since #2689 a job's `peak_rss_mb` and kill follow its whole process tree, chromium included). Its 31 failed GitHub runs in 30 days
+were all the Anubis wall (11-02 to 11-16, `CHECK empty_walk`: 0 ads from ~165 pages), none in the 22 since #2530.
+realitymix needs neither the proxy nor the browser; idnes prefers the proxy, bazos neither.
+**As built (#2031), batch 3 continues with realitymix and ceskereality.** The cutoff rises to 180 min, which takes
+both (each `walk_timeout_s` 180 min; realitymix every 6 h, ceskereality every 12 h, because its every request rides the
+paid residential proxy and 12 h keeps that traffic at GitHub's ~2 walks a day: operator decision 2026-11-27) and leaves
+idnes (240) the last waiting walk. `realitymix_index_walk.yml` and `ceskereality_index_walk.yml` and their groups
+(`realitymix-index-walk`, `ceskereality-index-walk`) are deleted; their dispatch inputs (`--max-pages`,
+`--max-seconds`, ceskereality's `--kraj`) are request args now. GitHub's throttled cron delivered 14 walks of each in
+the 7 days to 11-27 (p95 3,053 s and 4,421 s, none near the 9,000 s budget each carried). The job cell reads Watch
+past ⅔ of the 180 min timeout (7,200 s): realitymix's slowest of 68 walks in 30 days took 3,295 s (119 % above),
+ceskereality's slowest of 21 since its exit IP rotates (#2547, 11-17) 4,421 s (63 %); its two walks of 11-16 on one sticky exit IP (4,633
+and 8,246 s, the second past the line) predate that fix. realitymix needs neither the proxy nor the browser;
+ceskereality is `USE_PROXY`/`PROXY_REQUIRED` and fetches through `scraper/browser_fetch.py`, so it moves only onto
+#2685's `SCRAPER_PROXY_URL` reference and #2688's chromium and 1,536 MB declaration. Joining the 12 h group moves
+mmreality's slot to 06:00/18:00 (ceskereality takes 00:00/12:00), and the 6 h group, now eight walks (idnes's GitHub slot included), respaces from 40 to 45 min apart (realitymix
+03:45/09:45/15:45/21:45 UTC). A row already on the runner keeps its `due_at`, so each takes its new grid after its next
+run; for mmreality that is one extra proxied walk, 6 h after its last on the old grid.
+The runner walks realitymix 4 times a day where GitHub managed 2 (its direct index requests about 4,900 to 9,800 a day,
+inside its 1 req/s budget); ceskereality's proxied walk holds at about 4,800 pages a day. **This PR merges only after
+the bazos step and #2685's and #2688's wizard applies.**
 **Gate per walk (7 days):** pages and reached-end per cycle, nominations per day (a moved walk keeps its declared
 cadence), ± 10 %; 403/429 share from
 Railway ≤ the GitHub baseline; 0 `ended_at NULL` after ≥ 5 mid-walk deploys; proxy GB/day within its band;

@@ -717,11 +717,12 @@ def dry_run(pack: Path) -> None:
 # Membership is the version's, not "whatever is valid today": a unit is in version V when V
 # is inside its [first_version_id, last_version_id] span and it was not closed BY V (a close
 # stamps last_version_id = V together with valid_to). A missing unit is excused only by a
-# `degenerate_boundary_geometry` row — the pack itself holds no usable polygon for it; a
-# `boundary_load_failed` row excuses nothing, the unit is simply retried by the next run.
+# `degenerate_boundary_geometry` row — the pack itself holds no usable polygon for it — or a
+# `boundary_absorbed` row (`record_absorbed`); a `boundary_load_failed` row excuses nothing,
+# the unit is simply retried by the next run.
 # `landed` is one pass over this version's rows rather than a per-unit probe: `pip` rows sit
 # outside both btree indexes, so a per-unit EXISTS would scan the table once per unit.
-_MISSING_GEOMETRY_SQL = """
+_UNLANDED_CTES = """
 WITH member AS (
   SELECT u.id, u.level, u.code
     FROM ruian_admin_units u
@@ -734,17 +735,80 @@ WITH member AS (
    WHERE g.registry_version_id = %(version_id)s AND g.purpose IN ('pip', 'authoritative')
    GROUP BY g.unit_id
   HAVING count(DISTINCT g.purpose) = 2
-)
+), unlanded AS (
+  SELECT m.id, m.level, m.code
+    FROM member m
+   WHERE NOT EXISTS (SELECT 1 FROM landed l WHERE l.unit_id = m.id)
+)"""
+
+EXCUSES = ("degenerate_boundary_geometry", "boundary_absorbed")
+
+_MISSING_GEOMETRY_SQL = _UNLANDED_CTES + """
 SELECT m.level::text, count(*), (array_agg(m.code ORDER BY m.code))[1:10]
-  FROM member m
- WHERE NOT EXISTS (SELECT 1 FROM landed l WHERE l.unit_id = m.id)
-   AND NOT EXISTS (
+  FROM unlanded m
+ WHERE NOT EXISTS (
          SELECT 1 FROM registry_load_discrepancies d
           WHERE d.registry_version_id = %(version_id)s AND d.entity_kind = m.level
-            AND d.entity_code = m.code AND d.discrepancy = 'degenerate_boundary_geometry')
+            AND d.entity_code = m.code AND d.discrepancy = ANY(%(excuses)s))
  GROUP BY m.level
  ORDER BY 1
 """
+
+# The pack is refreshed in place and can run ahead of the month-end CSVs: the 2026-11-30 CSVs
+# still listed KÚ 798762 (Nové Petrovice) while the pack already drew it inside KÚ 709778
+# (Okříšky), and the load aborted on completeness for 21 days (#2726). A member the pack no
+# longer draws is absorbed, not missing, only when the pack PROVES where its ground went: this
+# version's other units of its level cover its last stored boundary. A hole in the pack covers
+# nothing, so a unit the pack merely lost still fails the gate.
+# Only a KÚ: an okres or obec the pack no longer draws is a town's whole frame and stays the gate's.
+ABSORBED_LEVELS = ("katastralni_uzemi",)
+ABSORBED_MIN_COVER = 0.99
+# A neighbour sharing only a re-surveyed edge is not a successor.
+SUCCESSOR_MIN_SHARE = 0.01
+
+_ABSORBED_SQL = _UNLANDED_CTES + """
+, gone AS (
+  SELECT m.id, m.level, m.code, prior.geom, ST_Area(prior.geom::geography) AS area
+    FROM unlanded m
+    JOIN LATERAL (
+           SELECT g.geom FROM ruian_admin_unit_geometries g
+            WHERE g.unit_id = m.id AND g.purpose = 'authoritative'
+              AND g.registry_version_id < %(version_id)s
+            ORDER BY g.registry_version_id DESC LIMIT 1) prior ON true
+), part AS (
+  SELECT gone.level, gone.code, gone.area, u.code AS into_code,
+         ST_Area(ST_Intersection(g.geom, gone.geom)::geography) AS overlap
+    FROM gone
+    JOIN ruian_admin_units u ON u.level = gone.level AND u.id <> gone.id
+    JOIN ruian_admin_unit_geometries g
+      ON g.unit_id = u.id AND g.registry_version_id = %(version_id)s
+     AND g.purpose = 'authoritative' AND ST_Intersects(g.geom, gone.geom)
+)
+SELECT level::text, code, sum(overlap) / max(area),
+       coalesce(array_agg(into_code ORDER BY into_code)
+                FILTER (WHERE overlap >= %(successor)s * area), '{}')
+  FROM part
+ GROUP BY level, code
+HAVING sum(overlap) >= %(cover)s * max(area)
+ ORDER BY 1, 2
+"""
+
+
+def record_absorbed(conn: psycopg.Connection, version_id: int) -> list[tuple[str, int, list[int]]]:
+    """Record a `boundary_absorbed` discrepancy for every `ABSORBED_LEVELS` member without
+    geometry whose last stored boundary this version's other units of its level cover, and
+    return (level, code, successor codes) of each."""
+    with conn.cursor() as cur:
+        cur.execute(_ABSORBED_SQL, {"levels": list(ABSORBED_LEVELS), "version_id": version_id,
+                                    "cover": ABSORBED_MIN_COVER, "successor": SUCCESSOR_MIN_SHARE})
+        rows = [(str(level), int(code), float(share), [int(c) for c in into])
+                for level, code, share, into in cur.fetchall()]
+    for level, code, share, into in rows:
+        loader_db.record_discrepancy(
+            conn, version_id, entity_kind=level, entity_code=code,
+            discrepancy="boundary_absorbed", detail={"covered_share": round(share, 5), "into": into},
+        )
+    return [(level, code, into) for level, code, _, into in rows]
 
 
 def missing_geometry(
@@ -753,6 +817,6 @@ def missing_geometry(
     """(level, units, first codes) of every `COMPLETE_LEVELS` member of `version_id` still
     lacking a `pip` or an `authoritative` row; empty when the version may publish."""
     with conn.cursor() as cur:
-        cur.execute(_MISSING_GEOMETRY_SQL,
-                    {"levels": list(COMPLETE_LEVELS), "version_id": version_id})
+        cur.execute(_MISSING_GEOMETRY_SQL, {"levels": list(COMPLETE_LEVELS), "version_id": version_id,
+                                            "excuses": list(EXCUSES)})
         return [(str(level), int(n), list(codes or [])) for level, n, codes in cur.fetchall()]

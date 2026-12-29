@@ -133,7 +133,8 @@ def _summary(**over: Any) -> dict[str, Any]:
                    "chunks": 2,
                    "retired": 0, "wanted_pairs": 52, "attempts": 1, "wanted_by_attempt": [52],
                    "pairs_to_decide": 21, "pairs_to_decide_by_attempt": [21],
-                   "ledger_skipped": 31, "ledger_written": 6, "dirty": 30,
+                   "ledger_skipped": 31, "ledger_written": 6, "dirty": 30, "unmoved": 70,
+                   "stood": 5, "uncut": 9, "witnessed": 4, "reread": 6,
                    "reads": {"claim": 12, "decided": 9}},
         "aborted": "",
         "claim_bound": {"bound_by": "count", "limit": 100},
@@ -301,6 +302,7 @@ def test_the_lane_hands_the_engine_its_connection_and_nothing_else(
         # E951: the budget the claim was cut from (a build's 787.5 s), and the doubled rate
         "pass_budget_s": 787.5, "rate_doubled": True,
         "ramp_hold": None,
+        "reclaims_refused": None,
         "reconcile_refused": 0, "reconcile_failed": 0, "reconcile_waiting": 0,
         "reconcile_stale": 0, "reconcile_handed_on": 0, "reconcile_handed_on_dropped": 0,
         "stale_claimed": None,
@@ -341,7 +343,7 @@ def test_the_lane_hands_the_engine_its_connection_and_nothing_else(
         # what each forward feed left waiting: the summary of this test names none
         "waiting": None,
         # E960: the neighbourhood re-retrieved from the store, and the adverts read, by why
-        "dirty": 30, "reads": {"claim": 12, "decided": 9},
+        "dirty": 30, "unmoved": 70, "stood": 5, "uncut": 9, "witnessed": 4, "reread": 6, "reads": {"claim": 12, "decided": 9},
         # E940: the pass walked no scope block and none is mid-cycle
         "enter_scan": None,
     }
@@ -369,7 +371,7 @@ def test_an_absent_store_skips_every_tick_with_one_warning(
     assert first["errors"] == 0 and first["ran"] is False
     assert second["reason"] == "store_absent"
     assert conn.closed
-    assert sum("store (migrations 539/540/596/604/616/769) is absent" in r.message
+    assert sum("store (migrations 539/540/596/604/616/769/784) is absent" in r.message
                for r in caplog.records) == 1
 
 

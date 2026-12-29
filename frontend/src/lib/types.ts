@@ -1140,13 +1140,22 @@ export interface SavedDashboard {
   show_small?: boolean;
 }
 
+/* Where an alert comes FROM, as the feed filter asks it (`source_kind`). */
 export type NotificationSourceKind =
   | 'watchdog'
   | 'collection_monitor'
-  /* Something was shared with the caller (migrations 610, 641, 647): a collection
-   * (collection_id set), a pipeline or a dashboard (collection_id null); change_kind
-   * names which (migration 652), no listing subject — the sharer and the thing's name. */
+  /* Something was shared with the caller (migrations 610, 641, 647): a collection,
+   * a pipeline or a dashboard; change_kind names which (migration 652), no listing
+   * subject — the sharer and the thing's name. */
   | 'share';
+
+/* Who caught an event (migration 785): one per watchdog or watched collection,
+ * first catch first; `name` is null once the caller cannot read the source. */
+export interface DispatchTrigger {
+  kind: Exclude<NotificationSourceKind, 'share'>;
+  id: string;
+  name: string | null;
+}
 
 /* Why a dispatch fired: a detector's event, or what a share opens (the change_kind
  * CHECK of migration 652, minus the kinds no feed row carries). */
@@ -1183,13 +1192,9 @@ export type MatchReason = 'listed' | 'back' | 'price' | 'portal' | 'changed' | '
 
 export interface WatchdogDispatch {
   id: string;
-  /* Unified event model (migration 206). `source_kind` says which producer
-   * fired this row; exactly one of subscription_id / collection_id is set. */
-  source_kind: NotificationSourceKind;
-  subscription_id: string | null;
-  subscription_name: string | null;
-  collection_id: number | null;
-  collection_name: string | null;
+  /* One row per market event (rule 16): the watchdogs and collections that
+   * caught it, in wire order. Empty on a share. */
+  triggers: DispatchTrigger[];
   /* Property grain (Slice 2b). `property_id` is the property the event is
    * about — set on every watchdog / collection_monitor row, null on a share;
    * the row opens it (lib/dispatchTarget). `change_kind` is why this dispatch
@@ -1200,10 +1205,10 @@ export interface WatchdogDispatch {
    * null on a share. */
   listing_id: number | null;
   change_kind: DispatchChangeKind;
-  /* What a `share` row shares: the kind (the API reads it off change_kind,
-   * migration 652), and its id off the row's own columns — the collection id, the
-   * owner's account uuid for a pipeline (the actor), the dashboard uuid (the
-   * event_ref). Null on every other producer. */
+  /* What a share shares (a share is the row with no property): the kind (the API
+   * reads it off change_kind, migration 652), and its id off the row's own columns —
+   * the owner's account uuid for a pipeline (the actor), else the collection id or
+   * dashboard uuid (the event_ref). Null on every other producer. */
   share_kind: 'collection' | 'pipeline' | 'dashboard' | null;
   share_ref: string | null;
   /* A share stores no text (migration 656): the bell composes its sentence from

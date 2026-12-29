@@ -51,6 +51,22 @@ def test_extract_price_mirrors_db_placeholder_clamp():
     assert scraper_main._extract_price({"price_czk": 2}) == 2
 
 
+def test_a_eur_card_resolves_to_the_same_price_the_detail_parse_stores():
+    # Otherwise the walk reads every EUR ad as repriced on every pass (#2792).
+    from scraper.parser import parse_listing
+
+    # A card as the index returned it on 2026-12-25, and the detail fixture stating the same ad.
+    eur = {"name": "EUR", "value": 3}
+    card = {"hash_id": 1, "price": 1700.0, "price_currency_cb": eur, "price_czk": 41599.0,
+            "price_czk_m2": 540, "price_summary": 1700.0, "price_summary_czk": 41599.0,
+            "price_summary_unit_cb": {"name": "za měsíc", "value": 2},
+            "price_unit_cb": {"name": "za měsíc", "value": 2}}
+    detail = json.loads((_FIXTURES / "sample_listing.json").read_text("utf-8"))
+    detail |= {"price": 1700.0, "price_summary": 1700.0, "price_currency_cb": eur,
+               "price_czk": 41612.6, "price_summary_czk": 41612.6, "price_czk_m2": 541}
+    assert scraper_main._extract_price(card) == parse_listing(detail)["price_czk"] == 41650
+
+
 class _FakeClient:
     """Yields a deterministic per-category id range so tests can assert
     that nomination is scoped correctly."""

@@ -1,4 +1,4 @@
-"""Platform checks: jobs, capacity, llm and curation_sync (the worker's health lane), migration_drift (GitHub).
+"""Platform checks: jobs, capacity, llm, curation_sync and migration_drift, all on the worker's health lane.
 
 `check_jobs` judges every scheduled machine once, one cell per job: each GitHub workflow on
 main by its production runs (a `schedule` run, or a `push` on main), the canary's poller that
@@ -8,9 +8,9 @@ judges whether the database and the worker's memory keep up, against references 
 cannot erode. `check_llm` judges whether each provider is
 serving, per provider and per job, and whether fleet spend is sane. `check_curation_sync` judges
 whether every committed curation change still moves the curation clock. `check_migration_drift`
-asks the live catalog whether the newest merged migrations exist; it reads a checkout, so it
-stays on GitHub. Each check takes the harness's `thresholds`, sends every statement through the
-per-check clock and imports neither the harness nor the worker; one that could measure nothing
+asks the live catalog whether the newest merged migrations exist, reading the migrations/ folder
+the image ships beside scripts/ (#2727). Each check takes the harness's `thresholds`, sends every
+statement through the per-check clock and imports neither the harness nor the worker; one that could measure nothing
 is `unknown` with `details.skipped`, and an arm it could not read is named in
 `details.not_measured` while the others are still judged.
 """
@@ -27,7 +27,7 @@ from typing import Any
 from psycopg import errors as _pg_errors
 
 from autodedup.incremental_lane import LEASE_LOST as _LEASE_LOST, STOPPING as _STOPPING
-from scraper.jobs import RUNNER as _RUNNER, runner_jobs as _runner_jobs
+from scraper.jobs import REPLICA_MEMORY_MB as _REPLICA_MEMORY_MB, RUNNER as _RUNNER, runner_jobs as _runner_jobs
 from scripts.checks.clock import fetchall, fetchone
 from scripts.checks.common import (
     BEAT_FRESH_S as _BEAT_FRESH_S,
@@ -57,7 +57,8 @@ _STATEMENTS_UNREADABLE = (*_EXTENSION_UNREADABLE, _pg_errors.ObjectNotInPrerequi
 # One outage, two wordings: OpenAI's 429 says "You have no credits remaining", Anthropic's
 # "credit balance" (the patterns llm_errors used, carried verbatim; auth failures match neither).
 _CREDIT_ERROR_PATTERNS = ("%credit balance%", "%no credits remaining%")
-# The checkout's migrations/ folder. The worker image ships none, so a run there probes nothing.
+# The migrations/ folder beside scripts/: the checkout's, or the image's /app/migrations (the worker imports scripts/
+# from /app, the working directory `python -m` puts ahead of site-packages); with none, a run probes nothing.
 _MIGRATIONS_DIR = Path(__file__).resolve().parents[2] / "migrations"
 
 
@@ -533,7 +534,16 @@ select job_name from scheduled_jobs
  where runner = %(runner)s and registry_at is not null and retired_at is null
  order by job_name
 """
+# Each live replica's cgroup limit, as its beats carry it (scraper/job_runner.serve); a replica whose beat is older
+# than BEAT_FRESH_S is a past deployment's row, not a reading. The prefix is job_runner.HEARTBEAT_PREFIX (a test pins it).
+_REPLICA_LIMITS_SQL = """
+select worker, (details ->> 'memory_limit_mb')::float8 from worker_heartbeats
+ where starts_with(worker, %(prefix)s) and beat_at > now() - make_interval(secs => %(fresh_s)s)
+   and details ->> 'memory_limit_mb' is not null
+ order by worker
+"""
 _REGISTRY = "job-runner/registry"
+_REPLICA_PREFIX = f"{_RUNNER}/"
 
 
 def _registry_cell(conn: Any, thresholds: dict[str, Any], now: _dt.datetime,
@@ -567,10 +577,21 @@ def _registry_cell(conn: Any, thresholds: dict[str, Any], now: _dt.datetime,
                                        "can be a deploy overlap's, whose heartbeat is the predecessor's)"))
     if undeclared and settled:
         conditions.append(("warn", f"registered by a runner on other code than this worker's: {', '.join(undeclared)}"))
+    limits = {row[0]: float(row[1]) for row in fetchall(conn, _REPLICA_LIMITS_SQL,
+                                                           {"prefix": _REPLICA_PREFIX, "fresh_s": _BEAT_FRESH_S})}
+    short = {worker: limit for worker, limit in limits.items() if limit < _REPLICA_MEMORY_MB}
+    facts |= {"replica_memory_limit_mb": limits, "declared_replica_memory_mb": _REPLICA_MEMORY_MB}
+    if short:
+        conditions.append(("warn", f"{len(short)} of {len(limits)} live replicas run under {min(short.values()):,.1f} "
+                                   f"MiB, below the {_REPLICA_MEMORY_MB:,} MiB the jobs are sized for "
+                                   "(jobs.REPLICA_MEMORY_MB): Railway's limit is not the file's; run the wizard's "
+                                   "drift check"))
     if not settled and (missing or undeclared):
         ok = f"waiting for the runner's deploy (worker up {_ago(up)})"
     elif names:
         ok = f"{len(names)} jobs declared on the job runner, all registered"
+        if not limits:
+            ok += " (no replica reports a memory limit)"
     else:
         ok = "no job is declared on the job runner yet"
     return _judged(_REGISTRY, conditions, ok, value=len(missing), unit="jobs", facts=facts)
@@ -983,7 +1004,7 @@ def check_llm(conn: Any, thresholds: dict[str, Any]) -> dict[str, Any]:
 
 # --- curation_sync: does every committed curation change move the clock? -------------------
 #
-# Curation sync (docs/design/curation-sync.md § 3.9, migrations 696, 715, 783): fifteen deferred constraint triggers are the
+# Curation sync (docs/design/curation-sync.md § 3.9, migrations 696, 715, 783, 785): sixteen deferred constraint triggers are the
 # curation clock's only writer, so a trigger disabled by a hygiene migration, or a bump that stopped landing, leaves
 # every open window showing stale curation with no error anywhere. Two cells are should-never-happen:
 #   triggers     Problem unless exactly CURATION_CLOCK_TRIGGERS triggers on bump_curation_clock() are enabled and
@@ -1214,7 +1235,7 @@ def check_migration_drift(conn: Any, thresholds: dict[str, Any]) -> dict[str, An
             "check_key": "migration_drift", "status": "unknown", "value": None,
             "details": {"window": newest, "skipped": detail},
             "message": (f"Migration drift is Not measured: {detail}, so no merged migration "
-                        "was probed (the probe reads a repository checkout's migrations/)."),
+                        "was probed (the probe reads the migrations/ folder beside scripts/)."),
         }
 
     def safe(objects: list[Any]) -> list[Any]:

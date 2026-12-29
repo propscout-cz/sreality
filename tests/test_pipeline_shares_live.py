@@ -376,10 +376,9 @@ def test_acting_never_reaches_the_owners_identity_scoped_rows(
     cur.execute("INSERT INTO notification_subscriptions (account_id, name, filter_spec) "
                 "VALUES (%s, 's', '{}')", (a.acc,))
     cur.execute(
-        "INSERT INTO notification_dispatches (source_kind, collection_id, change_kind, account_id, "
-        "actor_account_id, event_ref) VALUES ('share', %s, 'shared_collection', %s, %s, NULL), "
-        "('share', NULL, 'shared_pipeline', %s, %s, 'edit')",
-        (d_coll, a.acc, d.acc, a.acc, c.acc),
+        "INSERT INTO notification_dispatches (change_kind, account_id, actor_account_id, event_ref) "
+        "VALUES ('shared_collection', %s, %s, %s), ('shared_pipeline', %s, %s, 'edit')",
+        (a.acc, d.acc, str(d_coll), a.acc, c.acc),
     )
     cur.execute(
         "INSERT INTO estimation_runs (account_id, source, mode, status, input_spec) "
@@ -424,7 +423,7 @@ def test_acting_never_reaches_the_owners_identity_scoped_rows(
     for sql, params in d_rows:
         assert _rows(cur, c, sql, params) == [(1,)], f"the D->C share seed is not visible: {sql}"
         assert _rows(cur, c, sql, params, act_as=a.acc) == [(0,)], f"leaked while acting: {sql}"
-    assert _rows(cur, a, "SELECT count(*) FROM notification_dispatches WHERE source_kind = 'share'") == [
+    assert _rows(cur, a, "SELECT count(*) FROM notification_dispatches WHERE property_id IS NULL") == [
         (2,)
     ]
 

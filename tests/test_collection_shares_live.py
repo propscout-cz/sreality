@@ -530,20 +530,18 @@ def test_a_share_notification_is_stamped_to_the_recipient_and_read_by_them_only(
     a, b, c = tenants["a"], tenants["b"], tenants["c"]
     with svc.cursor() as cur:
         cur.execute(
-            "INSERT INTO notification_dispatches "
-            "(source_kind, collection_id, change_kind, account_id, actor_account_id) "
-            "VALUES ('share', %s, 'shared_collection', %s, %s) "
+            "INSERT INTO notification_dispatches (change_kind, account_id, actor_account_id, event_ref) "
+            "VALUES ('shared_collection', %s, %s, %s) "
             "RETURNING id, account_id",
-            (world.coll, b.acc, a.acc),
+            (b.acc, a.acc, str(world.coll)),
         )
         did, stamped = cur.fetchone()
         assert stamped == b.acc
-        with pytest.raises(psycopg.errors.RaiseException):
+        with pytest.raises(psycopg.errors.RaiseException, match="a notification needs its account"):
             cur.execute(
-                "INSERT INTO notification_dispatches "
-                "(source_kind, collection_id, change_kind, event_ref) "
-                "VALUES ('share', %s, 'shared_collection', 'unstamped')",
-                (world.coll,),
+                "INSERT INTO notification_dispatches (change_kind, actor_account_id, event_ref) "
+                "VALUES ('shared_collection', %s, %s)",
+                (a.acc, str(world.coll)),
             )
     read = "SELECT account_id FROM notification_dispatches WHERE id = %s"
     assert _rows(b, read, (did,)) == [(b.acc,)]
@@ -577,9 +575,9 @@ def test_a_revoke_drops_the_sharers_address_and_the_collections_name_from_the_be
     a, b = tenants["a"], tenants["b"]
     with svc.cursor() as cur:
         cur.execute(shares._INSERT_SHARE_DISPATCH_SQL,
-                    shares._share_dispatch("shared_collection", world.coll, a.acc, b.acc, None))
-        cur.execute("SELECT id FROM notification_dispatches WHERE collection_id = %s AND account_id = %s",
-                    (world.coll, b.acc))
+                    shares._share_dispatch("shared_collection", a.acc, b.acc, str(world.coll)))
+        cur.execute("SELECT id FROM notification_dispatches WHERE change_kind = 'shared_collection' "
+                    "AND event_ref = %s AND account_id = %s", (str(world.coll), b.acc))
         did = cur.fetchone()[0]
         cur.execute("SELECT name FROM collections WHERE id = %s", (world.coll,))
         name = cur.fetchone()[0]

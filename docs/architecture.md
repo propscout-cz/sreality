@@ -133,13 +133,13 @@ them; `tests/scraper/test_portal_category_coverage.py` now fails CI whenever a p
 ("Nové projekty" — developer marketing that also appears under byt/dum, and no other portal
 in the fleet carries such a category) and the rent-only `podnajem`/`ubytovani` (roommate
 search and short-term lodging classifieds, not the sale or rental of a property). So — like
-sreality/idnes (rule #19) — it is **cadence-split**: `bazos_index_walk.yml` (every 6h, full
-walk + presence nomination + enqueue) feeds the realtime worker's drain lane (bazos's only
+sreality/idnes (rule #19) — it is **cadence-split**: the job runner's `walk_bazos` (every 6 h since #2031;
+`bazos_index_walk.yml` before; full walk + presence nomination + enqueue) feeds the realtime worker's drain lane (bazos's only
 drain since Actions-exit W0, #2010). A combined run can't do both inside one job (the full 22-scope walk is
-~2600 index pages ≈ 80 min inside bazos's one 0.7 req/s budget, which the drain shares (migration 676;
-before #1852's fix the walk and drain each paced themselves at 0.5 and 0.6) — a 130-minute job timeout with a 110-minute budget — which eats
-the window, starving the drain); narrow ad-hoc runs go through the split
-workflows' dispatch inputs (`-f sale_type=… -f category=…`, or locality + radius) or
+~1,300 index pages ≈ 51 min in the 7 days to 2026-11-26 inside bazos's one 0.7 req/s budget, which the drain shares (migration 676;
+before #1852's fix the walk and drain each paced themselves at 0.5 and 0.6) — a 130-minute timeout, the runner's SIGTERM its one
+budget — which eats the window, starving the drain); narrow ad-hoc runs are runner requests with
+args (`--sale-type … --category …`, or `--locality` + `--radius-km`) or
 `scraper.bazos_main` locally. **A REMOVED ad answers HTTP 200 with the CATEGORY INDEX page** —
 bazos lands `/inzerat/<id>/…` on `/inzeraty/<slug>/`, titled `… inzerce - Reality | Bazoš.cz`,
 carrying an "Inzerát byl vymazán" banner — so, like mmreality/ceskereality/remax,
@@ -333,8 +333,8 @@ prodej + pronájem today). Image-URL rows are recorded by the drain; the realtim
 `scrape_mmreality.yml` before) — pilot — **every request rides the residential proxy** (`SCRAPER_PROXY_URL`,
 `USE_PROXY=True`; job-runner reads the worker's by reference): Cloudflare hard-403s datacenter IPs (the first 101
 direct scheduled runs ingested zero listings), so the proxy is mandatory from ANY datacenter egress, GitHub or
-Railway alike; its runner slot (`jobs._walks()` spreads each cadence's walks evenly; mmreality is the 12 h group's) is off ceskereality's
-`25 */6` minute) tagged `source='mmreality'`. M&M Reality is server-rendered HTML
+Railway alike; its runner slot (`jobs._walks()` spreads each cadence's walks evenly) is 06:00/18:00, six hours off ceskereality's
+in the 12 h group since #2031) tagged `source='mmreality'`. M&M Reality is server-rendered HTML
 but **every detail page embeds a COMPLETE structured estate object** as a Vue
 `:property` prop (HTML-entity-encoded JSON), so `mmreality_parser.parse_detail` decodes
 that JSON rather than scraping markup: precise per-listing coordinates (`point`), typed
@@ -402,15 +402,17 @@ on-demand LLM URL parser itself was deleted on 2026-10-20 (`docs/design/new-prop
 ruling 3): a pasted link of any portal becomes an ad through `POST /listings/ingest` and the drain.
 
 **Data source (ceskereality.cz).** A scheduled scraper (`scraper/ceskereality_client.py`,
-`ceskereality_parser.py`, `ceskereality_main.py`) tagged `source='ceskereality'`. **Its bytes
+`ceskereality_parser.py`, `ceskereality_main.py`, the job runner's `walk_ceskereality` since #2031, every 12 h, its
+proxy traffic at GitHub's ~2 walks a day: operator decision 2026-11-27; `ceskereality_index_walk.yml` before) tagged
+`source='ceskereality'`. **Its bytes
 arrive through a HEADLESS BROWSER, not `requests` (since 2026-11-16, #2529).** On 2026-10-31 the
 portal put an Anubis v1.28.2 JS proof-of-work interstitial in front of every page: it answers
 **HTTP 200 with challenge HTML**, so a plain fetch collected the challenge, the parser found zero
 cards, and each page read as EMPTY — an our-stop, so walks never reached the portal's end and
 stopped nominating (pages/walk fell ~2,400 → ~140 the day the wall went up; #2479). The one seam is
 `BasePortalClient._send`, which `CeskerealityClient` overrides to drive `scraper/browser_fetch.py`
-(Python Playwright, imported lazily, the `browser` pyproject extra, chromium baked into the scraper
-image by `EXTRAS=api,browser`): one chromium context per phase solves the interstitial ONCE and
+(Python Playwright, imported lazily, the `browser` pyproject extra, chromium baked into each image
+whose `EXTRAS` names `browser`: the worker's, and the job runner's since #2031): one chromium context per phase solves the interstitial ONCE and
 carries its ~7-day cookie, pinned to ONE residential exit IP (the gateway rotates per request and a
 rotating IP re-challenges every page). **That exit IP is RETIRED every 250 pages, and after 2
 consecutive 403s** (`rotate()`: a new sticky session, and the browser goes with it, since the
@@ -440,8 +442,8 @@ ended a whole walk slice. The worker skips this portal's lanes when playwright i
 queue row's attempts. Measured live 2026-11-16: 20 index pages, one solve, ~1.3 s and ~30 KB per
 steady page.
 It is large
-(~49k listings), so — like sreality/idnes — it is **cadence-split**: `ceskereality_index_walk.yml`
-(every 6h, full walk + presence nomination + enqueue) feeds the realtime worker's drain
+(~49k listings), so — like sreality/idnes — it is **cadence-split**: the runner's `walk_ceskereality`
+(full walk + presence nomination + enqueue) feeds the realtime worker's drain
 lane. The index walk partitions each
 category on the **14 declared kraj slugs** (`KRAJ_SLUGS`, a proven row-level partition —
 never the rendered facet block, which is a top-10-by-popularity list), pages each slice to
@@ -1691,8 +1693,8 @@ on 2026-12-01, and until then a file of that name would override the applied set
   `tests/fixtures/railway_plans/` is synthetic until #2025 pins it to a real plan's change list (names only).
 - **Every variable NAME is declared,** a secret as `preserve()` (values stay in Railway) or as a reference to another
   service's (the runner's `SUPABASE_DB_URL`), a plain value written out: add a name in the same PR as the secret;
-  removing one is a destructive delete the apply asks to confirm. `EXTRAS` (API and worker: `api`; the runner:
-  `api,clip,geo`) is the root Dockerfile's build argument: a service variable reaches the ARG of its name, and the
+  removing one is a destructive delete the apply asks to confirm. `EXTRAS` (API: `api`; worker: `api,browser`; the
+  runner: `api,browser,clip,geo`) is the root Dockerfile's build argument: a service variable reaches the ARG of its name, and the
   build log echoes it.
 - **Domains stay dashboard-owned, custom and generated (`*.up.railway.app`)**: no plan diffs either, and IaC cannot
   register one. The file names the custom domains that exist (`api.`, `app.` and, since 2026-10-31, the bare `propscout.cz`: the privacy page and a redirect to the app since the landing came down 2026-11-09), so removing one of those also takes it out of the
@@ -1710,17 +1712,19 @@ on 2026-12-01, and until then a file of that name would override the applied set
   daily `property_sweep` (03:00 UTC) and `broker_sweep` (06:00 UTC) since #2027, which never run beside each other
   or any other DB-heavy job (`job_lease`'s heavy turn), of the hourly claim intake `location_intake` since #2028
   and the RÚIAN registry load `ruian_load` since #2033, daily (§ Location data), and of the walks whose
-  `walk_timeout_s` fits `jobs.RUNNER_WALK_TIMEOUT_S` (60 min: web, maxima and bezrealitky since #2029, remax and
-  mmreality since #2030, each `walk_<source>` every 6 h (mmreality 12 h), and sreality hourly since #2030, with no `--max-seconds`,
-  the runner's SIGTERM at the timeout its one budget; the longer walks wait on their workflows):
-  - two replicas in the worker's region, each 4 vCPU and 8 GB, restart policy ALWAYS, `checkSuites: false`. Railway
-    counts decimal bytes, so 8e9 B is 7,629 MiB in the cgroup, `jobs.REPLICA_MEMORY_MB` (a test ties them); the BOOT
+  `walk_timeout_s` fits `jobs.RUNNER_WALK_TIMEOUT_S` (180 min: web, maxima and bezrealitky since #2029, remax and
+  mmreality since #2030, bazos, realitymix and ceskereality since #2031, each `walk_<source>` every 6 h (mmreality and
+  ceskereality 12 h), and sreality hourly since #2030, with no `--max-seconds`, the runner's SIGTERM at the timeout its
+  one budget; idnes, the longer walk, waits on its workflow):
+  - two replicas in the worker's region, each 4 vCPU and 12 GB (8 GB until #2031), restart policy ALWAYS, `checkSuites: false`.
+    Railway counts decimal bytes, so 12e9 B is 11,444 MiB in the cgroup, `jobs.REPLICA_MEMORY_MB` (a test ties them); the BOOT
     line and every beat carry `memory_limit_mb` and `cpus` as the replica's cgroup reads them;
   - `drainingSeconds` 250: the runner checks its own 180 s drain only between ticks, then forgets its heartbeat, so
     Railway's SIGKILL must wait a guard poll, that drain, a tick, one stopping tick and the forget, 243 s (a test ties
     the bound to `scraper/job_runner.py`, +30 s at most, since a deploy waits on it);
   - `BACKEND_WATCH`: every repo tree the Dockerfile COPYs (not `COPY --from=` a stage) plus `/Dockerfile` and
     `/.dockerignore`, pinned to the COPY lines by a census, so a move PR never forgets a tree; `.railway/` stays out;
+    `/migrations/**` is in since #2727 (the image COPYs it for the worker's drift check; the runner reads none), so once applied a migration-only merge redeploys the runner; the worker's window is its DEPLOYED commit's, so a worker build that fails hides a merged migration until a worker build succeeds (the failed deploy is the sign). The window is also one-sided the other way: a migration that DROPS an object, applied before the worker image holding its file is live, makes the EARLIER file that created the object read Watch "Partly applied" until that deploy (Problem only if it drops every object of that file); the cell clears on the next pass after the rollout, so the operator expects one short Watch, not a fault (7 of the last ~250 migrations would have shown it, none a Problem; migration 787, a column drop, will);
   - variables `EXTRAS`, `HF_HUB_OFFLINE: "1"` (no runtime download), `SUPABASE_DB_URL: sreality.env.SUPABASE_DB_URL`,
     `SUPABASE_DB_SESSION_URL` likewise (#2604: `ruian_buildings` refuses the transaction pooler), the R2 set, by reference (#2032: `R2_ACCOUNT_ID`, `R2_ACCESS_KEY_ID`, `R2_SECRET_ACCESS_KEY`, `R2_BUCKET_NAME`,
     each `sreality.env.<NAME>`) and `SCRAPER_PROXY_URL` (#2030: a proxied portal's walk; `tests/scraper/test_proxy_wiring.py`
@@ -1750,6 +1754,15 @@ on 2026-12-01, and until then a file of that name would override the applied set
   within fp32 tolerance, read-only) and lift the pause on a pass, so no vector of the new stack lands unproven.
   The `api-image` job of the same workflow builds `EXTRAS=api` at the PR's base and head and fails if the head can
   import torch or transformers or holds a Hugging Face cache, so the API and worker images stay clip-free.
+- **The runner image bakes chromium too (#2031):** its `EXTRAS` name `browser`, so the Dockerfile's browser layer
+  (the worker's, #2529) runs in it, for the ceskereality walk W4 moves there. `CI: runner image` runs
+  `scripts/browser_image_check.py` in each finished browser image (worker and runner) with no network: chromium
+  launches, serves a loopback page and closes through `scraper/browser_fetch.py`, and as PID 1 the check holds no child
+  after the close; in the runner image it then loads one exit IP's session (`PAGES_PER_EXIT_IP`, 250) of a full-size
+  ceskereality page and prints the memory held, the walk's sizing (information, not a verdict). A census holds every
+  `EXTRAS` a service declares to one CI build, and each one naming `browser` to that check. Playwright launches
+  chromium as its own process group; since #2689 the runner reads a job's whole process tree, so `peak_rss_mb` counts
+  it and the timeout's kill reaches it, and its exited helpers go to PID 1, the runner, which reaps them.
 - **The runner is cut only by a new deployment:** a Redeploy of the ACTIVE deployment (same image and configuration)
   or Deploy Latest Commit. Restart restarts the process inside its container, and no doc says it honours
   `drainingSeconds`, so it is never a runner procedure. **Never boot an older runner image:** no dashboard Rollback,
@@ -1825,7 +1838,9 @@ renumber.** Navigate by area:
    IN PLACE OF `price_czk`: idnes re-converts it to Kč daily, which re-snapshotted its whole
    foreign stock (6–10k ads) every 1–3 weeks; the Kč still updates latest-wins, unhashed. Our own
    fixed EUR rate (rule 23, `scraper/price_reading.py`) rides the same field, so its quarterly
-   review re-prices a row on its next fetch without a snapshot.
+   review re-prices a row on its next fetch without a snapshot. sreality's wire document already
+   holds the stated amount (`price`), so for a EUR ad it drops the converted keys instead
+   (`sreality_price.EUR_UNHASHED_KEYS`, #2792).
    **Sanctioned exceptions — payload-free, no snapshot.** Writers of derived, enrichment, link
    or lifecycle columns: condition levels (`toolkit/condition_scoring.py`), the stored `mf_*`
    columns (their SQL recompute, last redefined in migration 507, is no longer called — MF is
@@ -3288,7 +3303,7 @@ renumber.** Navigate by area:
     up to ~22 min on Large), and a patch a rebuild's swap superseded is re-queued the pass after;
     the publishing health check counts a held property in its expected `unpublished` stage, judged
     at the newest rebuild's start, never as a blocker. **A false 'new' withdraws itself (ruling 5):** `VISIBLE_SQL` (the feed, the badge,
-    push) = `REACHABLE_SQL` (not a repeat, not dismissed, its watchdog not retired) AND NOT
+    push) = `REACHABLE_SQL` (not a repeat, not dismissed, caught by a source that is not a retired watchdog: `caught_by_sql`, over the trigger rows) AND NOT
     retracted: a 'new' told as newly listed (`match_reason` 'listed', or NULL before migration 735) is retracted
     when the property it now names was published more than `NEW_WINDOW` (24 h) before the alert was told, and a
     'new' its watchdog already told about the same property inside `NEW_WINDOW` (twins a merge joined: each entry
@@ -3308,9 +3323,20 @@ renumber.** Navigate by area:
     market; the desktop collection page reads by id and shows a held property its phone twin hides
     for up to 6 h.
     `notification_dispatches` is the **unified notification event table** (migration 206 —
-    physical name kept; conceptually "notifications"): one source-generic event row per
-    `(source_kind ∈ {watchdog, collection_monitor, share}, subject,
-    change_kind)` — **property-grain** for the first two; a `share` row stores no text (its sender is
+    physical name kept; conceptually "notifications"): one row per market event on a property per
+    account, or per share. **Who caught a property event is never part of it** (operator ruling
+    2026-12-21, replacing 2026-11-25's "two watchdogs on one property = two alerts"): each watchdog
+    or watched collection that tells an event is one row of `notification_dispatch_triggers`
+    (migration 785: `dispatch_id` + `subscription_id` or `collection_id`, the event's `account_id`,
+    read-only to `authenticated`, on the notifications curation clock), so a price step a watchdog
+    and two collections catch is one notification, one unread count and one push, naming all three.
+    Every producer statement ends in one tail (`api/notifications._tell`): its `told` rows are
+    written as events once and each source joins the event's row, the earliest one not a marked
+    repeat, written by that statement or long before (a source that catches an event already told
+    adds itself and notifies nothing). A watchdog's New match takes the epoch second its pass
+    began at as `event_ref`, one for every watchdog of the pass, so two that a property enters
+    together tell one. Since 785 the event row names no source (787 drops the three columns): the
+    feed lists them as `triggers`, first catch first. A share (a `shared_*` kind) stores no text (its sender is
     `actor_account_id`, named in the bell through `share_party_emails()` while a share joins the two
     accounts, or while the sharer stands in the reader's own delegated-edit ledger, and the shared thing
     by its live name). The table is **append-only for its producers' events since W3** (migration 653:
@@ -3318,16 +3344,18 @@ renumber.** Navigate by area:
     (twins of re-pointed rows), the pre-W3 merge carrier's twin collapse, and ruling R2 (b)'s
     `system_health` history (the fourth producer until W1, ~900 rows, never read; migration 656,
     2026-10, after the `backup_before_drop.yml` backup labelled `notifications-w6`); account and
-    collection deletion still cascade. Since 656 the account trigger raises and the CHECKs refuse any
-    other source or kind (the `SourceKind` alias in `api/notifications.py` is the list). Rows are
-    deduped by **ONE event identity** (notifications W3, migration 653): the unique index
-    `notification_dispatches_identity_uq` over `EVENT_IDENTITY` (`api/notifications.py`) =
-    `(account_id, source_kind, subscription_id, collection_id, change_kind, property_id, event_ref,
-    actor_account_id)`, NULLS NOT DISTINCT, partial on `duplicate_of IS NULL` — a watchdog's `new`
-    once per entry into its slice (the entry's epoch), a price step **once per snapshot** (`event_ref`), so a property that keeps
+    deletion still cascades (a collection's takes its trigger rows, never the event; 786). Since 785 the account trigger raises on a row with no account
+    and the CHECK refuses any other kind. Rows are
+    deduped by **ONE event identity** (migration 786; 653's eight-column index, which also named the
+    source, stays beside it until 787): the unique index
+    `notification_dispatches_event_uq` over `EVENT_IDENTITY` (`api/notifications.py`) =
+    `(account_id, change_kind, property_id, event_ref, actor_account_id)`, NULLS NOT DISTINCT,
+    partial on `duplicate_of IS NULL` — a `new`
+    once per pass a property enters a slice at (the pass's epoch), a price step **once per snapshot** (`event_ref`), so a property that keeps
     dropping fires once per real cut — and so does the collection-monitor producer. Every producer
-    INSERT and the share grant end in `ON CONFLICT (<EVENT_IDENTITY>) WHERE duplicate_of IS NULL DO
-    NOTHING` (`ON_EVENT_CONFLICT`, a test pins all of them and the index to one tuple); the pre-W3
+    INSERT and the share grant end in `ON_EVENT_CONFLICT`, which names that index (
+    a test pins every statement and the index to one tuple; a collection share's `event_ref` is its
+    collection id, as a dashboard share's is its dashboard id); the pre-W3
     `dedupe_key` (with its UNIQUE) and `trigger_snapshot_id` were dropped by migration 656, and nothing
     parses a key (F24). **The producers run on ONE
     clock (notifications W2a, migration 652):** the realtime worker's `notifications` lane runs
@@ -3393,7 +3421,9 @@ renumber.** Navigate by area:
     (rule #18, `toolkit/property_carriers.Dispatches`), so they never orphan onto a `merged_away`
     property: ONE UPDATE re-points every alert of the retired property and, where the survivor already
     holds the same identity (`Dispatches.IDENTITY` = `EVENT_IDENTITY` without `property_id`, NULL-safe,
-    the survivor's unmarked rows, the earliest), marks it `duplicate_of` that row. **A merge deletes no
+    the survivor's unmarked rows, the earliest), marks it `duplicate_of` that row; no source is in the
+    identity, so two watchdogs' alerts for one event fold, and a marked repeat's trigger rows then join
+    the row it repeats (two statements, each source once: triggers sit on the row a tap opens). **A merge deletes no
     alert:** W3 retired the collapse on `(subscription_id, collection_id, change_kind,
     trigger_snapshot_id)`, which erased distinct events as "twins" (audit F6: two epochs' Delisted),
     and its `channel_sends` LOCK/RESEND steps (no writer since W1). The re-pointed row is also what
@@ -3449,12 +3479,12 @@ renumber.** Navigate by area:
     `/notifications?d=`), which `POST /push/opened` stamps. The endpoint is a secret: validated before
     SQL, never logged, never in an error. **A SECOND producer is live (Sprint C):
     the collection monitor (its lifecycle kinds in `match_lifecycle_once`, its price half in `match_changes_once`,
-    both on the lane's 300 s clock over a 7-day window, the same detectors a watchdog set to those kinds runs) emits
-    `source_kind='collection_monitor'` dispatches for every property in a `monitoring_enabled`
+    both on the lane's 300 s clock over a 7-day window, the same detectors a watchdog set to those kinds runs) tells
+    the collection (its trigger row) about every property in a `monitoring_enabled`
     collection, of the kinds that collection keeps (`notify_kinds`, migration 735) — `price_drop`/`price_rise` (per-snapshot), `inactive`/`reactivated` (lifecycle;
     `reactivated` reads the property's own return, `back_on_market_at`, migration 754), and `new_source` (a sibling listing on a
     new portal). It is set-based (one `INSERT…SELECT` per kind across all monitored collections),
-    idempotent on the one identity (collection, kind, property, `event_ref`); until W1 it also stamped
+    idempotent on the one identity (account, kind, property, `event_ref`); until W1 it also stamped
     `target_channels` from the collection's `notify_channels` (both dropped by migration 656). Every
     detector is **anchored on `monitor_since`**
     (= `greatest(collection_properties.added_at, collections.monitoring_enabled_at)`, migration 230)
@@ -3472,11 +3502,12 @@ renumber.** Navigate by area:
     its own keys in `health_checks`. Hosts: `realtime-worker` — the platform alarms `jobs`,
     `capacity` and `llm` since wave 3, the portal alarms `scraping`, `publishing` and
     `delisting` with the `coverage` gauge since wave 4, the engine alarm `dedup` since Health
-    dashboard sprint wave 5, and the `parsing` alarm with the `data_quality`, `location_town_coverage`
-    and `text_extraction` gauges since wave 6, measured by the worker's health lane
+    dashboard sprint wave 5, the `parsing` alarm with the `data_quality`, `location_town_coverage`
+    and `text_extraction` gauges since wave 6, and `migration_drift` since #2727 (the image ships
+    `migrations/`, so once the operator's wizard apply adds it to the job runner's watch list a migration-only merge also redeploys the job runner), measured by the worker's health lane
     (`run_due` on a 60 s tick, a pass capped at 500 s, in which a gauge whose budget no longer fits
-    waits for the next pass); `github-actions` — `migration_drift` and the URL probe, which stay
-    there for good, measured by the hourly canary's `run_due`; `pg_cron` — the watcher's one
+    waits for the next pass); `github-actions` — the URL probe, which stays there for good (it needs
+    an address other than the scrapers'), measured by the hourly canary's `run_due`; `pg_cron` — the watcher's one
     `liveness` key. A
     `pipeline_check_results` row carries one of FOUR statuses — `ok` / `warn` / `fail` / `unknown`,
     shown as OK / Watch / Problem / Not measured — where `unknown` means the measurement did not
@@ -3673,8 +3704,9 @@ renumber.** Navigate by area:
     with collision-collapse; APPEND tables move every row), then `property_artifact_links` (migration
     599: the operator's one "Artifact link" URL per property, a SET table on `account_id` with no
     `at`, so the survivor's link stands on a collision, nothing is recorded, and a detach leaves
-    it where it is); `notification_dispatches` (`Dispatches`, migration 653: ONE UPDATE re-points
-    every alert and marks the one the survivor already holds `duplicate_of`, deleting none, rule 16);
+    it where it is); `notification_dispatches` (`Dispatches`, migrations 653, 785: ONE UPDATE re-points
+    every alert and marks the one the survivor already holds `duplicate_of`, deleting none, then a
+    repeat's triggers join the row it repeats, rule 16);
     the pipeline (rule #22); then
     dismissals, AFTER the pipeline so a live card lifts its account's dismissal. The private
     `_merge_pair` (one per retired property of a `merge_property_set`) is the only writer that
@@ -4739,7 +4771,12 @@ renumber.** Navigate by area:
     `raw_json.price_reading`, so every snapshot keeps the rate it was converted at, and a EUR amount
     is hashed as `price_native` in place of `price_czk` (rule 2). remax, realitymix and bezrealitky
     read prices this way; the other text portals still refuse a rate
-    (`scraper/price_text.is_per_area_price`).
+    (`scraper/price_text.is_per_area_price`). sreality follows the EUR half since #2792
+    (`scraper/sreality_price.py`, one reading for the card and the detail payload): a EUR ad's
+    `price` is the EUR amount and `price_czk` sreality's conversion at the day's rate, which
+    re-snapshotted about 1,500 ads a day; the stored total is the stated amount at the fixed rate,
+    and its hash document drops sreality's converted keys and `price_reading`. Its other
+    currencies keep sreality's own CZK figure.
 
     **Its sibling, the MF reference rent** (migration 565): one inlinable SQL function,
     `mf_reference(...)`, over the ingest-refreshed `rent_map_cells` matview — a value, the town's
@@ -6136,8 +6173,11 @@ městská část → quarter pairs (`momc_cast_obce`, at that version; own place
 leaves both refreshes undone, a failed drop the pairs too); a re-dispatch heals them all.
 **Levels loaded = levels bound, served or used as match keys** (W7, `docs/design/location-quality/w7-registry.md`):
 stát, region soudržnosti, kraj, okres, obec, MOMC, část obce, KÚ. Správní obvod, ZSJ, ORP and POU were closed by
-SCD-2 (migration 718), never deleted; the loader never closes a unit it stops staging, so retiring a level is a
-migration. **An obec's okres is the one the state pack publishes on it** (`OBCE_P.OKRES_KOD`, a blocking
+SCD-2 (migration 718), never deleted; the loader never closes a unit of a LEVEL it stops staging, so retiring a level is a
+migration. Inside a loaded level it closes a unit the CSVs no longer list (#2772: ČÚZK abolished it) AFTER the
+pointer swap (`close_units_gone`, in `finish`), and aborts in the units phase, before any write, when a level would
+lose more than 3 units and more than 0.5 % of its open ones (`unit_retire_fraction`: a partial CSV) or when a dropped
+unit is still a block of a dedup scope (`unit_in_dedup_scope`: correct the scope, the next load closes it). **An obec's okres is the one the state pack publishes on it** (`OBCE_P.OKRES_KOD`, a blocking
 `okres_partition` assertion), never the CSV chain's, which alone omits Praha: Praha's okres is ČÚZK's technical
 okres 9999, "území Hlavního města Prahy", read from the pack with no constant.
 Křovák S-JTSK → WGS84 is ONE audited 1 m PROJ conversion (`location_data/krovak.py`, golden-point

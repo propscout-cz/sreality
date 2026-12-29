@@ -28,9 +28,8 @@ vi.mock('@/lib/api', async (importOriginal) => ({
 
 const row = {
   id: '7f1c',
-  source_kind: 'collection_monitor',
+  triggers: [{ kind: 'collection_monitor', id: '7', name: null }],
   property_id: 555,
-  collection_id: 7,
   share_kind: null,
   share_ref: null,
   seen_at: '2026-10-21T10:00:00+00:00',
@@ -109,7 +108,7 @@ describe('/n/:dispatchId', () => {
 
   it('opens a share on what was shared', async () => {
     vi.mocked(api.markWatchdogDispatchSeen).mockResolvedValue({
-      ...row, source_kind: 'share', share_kind: 'collection', collection_id: 42, property_id: null,
+      ...row, triggers: [], share_kind: 'collection', share_ref: '42', property_id: null,
     } as WatchdogDispatch);
     renderAt('/n/7f1c?d=9');
     await waitFor(() => expect(screen.getByTestId('where')).toHaveTextContent('REPLACE /collection/42'));

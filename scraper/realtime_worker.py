@@ -538,9 +538,9 @@ HEALTH_TICK_SECONDS = 60.0
 # The watcher's health_lane cell fails a pass in flight past 600 s and a lane with no completed
 # pass for 600 s (migration 621, c_lane_dead in 682's health_liveness): 500 s plus the 60 s tick and
 # the heartbeat's 30 s lag stays under both, so the pass cannot grow to hold every alarm at once.
-# Every hosted ALARM due at once owes scripts.verify_pipeline.WORKER_ALARMS_DUE_AT_ONCE_S, 730 s
-# since #2512 (the arithmetic is there): all but the last alarm
-# (parsing, 300 s) fit, 430 s, and it, like a gauge that does not fit the rest, is deferred to the
+# Every hosted ALARM due at once owes scripts.verify_pipeline.WORKER_ALARMS_DUE_AT_ONCE_S, 775 s
+# since #2727 (the arithmetic is there): all but the last alarm
+# (parsing, 300 s) fit, 475 s, and it, like a gauge that does not fit the rest, is deferred to the
 # next 60 s tick, never started short (run_due); due alone, its 300 s fits. The harness stays a lazy
 # import of `_health_sync`, so the figure is read there.
 HEALTH_PASS_BUDGET_SECONDS = 500.0
@@ -2237,6 +2237,7 @@ def _autodedup_outcome(
             pass_budget_s=(summary.get("claim_bound") or {}).get("pass_budget_s"),
             rate_doubled=bool(summary.get("rate_doubled")),
             ramp_hold=summary.get("ramp_hold"),
+            reclaims_refused=summary.get("reclaims_refused"),
             # E948: the claim cap a death halves ({cap, reason, limit_mb}; a bigger container
             # resets it, E948b), and the lease of a dead predecessor of this container this
             # pass released (None: there was none).
@@ -2290,6 +2291,16 @@ def _autodedup_outcome(
             # keys and guard rows, and the adverts whose facts the pass read, by why (claim,
             # order, digest, decided, cluster, rail), summed over every attempt.
             dirty=counts.get("dirty"),
+            # E1002: the neighbours the pass proved unmoved and did not recompute (they are
+            # not in `dirty`): the rule's saving is `unmoved / (dirty + unmoved)`.
+            unmoved=counts.get("unmoved"),
+            # E1003: the changed adverts that kept their neighbours (`stood`), the neighbours of
+            # another stamp recomputed for one (`uncut`: high after a digest move, which unstamps
+            # every row), the neighbours read for one pair of theirs (`witnessed`) and the clean
+            # partners retrieved once more inside scoring for their own probes (`reread`: also
+            # high after a digest move, it is what `score_s` then pays for).
+            stood=counts.get("stood"), uncut=counts.get("uncut"),
+            witnessed=counts.get("witnessed"), reread=counts.get("reread"),
             reads=counts.get("reads"),
             # E960: the waiting groups' adverts the committed attempt re-claimed.
             stale_claimed=(summary.get("evidence") or {}).get("stale_claimed"),
@@ -2407,7 +2418,7 @@ def _autodedup_run(started: float) -> dict[str, Any]:
                 _AUTODEDUP_STORE_WARNED = True
                 LOG.warning(
                     "AUTODEDUP: the autodedup real-time store (migrations "
-                    "539/540/596/604/616/769) is absent on this database; the lane skips every "
+                    "539/540/596/604/616/769/784) is absent on this database; the lane skips every "
                     "tick")
             return _autodedup_outcome(started, skipped="store_absent")
         _AUTODEDUP_STORE_WARNED = False

@@ -49,11 +49,12 @@ def _hosted(host: str) -> list[str]:
     return [c.key for c in CHECKS if c.host == host]
 
 
-# The keys the worker's health lane measures (waves 3-6), in registry order; GitHub keeps two.
+# The keys the worker's health lane measures (waves 3-6, migration_drift since #2727), in registry order; GitHub
+# keeps one.
 _WORKER_KEYS = ["location_town_coverage", "jobs", "capacity", "llm", "scraping", "publishing",
-                "delisting", "coverage", "dedup", "notifications", "curation_sync", "parsing", "data_quality",
-                "text_extraction"]
-_GITHUB_KEYS = ["migration_drift", "outbound_url_conformance"]
+                "delisting", "coverage", "dedup", "notifications", "curation_sync", "migration_drift", "parsing",
+                "data_quality", "text_extraction"]
+_GITHUB_KEYS = ["outbound_url_conformance"]
 
 
 def _stub(key: str, fn: Any, *, budget_s: float = 45.0, cls: str = "alarm",
@@ -435,9 +436,9 @@ def test_every_registered_check_is_declared_once_with_its_metadata() -> None:
 
     keys = _keys()
     assert len(keys) == len(set(keys)) == 16
-    # Waves 3-6: the worker hosts the platform, portal, dedup, parsing and quality checks; GitHub
-    # keeps for good what needs a checkout (migration_drift) or an address that is not the
-    # scrapers' (the outbound probe).
+    # Waves 3-6: the worker hosts the platform, portal, dedup, parsing and quality checks, and
+    # migration_drift since #2727 (the image ships migrations/); GitHub keeps for good what needs
+    # an address that is not the scrapers' (the outbound probe).
     assert _hosted("realtime-worker") == _WORKER_KEYS
     assert _hosted("github-actions") == _GITHUB_KEYS and not _hosted("pg_cron")
     # Wave 8: the page's four sections, in its order, and none without a check.
@@ -521,8 +522,12 @@ def test_the_wave6_checks_carry_the_contracts_metadata() -> None:
     assert meta("text_extraction") == (quality.check_text_extraction, "data_quality", "gauge",
                                        worker, 21_600, 120.0, "Description reading", "cells",
                                        "/costs")
-    assert meta("migration_drift") == (check_migration_drift, "platform", "alarm", github,
+    # On the worker since #2727: stale after 3 h (19 h on GitHub), due after 54 min.
+    assert meta("migration_drift") == (check_migration_drift, "platform", "alarm", worker,
                                        3_600, 45.0, "Migration drift", "files", "")
+    drift = _by_key("migration_drift")
+    assert (drift.staleness_budget, drift.due_after_s) == (_dt.timedelta(hours=3), 3_240)
+    assert _keys().index("migration_drift") == _keys().index("parsing") - 1, "the cheap alarm before the reads"
     assert meta("outbound_url_conformance") == (
         check_outbound_url_conformance, "data_quality", "alarm", github, 604_800,
         PROBE_BUDGET_S, "Portal links open the right page", "cells", "")
@@ -542,25 +547,26 @@ def test_the_wave6_checks_carry_the_contracts_metadata() -> None:
 
 
 def test_every_worker_alarm_due_at_once_fits_the_pass_but_the_last_and_gauges_defer() -> None:
-    """Wave 6 (D2): the fourteen worker budgets sum 1,165 s since the Large-compute budgets
-    (2026-11-05; publishing, delisting and description reading since #2512), past what one pass
-    may take inside the watcher's 600 s in-flight line, so the pass is capped at 500 s (the worker
-    pins the constant). Every ALARM due at once owes vp.WORKER_ALARMS_DUE_AT_ONCE_S (curation sync § 3.9, migration 696): alarms run first, in
+    """Wave 6 (D2): the fifteen worker budgets sum 1,210 s since migration_drift joined them (#2727;
+    1,165 s from #2512), past what one pass may take inside the watcher's 600 s in-flight line, so
+    the pass is capped at 500 s (the worker pins the constant). Every ALARM due at once owes
+    vp.WORKER_ALARMS_DUE_AT_ONCE_S (curation sync § 3.9, migration 696): alarms run first, in
     registry order, so all but the last fit even when each spends its whole budget, and the last
     (parsing) is deferred one 60 s tick, the tested capped-pass path; a gauge that no longer fits is
-    deferred likewise. GitHub's two checks owe 165 s. The literal 730 s is what
+    deferred likewise. GitHub's one check owes 120 s. The literal 775 s is what
     pipeline-verification.md and health-dashboard.md state."""
     from scripts import verify_pipeline as vp
 
     worker = [c for c in CHECKS if c.host == "realtime-worker"]
     alarms = [c for c in worker if c.cls == "alarm"]
     assert vp.WORKER_ALARMS_DUE_AT_ONCE_S == vp.lane_budget_for(alarms)
-    assert (vp.WORKER_ALARMS_DUE_AT_ONCE_S, vp.lane_budget_for(worker)) == (730.0, 1165.0), (
-        "the docs state 730 s: restate them")
+    assert (vp.WORKER_ALARMS_DUE_AT_ONCE_S, vp.lane_budget_for(worker)) == (775.0, 1210.0), (
+        "the docs state 775 s: restate them")
     assert alarms[-1].key == "parsing"
+    assert vp.lane_budget_for(alarms[:-1]) == 475.0
     assert vp.lane_budget_for(alarms[:-1]) <= 500.0 < vp.WORKER_ALARMS_DUE_AT_ONCE_S
     assert vp.WORKER_ALARMS_DUE_AT_ONCE_S - 500.0 <= alarms[-1].budget_s, "only the last alarm can defer"
-    assert vp.lane_budget_for([c for c in CHECKS if c.host == "github-actions"]) == 165.0
+    assert vp.lane_budget_for([c for c in CHECKS if c.host == "github-actions"]) == 120.0
 
 
 def test_the_first_projection_from_main_retires_the_nine_quality_keys() -> None:
@@ -676,15 +682,14 @@ def test_the_gauges_are_the_ruled_standing_conditions_and_the_rest_are_alarms() 
 
 def test_each_check_keeps_the_cadence_of_the_lane_it_ran_in() -> None:
     """The worker's alarms run every 10 minutes, capacity, publishing and delisting every 30 (#2512),
-    curation_sync and the coverage gauge hourly, parsing and the location, data-quality and description
-    reading gauges 6-hourly; on GitHub migration_drift runs hourly and the URL probe weekly."""
+    curation_sync, migration_drift (on GitHub until #2727) and the coverage gauge hourly, parsing and the
+    location, data-quality and description reading gauges 6-hourly; on GitHub the URL probe weekly."""
     assert {k: _by_key(k).cadence_s for k in _WORKER_KEYS} == {
         "location_town_coverage": 21_600, "jobs": 600, "capacity": 1_800, "llm": 600,
         "scraping": 600, "publishing": 1_800, "delisting": 1_800, "coverage": 3_600, "dedup": 600,
-        "notifications": 600, "curation_sync": 3_600, "parsing": 21_600, "data_quality": 21_600,
-        "text_extraction": 21_600}
-    assert {k: _by_key(k).cadence_s for k in _GITHUB_KEYS} == {
-        "migration_drift": 3_600, "outbound_url_conformance": 604_800}
+        "notifications": 600, "curation_sync": 3_600, "migration_drift": 3_600, "parsing": 21_600,
+        "data_quality": 21_600, "text_extraction": 21_600}
+    assert {k: _by_key(k).cadence_s for k in _GITHUB_KEYS} == {"outbound_url_conformance": 604_800}
 
 
 def test_staleness_budget_is_three_cadences_or_the_cadence_plus_githubs_delay() -> None:
@@ -753,24 +758,24 @@ def test_a_check_is_due_once_its_newest_result_is_a_cadence_old() -> None:
     def ago(**kw: float) -> _dt.datetime:
         return _NOW - _dt.timedelta(**kw)
 
-    conn = _DueConn({
-        "migration_drift": ago(minutes=61),   # hourly, over a cadence old: due
-        "outbound_url_conformance": ago(days=6),  # weekly: not due
-    })
-    assert [c.key for c in due_checks(conn, "github-actions", _NOW)] == ["migration_drift"]
+    conn = _DueConn({"outbound_url_conformance": ago(days=6)})  # weekly: not due
+    assert due_checks(conn, "github-actions", _NOW) == []
     (sql, params), = conn.executed  # one round trip for the whole host
     assert "max(r.run_at)" in sql and "unnest(%(keys)s::text[])" in sql
     assert params["keys"] == _hosted("github-actions")
+    assert [c.key for c in due_checks(_DueConn({"outbound_url_conformance": ago(days=8)}),
+                                      "github-actions", _NOW)] == ["outbound_url_conformance"]
     worker = _DueConn({
         "capacity": ago(minutes=20),  # 30-minute: not due
         "scraping": ago(minutes=11),  # 10-minute: due
         "coverage": ago(minutes=30),  # hourly, half a cadence old: not due
+        "migration_drift": ago(minutes=61),  # hourly, over a cadence old: due
         "parsing": ago(hours=5),      # 6-hourly: not due
         "data_quality": ago(hours=7),  # 6-hourly: due
     })
     due = [c.key for c in due_checks(worker, "realtime-worker", _NOW)]
     assert not {"capacity", "coverage", "parsing"} & set(due)
-    assert {"scraping", "data_quality"} <= set(due)
+    assert {"scraping", "migration_drift", "data_quality"} <= set(due)
     assert due == [k for k in _keys() if k in due], "registry order is the run order"
     assert len(due) == len(_hosted("realtime-worker")) - 3
 
@@ -793,8 +798,7 @@ def test_a_check_is_due_a_slack_before_its_cadence_so_an_early_run_still_measure
     assert not due("parsing", hours=5, minutes=44)
     assert due("outbound_url_conformance", days=7, minutes=-10)
     assert not due("outbound_url_conformance", days=7, minutes=-16)
-    assert {c.cadence_s - c.due_after_s for c in CHECKS if c.host == "github-actions"} \
-        == {360, 900}
+    assert {c.cadence_s - c.due_after_s for c in CHECKS if c.host == "github-actions"} == {900}
     # The worker's 60 s tick: a 10-minute check is due after 9 minutes, a 30-minute one 27,
     # the hourly gauges 54, the 6-hourly checks 5 h 45 min.
     assert {c.cadence_s - c.due_after_s for c in CHECKS if c.host == "realtime-worker"} \
@@ -808,18 +812,18 @@ def test_rows_from_before_a_keys_registration_never_make_it_not_due() -> None:
     from scripts.verify_pipeline import due_checks
 
     registered = _NOW - _dt.timedelta(minutes=1)  # project_registry runs first in main()
-    conn = _DueConn({"outbound_url_conformance": _NOW - _dt.timedelta(days=2),
-                     "migration_drift": _NOW - _dt.timedelta(seconds=30)},
-                    declared=dict.fromkeys(("outbound_url_conformance", "migration_drift"),
-                                           registered))
-    due = [c.key for c in due_checks(conn, "github-actions", _NOW)]
-    assert "outbound_url_conformance" in due
-    assert "migration_drift" not in due, "a row written since the registration still counts"
-    # Wave 6's host move restarts location_town_coverage's declared_at: the worker measures it
-    # in the pass that re-hosts it, its GitHub rows notwithstanding.
-    moved = _DueConn({"location_town_coverage": _NOW - _dt.timedelta(hours=1)},
-                     declared={"location_town_coverage": registered})
-    assert "location_town_coverage" in [c.key for c in due_checks(moved, "realtime-worker", _NOW)]
+    conn = _DueConn({"outbound_url_conformance": _NOW - _dt.timedelta(days=2)},
+                    declared={"outbound_url_conformance": registered})
+    assert [c.key for c in due_checks(conn, "github-actions", _NOW)] == ["outbound_url_conformance"]
+    kept = _DueConn({"migration_drift": _NOW - _dt.timedelta(seconds=30)},
+                    declared={"migration_drift": registered})
+    assert "migration_drift" not in [c.key for c in due_checks(kept, "realtime-worker", _NOW)], \
+        "a row written since the registration still counts"
+    # A host move restarts declared_at (location_town_coverage in wave 6, migration_drift in
+    # #2727): the worker measures the key in the pass that re-hosts it, its GitHub rows notwithstanding.
+    for key in ("location_town_coverage", "migration_drift"):
+        moved = _DueConn({key: _NOW - _dt.timedelta(minutes=30)}, declared={key: registered})
+        assert key in [c.key for c in due_checks(moved, "realtime-worker", _NOW)], key
     (sql, _params), = conn.executed
     assert "left join health_checks h on h.key = k.key" in " ".join(sql.split())
 
@@ -926,11 +930,12 @@ def test_projection_keeps_declared_at_unless_the_host_or_cadence_changed() -> No
         # wave 6 moved the URL probe's page section (its domain), not its host or cadence
         "outbound_url_conformance": {"host": "github-actions", "cadence_s": 604_800,
                                      "declared_at": then},
-        # wave 3 moved migration_drift from 6-hourly to hourly
-        "migration_drift": {"host": "github-actions", "cadence_s": 21_600, "declared_at": then},
-        # wave 6 moved location_town_coverage from GitHub to the worker
+        # #2512 moved publishing from every 10 minutes to every 30
+        "publishing": {"host": "realtime-worker", "cadence_s": 600, "declared_at": then},
+        # wave 6 moved location_town_coverage from GitHub to the worker, #2727 migration_drift
         "location_town_coverage": {"host": "github-actions", "cadence_s": 21_600,
                                    "declared_at": then},
+        "migration_drift": {"host": "github-actions", "cadence_s": 3_600, "declared_at": then},
         # wave 8 moved the portal checks' page section to the matrix and gave them an owner page
         "scraping": {"host": "realtime-worker", "cadence_s": 600, "domain": "scraping",
                      "owner_path": "", "declared_at": then},
@@ -938,15 +943,20 @@ def test_projection_keeps_declared_at_unless_the_host_or_cadence_changed() -> No
     project_registry(conn, "github-actions", _NOW)
     assert conn.table["outbound_url_conformance"]["declared_at"] == then  # unchanged: kept
     assert conn.table["outbound_url_conformance"]["domain"] == "data_quality"
-    assert conn.table["migration_drift"]["declared_at"] == _NOW           # cadence moved
+    # the canary's projection leaves a key it no longer hosts be: its retire spares every declared key
+    assert (conn.table["migration_drift"]["host"], conn.table["migration_drift"]["declared_at"]) == (
+        "github-actions", then)
     project_registry(conn, "realtime-worker", _NOW)
-    assert conn.table["location_town_coverage"]["declared_at"] == _NOW    # host moved
-    assert conn.table["location_town_coverage"]["host"] == "realtime-worker"
+    assert conn.table["publishing"]["declared_at"] == _NOW                # cadence moved
+    for key in ("location_town_coverage", "migration_drift"):             # host moved
+        assert (conn.table[key]["host"], conn.table[key]["declared_at"]) == ("realtime-worker", _NOW), key
     scraping = conn.table["scraping"]
     assert (scraping["domain"], scraping["owner_path"], scraping["declared_at"]) == (
         "portals", "/scrapers", then)                                     # section moved: kept
+    project_registry(conn, "realtime-worker", _NOW + _dt.timedelta(hours=1))
+    assert conn.table["publishing"]["declared_at"] == _NOW, "a re-projection is a no-op"
     project_registry(conn, "github-actions", _NOW + _dt.timedelta(hours=1))
-    assert conn.table["migration_drift"]["declared_at"] == _NOW, "a re-projection is a no-op"
+    assert conn.table["migration_drift"]["host"] == "realtime-worker", "the canary never takes it back"
 
 
 def test_projection_retires_only_its_own_hosts_undeclared_keys() -> None:
@@ -1487,8 +1497,8 @@ _UNMEASURED_MARKERS = {"timed_out", "errored", "skipped"}
 def _unmeasured_results() -> list[dict[str, Any]]:
     """One result from every path that measures nothing (a check the lane budget does not
     reach, or a capped pass defers, writes no result at all, so it has none here). Each
-    check module's own tests hold its unmeasured paths; these are the harness's and the two
-    GitHub checks'."""
+    check module's own tests hold its unmeasured paths; these are the harness's, migration_drift's
+    and the URL probe's."""
     from unittest import mock
 
     from scripts.verify_outbound_urls import check_outbound_url_conformance

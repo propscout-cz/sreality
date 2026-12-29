@@ -418,7 +418,11 @@ nothing else.
   moved), the lease is freed and the pass records its rate HALVED, so the next claim is half the
   size. The claim is the engine's: its time budget (half the deadline) × the rate it measured. A
   pass the pair budget refuses keeps the rate it started from (E970): the refusal measures the
-  neighbourhood, not the claim, and halving it froze the lane at one advert after a digest move. The
+  neighbourhood, not the claim, and halving it froze the lane at one advert after a digest move. Outside a
+  build, a pass that carries re-claims is refused above 30,000 pairs to decide and runs its feeds
+  without them; the next pass is offered half as many, and a commit restores the full offer only
+  when it left half of that unused (E1005, `reclaims_refused`). A deploy that cuts a pass halves the
+  rate once a cut pass, so a batch of merges lands as one restart. The
   worker's statement-refusing deadline wrapper and in-process back-off are gone. Deadline + one
   120 s statement stays under the 1,200 s stall warn and `LANE_PASS_TIMEOUT_SECONDS`; the 2,400 s
   lease also covers the reconcile's last group. A calibration re-cut is a tick of its own under the
@@ -438,7 +442,9 @@ nothing else.
   since the last seed or reset happened under (`limit_mb`, the cgroup limit read each pass; an
   unknown one, or 0, keeps the row's), and a pass whose limit is at least 25 % above it resets
   the cap to `max_listings`, logged, before the take (a cap already there only takes the new
-  limit); a smaller growth is jitter. Every pass fits the row before its take, so a boot that
+  limit, and so does a cap a hand wrote: E1010. A hand writes `{cap, reason}` with its OWN
+  reason, replacing a death's `<holder> died before <iso>`, and leaves `limit_mb` out: the next
+  pass stamps it, where a stale one reads as growth); a smaller growth is jitter. Every pass fits the row before its take, so a boot that
   sees such a growth and a dead predecessor at once releases the lease and halves nothing: the
   predecessor ran under the smaller limit. A row without a limit takes the one its next pass
   reads, except the row E948 left (no `limit_mb` key at all), which is measured from the 8 GB
@@ -516,7 +522,7 @@ nothing else.
   first decided pair to its last), pairs_to_decide + pairs_to_decide_by_attempt
   (E943: what the pair budget counts, the last claim's and each claim's), ledger_skipped +
   ledger_written (the wanted below-floor rejects the reject ledger answered instead of a re-score,
-  and the rejects the pass ledgered), dirty + reads (E960: the probe-key neighbourhood the last
+  and the rejects the pass ledgered), unmoved (E1002: neighbours not recomputed, not part of dirty; the last attempt's count), stood + uncut + witnessed + reread (E1003: changed adverts that kept their neighbours, neighbours of another stamp recomputed for one, neighbours read for one pair, clean partners retrieved again inside scoring; uncut and reread are high for hours after an engine digest move), dirty + reads (E960: the probe-key neighbourhood the last
   attempt re-retrieved from the store's keys and guard rows, a neighbourhood and never a backlog:
   the build's backlog, rate and decision lag are the Health `dedup` check's, read from the stores;
   and the adverts whose facts the pass read, by why — claim, order, digest, decided, cluster,
@@ -566,8 +572,8 @@ lane_budget_s=HEALTH_PASS_BUDGET_SECONDS)`, never a copy.
   `pipeline_check_results` rows, 10,000 by `ctid` per statement until none is left. The attempt is
   stamped first, so a prune that raises waits a day, never a minute; a restart's prune finds only
   what aged out since the last one.
-- **Lazy import.** `verify_pipeline` is imported inside the pass. The image carries `scripts/`, but
-  `migrations/` is dockerignored, which is why `migration_drift` stays on GitHub.
+- **Lazy import.** `verify_pipeline` is imported inside the pass. The image carries `scripts/`, and
+  since #2727 `migrations/`, which `migration_drift` reads, so that check runs here too.
 - Heartbeat `details.health.last` = `{measured: [keys], pruned: n}` (`pruned` is null on a pass
   that did not prune). The watcher (`health_liveness()`, migration 620) judges the lane from its
   own pass in this heartbeat entry (the `health_lane` cell, migration 621: no completed pass for 10

@@ -83,6 +83,25 @@ def test_hash_changes_when_price_changes(sample):
     assert content_hash(mutated) != base
 
 
+def _eur(sample: dict[str, Any], amount: float, czk: float) -> dict[str, Any]:
+    return {**copy.deepcopy(sample), "price": amount, "price_summary": amount,
+            "price_currency_cb": {"name": "EUR", "value": 3}, "price_czk": czk,
+            "price_summary_czk": czk, "price_czk_m2": int(czk / 137),
+            "price_reading": {"amount": amount, "currency": "EUR", "czk_per_eur": 24.5}}
+
+
+def test_a_eur_ads_hash_ignores_srealitys_daily_conversion_and_our_rate_record(sample):
+    # #2792: 1,457 of one day's 1,459 small sreality rent moves were this.
+    base = _eur(sample, 4192.0, 102578.24)
+    moved = _eur(sample, 4192.0, 102704.0)
+    moved["price_reading"]["czk_per_eur"] = 25.1
+    assert content_hash(moved) == content_hash(base)
+
+
+def test_a_eur_ads_hash_changes_when_the_stated_amount_changes(sample):
+    assert content_hash(_eur(sample, 4100.0, 100327.0)) != content_hash(_eur(sample, 4192.0, 102578.24))
+
+
 def test_hash_changes_when_a_real_attribute_changes(sample):
     base = content_hash(sample)
     mutated = copy.deepcopy(sample)

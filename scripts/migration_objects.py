@@ -280,18 +280,14 @@ class Migration:
 def load_migrations(migrations_dir: Path, newest: int = 25) -> list[Migration]:
     """The `newest` numbered migrations, parsed. Files under `reverts/` and any
     non-numbered file are ignored — a revert is expected NOT to be present."""
-    out: list[Migration] = []
-    paths: dict[str, Path] = {}
-    for path in sorted(migrations_dir.glob("*.sql")):
-        m = _MIGRATION_NAME.match(path.name)
-        if not m:
-            continue
-        paths[path.name] = path
-        out.append(
-            Migration(int(m.group(1)), path.name, parse_objects(path.read_text(encoding="utf-8")), [])
-        )
-    out.sort(key=lambda mig: mig.number)
-    out = out[-newest:] if newest > 0 else out
+    numbered = [(int(m.group(1)), path) for path in sorted(migrations_dir.glob("*.sql"))
+                if (m := _MIGRATION_NAME.match(path.name))]
+    numbered.sort(key=lambda pair: pair[0])
+    # Slice before parsing: the worker's hourly drift check reads 25 files, not the whole folder (#2727).
+    numbered = numbered[-newest:] if newest > 0 else numbered
+    paths = {path.name: path for _, path in numbered}
+    out = [Migration(number, path.name, parse_objects(path.read_text(encoding="utf-8")), [])
+           for number, path in numbered]
     # An object a LATER migration retires is absent by design, not by drift (613 drops 610's
     # shared_at): one dropped and not re-created in that same file stops being probed for the
     # earlier file. A re-creation in a later file is probed there.

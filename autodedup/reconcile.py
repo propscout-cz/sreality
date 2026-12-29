@@ -118,7 +118,9 @@ REDECIDE_CAP: int = 5000
 STALE_FLOOR: int = 200
 # A group the lane tried to re-claim is not tried again for this long, whatever came of it: a
 # re-claim the pair budget refused, the deadline cut or a raise broke must not hold the head of
-# the queue. Stamped once the pass that carried it ended on its own terms (E973): one the
+# the queue. The one exception (E1005): an offer of several groups that the clock's pair budget
+# kept off a pass outside a build is not stamped; it comes back smaller until it fits or is one
+# group, which is. Stamped once the pass that carried it ended on its own terms (E973): one the
 # worker's shutdown, a lost lease or the system's kill took away is not stamped, so its groups
 # lead the re-claim again once the paused pass is over (its count in flight, `rt_redecide_budget`,
 # still pauses the next pass's re-claim and halves the one after).
@@ -152,7 +154,9 @@ class Refresh(NamedTuple):
 # The re-claim's own budget, kept like the rate (E941): `{budget, inflight}`, the count a pass
 # re-claims written AHEAD of it; a pass that finds a count still in flight (the last pass that
 # carried re-claims died: its deadline, a kill, a raise) offers none and halves the budget, and
-# a pass that commits with re-claims restores `STALE_FLOOR`; a pass takes at most the claim cap
+# a pass that commits with re-claims restores `STALE_FLOOR` when it left half the clock's pairs
+# unused and keeps the offer when not, and one the pair budget kept them off halves it (E1005); a
+# pass takes at most the claim cap
 # of it, which only a seed or a bigger container raises (E948b), so a death's lesson stays.
 BUDGET_SETTING: str = "rt_redecide_budget"
 QUARANTINED = "quarantined"

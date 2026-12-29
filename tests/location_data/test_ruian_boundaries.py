@@ -471,16 +471,17 @@ def test_a_unit_with_no_mirror_row_is_counted_not_loaded(monkeypatch):
     assert (counts["loaded"], counts["skipped_no_unit"]) == (0, 1)
 
 
-def test_completeness_reads_the_versions_membership_and_excuses_only_degenerate_units():
+def test_completeness_reads_the_versions_membership_and_excuses_only_degenerate_or_absorbed_units():
     """Membership is the version's own span, a unit closed BY the version is out, and only
-    a `degenerate_boundary_geometry` row excuses a unit — a `boundary_load_failed` one is
-    retried by the next run, never waved through."""
+    a `degenerate_boundary_geometry` or `boundary_absorbed` row excuses a unit — a
+    `boundary_load_failed` one is retried by the next run, never waved through."""
     sql = " ".join(rb._MISSING_GEOMETRY_SQL.split())
     assert "u.first_version_id <= %(version_id)s AND u.last_version_id >= %(version_id)s" in sql
     assert "(u.valid_to IS NULL OR u.last_version_id > %(version_id)s)" in sql
     assert "HAVING count(DISTINCT g.purpose) = 2" in sql
     assert "g.purpose IN ('pip', 'authoritative')" in sql
-    assert "d.discrepancy = 'degenerate_boundary_geometry'" in sql
+    assert "d.discrepancy = ANY(%(excuses)s)" in sql
+    assert rb.EXCUSES == ("degenerate_boundary_geometry", "boundary_absorbed")
     assert "boundary_load_failed" not in sql
 
 
@@ -488,7 +489,29 @@ def test_missing_geometry_binds_the_complete_levels_and_shapes_its_answer():
     conn = _Conn(rows=[("katastralni_uzemi", 2, [600016, 600024])])
     assert rb.missing_geometry(conn, 3) == [("katastralni_uzemi", 2, [600016, 600024])]
     _, params = conn.executed[-1]
-    assert params == {"levels": ["stat", "okres", "obec", "katastralni_uzemi"], "version_id": 3}
+    assert params == {"levels": ["stat", "okres", "obec", "katastralni_uzemi"], "version_id": 3,
+                      "excuses": ["degenerate_boundary_geometry", "boundary_absorbed"]}
+
+
+def test_an_absorbed_unit_is_proven_by_the_pack_and_recorded(monkeypatch):
+    """#2726: the excuse is written only for a unit whose last stored boundary this version's
+    other units of its level cover; the cover and the successors are the row's detail."""
+    sql = " ".join(rb._ABSORBED_SQL.split())
+    assert "g.registry_version_id < %(version_id)s ORDER BY g.registry_version_id DESC LIMIT 1" in sql
+    assert "u.level = gone.level AND u.id <> gone.id" in sql
+    assert "g.registry_version_id = %(version_id)s AND g.purpose = 'authoritative'" in sql
+    assert "HAVING sum(overlap) >= %(cover)s * max(area)" in sql
+    recorded: list[dict] = []
+    monkeypatch.setattr(rb.loader_db, "record_discrepancy",
+                        lambda conn, v, **kw: recorded.append({"version": v, **kw}))
+    conn = _Conn(rows=[("katastralni_uzemi", 798762, 1.000003, [709778])])
+    assert rb.record_absorbed(conn, 5) == [("katastralni_uzemi", 798762, [709778])]
+    assert rb.ABSORBED_LEVELS == ("katastralni_uzemi",)
+    assert conn.executed[-1][1] == {"levels": ["katastralni_uzemi"], "version_id": 5,
+                                    "cover": 0.99, "successor": 0.01}
+    assert recorded == [{"version": 5, "entity_kind": "katastralni_uzemi", "entity_code": 798762,
+                         "discrepancy": "boundary_absorbed",
+                         "detail": {"covered_share": 1.0, "into": [709778]}}]
 
 
 def test_pick_field_is_case_insensitive_and_ordered():

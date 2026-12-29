@@ -84,6 +84,8 @@ export const SYNC_TABLES = {
    * feed follow a mark-seen, a new event, a merge's re-point and a retired watchdog made
    * anywhere. Own-only (never a share's family), so own reads: never read while acting. */
   notification_dispatches: { family: 'notifications', reads: [], ownReads: [notificationKeys.all] },
+  /* Migration 785: a watchdog or collection joining an event already in the feed. */
+  notification_dispatch_triggers: { family: 'notifications', reads: [], ownReads: [notificationKeys.all] },
   notification_subscriptions: {
     family: 'notifications',
     reads: [],
@@ -110,7 +112,9 @@ export type SyncTable = keyof typeof SYNC_TABLES;
  * from 660 (a note's files stay, unlinked). A stage DELETE has none: 295's card key
  * restricts it. */
 const ON_DELETE: Readonly<Partial<Record<SyncTable, readonly SyncTable[]>>> = {
-  collections: ['collection_properties', 'collection_shares', 'notification_dispatches'],
+  collections: [
+    'collection_properties', 'collection_shares', 'notification_dispatches', 'notification_dispatch_triggers',
+  ],
   tags: ['property_tags'],
   property_notes: ['property_attachments'],
 };

@@ -96,7 +96,10 @@ class MemoryStore:
             stamped = self.now
         for code in (held.ref_codes if held is not None else ()):
             self.code_ids.get(code, set()).discard(listing_id)
-        self.fp[listing_id] = replace(row, first_decided_at=stamped)
+        # `cut` likewise: the upsert does not name the column, so a refresh keeps the stamp
+        # until `put_cuts` writes the pass's.
+        self.fp[listing_id] = replace(row, first_decided_at=stamped,
+                                      cut=held.cut if held is not None else row.cut)
         self.refreshes += 1
         self.refreshed[listing_id] = self.refreshes
         for code in row.ref_codes:
@@ -115,6 +118,11 @@ class MemoryStore:
         for listing_id, dd in dds.items():
             if listing_id in self.fp:
                 self.fp[listing_id] = replace(self.fp[listing_id], dd=dd)
+
+    def put_cuts(self, ids: Sequence[int], cut: str) -> None:
+        for listing_id in ids:
+            if listing_id in self.fp and self.fp[listing_id].cut != cut:
+                self.fp[listing_id] = replace(self.fp[listing_id], cut=cut)
 
     def _drop_keys(self, listing_id: int) -> None:
         for key in self.keys.pop(listing_id, ()):
@@ -187,6 +195,12 @@ class MemoryStore:
                     and row[2] >= max(self.refreshed.get(lo, 0), self.refreshed.get(hi, 0))):
                 out.add((lo, hi))
         return out
+
+    def uncut(self, ids: Sequence[int], cut: str) -> set[int]:
+        return {i for i in ids if i in self.fp and self.fp[i].cut != cut}
+
+    def ledgered(self, keys: Sequence[tuple[int, int]]) -> set[tuple[int, int]]:
+        return {key for key in keys if key in self.ledger}
 
     def delete_pairs(self, keys: Sequence[tuple[int, int]]) -> None:
         for key in keys:
