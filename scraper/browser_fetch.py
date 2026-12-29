@@ -42,9 +42,11 @@ from __future__ import annotations
 
 import logging
 import os
+import queue
 import threading
 import uuid
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import Future
+from concurrent.futures import TimeoutError as FutureTimeout
 from dataclasses import dataclass
 from typing import Any, Callable, TypeVar
 from urllib.parse import urlsplit
@@ -83,6 +85,46 @@ FROM_ENV = "<from-env>"
 # new thread` 24-25 h after every boot). Only chromium's own names are reaped: any other
 # child's exit status belongs to whoever spawned it.
 _CHROMIUM_COMM = ("chrome", "headless_shell")
+# `close()` gives up after this (#2800). A stop on the job runner is a SIGTERM with a SIGKILL 90 s behind it, and the
+# walk closes its browser BEFORE it finalizes its `scrape_runs` row: an unbounded close spent the 90 s and left the
+# row open for a clean stop.
+CLOSE_TIMEOUT_S = 10.0
+
+
+class _OwnerThread:
+    """One DAEMON thread that runs submitted calls in order. An executor's worker is joined at interpreter exit,
+    so a close that never returns would hold the process until its SIGKILL; a daemon thread is not."""
+
+    def __init__(self) -> None:
+        self._calls: queue.SimpleQueue[tuple[Future[Any], Callable[[], Any]] | None] = queue.SimpleQueue()
+        self._thread = threading.Thread(target=self._run, name="browser-fetch", daemon=True)
+        self._gate = threading.Lock()
+        self._stopped = False
+
+    def submit(self, call: Callable[[], T]) -> Future[T]:
+        future: Future[T] = Future()
+        with self._gate:
+            if self._stopped:  # nothing would ever run it: its caller would wait for ever
+                raise RuntimeError("the browser's owner thread is stopped")
+            if self._thread.ident is None:
+                self._thread.start()
+            self._calls.put((future, call))
+        return future
+
+    def stop(self) -> None:
+        with self._gate:
+            self._stopped = True
+            self._calls.put(None)
+
+    def _run(self) -> None:
+        while (item := self._calls.get()) is not None:
+            future, call = item
+            if not future.set_running_or_notify_cancel():
+                continue
+            try:
+                future.set_result(call())
+            except BaseException as exc:  # noqa: BLE001 - handed to the waiting caller
+                future.set_exception(exc)
 
 
 def reap_browser_orphans() -> tuple[int, int]:
@@ -287,12 +329,17 @@ class BrowserFetcher:
         # pool per claim chunk and tears down on yet another thread; without this, the
         # second chunk raised `greenlet.error` and the teardown silently leaked a chromium
         # per pass.
-        self._owner = ThreadPoolExecutor(max_workers=1, thread_name_prefix="browser-fetch")
+        self._owner = _OwnerThread()
         self._lifecycle = threading.Lock()
         self._closed = False
 
     def _on_owner(self, call: Callable[[], T]) -> T:
-        return self._owner.submit(call).result()
+        # Checked and queued under one lock: a call queued after the close would relaunch a browser nothing closes.
+        with self._lifecycle:
+            if self._closed:
+                raise BrowserTransportError("this browser fetcher is closed")
+            future = self._owner.submit(call)
+        return future.result()
 
     def _ensure_page(self) -> Any:
         """Runs ON the owner thread."""
@@ -361,9 +408,6 @@ class BrowserFetcher:
             raise BrowserTransportError(f"browser fetch failed for {url}: {exc}") from exc
 
     def fetch(self, url: str) -> BrowserResponse:
-        with self._lifecycle:
-            if self._closed:
-                raise BrowserTransportError("this browser fetcher is closed")
         return self._on_owner(lambda: self._fetch_on_owner(url))
 
     @property
@@ -379,9 +423,6 @@ class BrowserFetcher:
         until the portal lifts it, which is how one 30-minute block cost a whole walk three
         category groups. The browser must go too: its context carries the interstitial
         cookie, which is bound to both the old IP and that browser."""
-        with self._lifecycle:
-            if self._closed:
-                raise BrowserTransportError("this browser fetcher is closed")
         self._on_owner(lambda: self._rotate_on_owner(reason))
 
     def _rotate_on_owner(self, reason: str) -> None:
@@ -396,18 +437,29 @@ class BrowserFetcher:
         )
 
     def close(self) -> None:
-        """Tear the browser down on its owner thread. Safe to call twice and never raises:
-        a teardown failure must not fail a run whose pages were all fetched."""
+        """Tear the browser down on its owner thread, for at most `CLOSE_TIMEOUT_S`. Safe to call twice and
+        never raises: a teardown failure must not fail a run whose pages were all fetched."""
         with self._lifecycle:
             if self._closed:
                 return
             self._closed = True
+            try:
+                closing = self._owner.submit(self._close_on_owner)
+            except Exception as exc:  # noqa: BLE001 - teardown is best-effort
+                LOG.warning("BROWSER teardown failed (ignored): %r", exc)
+                return
+            finally:
+                self._owner.stop()
         try:
-            self._on_owner(self._close_on_owner)
+            closing.result(timeout=CLOSE_TIMEOUT_S)
+        except FutureTimeout:
+            # Never closed from here: the browser is touched on its owner thread only. The queued close still runs
+            # when the owner's call in flight ends; a call that never ends keeps chromium until the process exits
+            # (the thread is a daemon, so it can).
+            LOG.warning("BROWSER teardown gave up waiting after %.0f s: the owner thread is busy, and closes the "
+                        "browser when its call ends", CLOSE_TIMEOUT_S)
         except Exception as exc:  # noqa: BLE001 - teardown is best-effort
             LOG.warning("BROWSER teardown failed (ignored): %r", exc)
-        finally:
-            self._owner.shutdown(wait=True)
 
     def _close_on_owner(self) -> None:
         """Runs ON the owner thread, so the greenlet dispatcher is the one that started it."""

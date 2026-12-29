@@ -436,7 +436,9 @@ so touching (or closing) a page from another thread raises `greenlet.error: Cann
 different thread` — a lock does not help. The drain builds a new pool per claim chunk and tears down
 on a third thread, so without the owner thread its second chunk failed every claim and a chromium
 leaked every pass. `detail_workers` is 1, but the owner thread is what makes a config asking for
-more merely queue rather than corrupt. A browser failure is raised as a `requests.RequestException`
+more merely queue rather than corrupt. `close()` waits for that thread at most 10 s (#2800: a stopped walk closes its
+browser before it finalizes `scrape_runs`, with a SIGKILL 90 s behind), and the thread is a daemon, so a close that
+never returns holds neither the run record nor the process exit. A browser failure is raised as a `requests.RequestException`
 subclass so the shared retry loop still backs off and retries it; without that, one flaky page load
 ended a whole walk slice. The worker skips this portal's lanes when playwright is absent
 (`_skip_for_browser`), so a code deploy that lands before the image's extra does not spend every
