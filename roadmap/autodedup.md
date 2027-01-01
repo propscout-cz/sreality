@@ -109,7 +109,8 @@ data. The legacy engine's history is [`dedup-track.md`](dedup-track.md) — neve
   it; F1, the vouched-rider rule, is E965 on main) recommends the Prague + kraj step itself be a
   widening once F1–F3 are deployed. Per batch: `MAX_SCHEMA_MB` raised to its projection (~21 KiB
   a new ad; the first +130k batch past 323k projects ~9,740 MB against 10,000, the second needs
-  more — D907's disk); past 699,050 ads a cut the 16 GiB runner can hold (owed; the whole-scope
+  more — D907's disk); past 1,363,797 ads (E1011; 699,050 at E962's 12 kB) a cut the 16 GiB
+  runner can hold (owed; the whole-scope
   cut is ~2.2 h there, ~2.8 h at 872k, inside the 5 h job and lease); a live town replaced by its
   okres in a batch of its own (its groups wait for the okres's build). A build with a listed
   backlog ran 5–16k ads an hour (~8–26 h a 130k kraj). `recut=true` re-cuts the same scope
