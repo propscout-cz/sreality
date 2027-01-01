@@ -21,10 +21,16 @@ def test_a_target_is_a_table_or_a_key_plus_columns() -> None:
 
 @pytest.mark.parametrize("spec", [
     "listings:id",                 # a key with nothing to back up
-    "public.listings",             # the schema is fixed: public
     "listings:id,mf; drop table",  # anything outside the identifier charset
     "Listings:id,x",
     "listings:",
+    "a.b.c",                       # a schema, a table, nothing more
+    ".t",
+    "s.",
+    "Dedup_sim.t",
+    "dedup_sim.T",
+    "s.t:",
+    "t:id,a.b",                    # a column is never qualified
 ])
 def test_a_malformed_target_is_refused(spec: str) -> None:
     with pytest.raises(ValueError):
@@ -34,13 +40,52 @@ def test_a_malformed_target_is_refused(spec: str) -> None:
 def test_a_table_named_twice_is_refused() -> None:
     with pytest.raises(ValueError, match="twice"):
         parse_targets(["listings:id,a", "listings:id,b"])
+    with pytest.raises(ValueError, match="twice"):
+        parse_targets(["listings", "public.listings:id,a"])
+
+
+def test_a_target_may_name_its_schema() -> None:
+    """A bare name is a table in public, so `public.t` is the same target as `t`."""
+    assert parse_targets(["dedup_sim.candidate_pairs", "autodedup.rt_lease:id,a", "public.listings"]) == [
+        Target("candidate_pairs", (), "dedup_sim"),
+        Target("rt_lease", ("id", "a"), "autodedup"),
+        Target("listings", ()),
+    ]
+    assert parse_targets(["dedup_sim.listings", "listings"]) == [
+        Target("listings", (), "dedup_sim"), Target("listings", ()),
+    ]
+
+
+def test_a_schema_r2_key_cannot_collide_with_a_bare_table() -> None:
+    # A bare name has no dot, so `schema.table.*` never equals a bare key; bare keys are unchanged.
+    assert Target("candidate_pairs", (), "dedup_sim").filename == "dedup_sim.candidate_pairs.sql.gz"
+    assert Target("rt_lease", ("id", "a"), "autodedup").filename == "autodedup.rt_lease.csv.gz"
+    assert Target("candidate_pairs", ()).filename == "candidate_pairs.sql.gz"
+    assert parse_targets(["public.listings"])[0].filename == "listings.sql.gz"
+
+
+def test_the_dumps_name_the_qualified_relation(monkeypatch: pytest.MonkeyPatch) -> None:
+    calls: list[list[str]] = []
+
+    def fake_run(args: list[str], **_: object) -> object:
+        calls.append(args)
+        return type("Proc", (), {"returncode": 0, "stdout": b"", "stderr": b""})()
+
+    monkeypatch.setattr(bbd.subprocess, "run", fake_run)
+    bbd._dump_table("db", Target("candidate_pairs", (), "dedup_sim"))
+    bbd._dump_table("db", Target("listings", ()))
+    assert [a[a.index("--table") + 1] for a in calls] == ["dedup_sim.candidate_pairs", "public.listings"]
+    assert column_copy_sql(Target("rt_lease", ("id", "a"), "autodedup")).as_string(None) == (
+        'COPY (SELECT "id", "a" FROM "autodedup"."rt_lease" WHERE "a" IS NOT NULL'
+        ' ORDER BY "id") TO STDOUT WITH (FORMAT csv, HEADER)'
+    )
 
 
 def test_the_column_dump_keeps_only_rows_that_hold_a_value() -> None:
     """An absent row restores as NULL, which is what it was, so only set rows are kept."""
     target = parse_targets(["properties:id,mf_reference_rent_czk,mf_reference_rent"])[0]
     assert column_copy_sql(target).as_string(None) == (
-        'COPY (SELECT "id", "mf_reference_rent_czk", "mf_reference_rent" FROM public."properties"'
+        'COPY (SELECT "id", "mf_reference_rent_czk", "mf_reference_rent" FROM "public"."properties"'
         ' WHERE "mf_reference_rent_czk" IS NOT NULL OR "mf_reference_rent" IS NOT NULL'
         ' ORDER BY "id") TO STDOUT WITH (FORMAT csv, HEADER)'
     )
@@ -60,7 +105,12 @@ class _R2:
         self.files[key] = path
         self.types = {**getattr(self, "types", {}), key: content_type}
 
+    def upload_bytes(self, key: str, data: bytes, content_type: str = "application/gzip") -> None:
+        self.blobs = {**getattr(self, "blobs", {}), key: data}
+
     def object_size(self, key: str) -> int | None:
+        if key in getattr(self, "blobs", {}):
+            return len(self.blobs[key])
         return self._size_back if self._size_back is not None else Path(self.files[key]).stat().st_size
 
 
@@ -101,3 +151,14 @@ def test_an_archived_artifact_zip_keeps_its_zip_type(monkeypatch: pytest.MonkeyP
     assert bbd.main(["actions-artifacts", "--file", str(artifact)]) == 0
     ((key, kind),) = r2.types.items()
     assert key.endswith("/autodedup-judge_123_456.zip") and kind == "application/zip"
+
+
+def test_a_schema_target_lands_under_its_qualified_key(monkeypatch: pytest.MonkeyPatch) -> None:
+    r2 = _R2()
+    monkeypatch.setattr(bbd.R2Client, "from_env", classmethod(lambda cls: r2))
+    monkeypatch.setenv("SUPABASE_DB_SESSION_URL", "postgresql://unused")
+    monkeypatch.setattr(bbd, "_dump_table", lambda db_url, target: (b"dump", 1))
+    assert bbd.main(["retired-leases", "autodedup.rt_lease", "property_maintenance_lease"]) == 0
+    assert sorted(k.rsplit("/", 1)[1] for k in r2.blobs) == [
+        "autodedup.rt_lease.sql.gz", "property_maintenance_lease.sql.gz",
+    ]
