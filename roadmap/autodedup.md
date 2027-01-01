@@ -93,7 +93,7 @@ data. The legacy engine's history is [`dedup-track.md`](dedup-track.md) — neve
   the 10-16 calibration). Owed, scheduled right after that sitting is verified: the DROP of
   `payload` / `artifact_url` (destructive: the operator's OK + a backup; the old reader then
   fails loudly). Still binding at the nation's size: `MAX_SCHEMA_MB` 20,000 since 2026-12-19
-  (the store reads 15,490 MB at 611k ads; 14,000 on 10-30, 16,000 on 11-23), the cut's memory bound 699,050 ads at 12 kB (E962); the worker's calibration is
+  (the store reads 15,490 MB at 611k ads; 14,000 on 10-30, 16,000 on 11-23), the cut's memory bound 1,363,797 ads at 6 kB (E1011, #2803; 699,050 at E962's 12 kB); the worker's calibration is
   ~2.9 GB through every pass (resident ~1.6 + `context_for`'s copy ~1.2) and ~4.5–5 GB at a
   digest change — under its 22.9 GB (one row a block of `block_token_df` would let the read
   parse a block at a time; not built).
@@ -109,7 +109,8 @@ data. The legacy engine's history is [`dedup-track.md`](dedup-track.md) — neve
   it; F1, the vouched-rider rule, is E965 on main) recommends the Prague + kraj step itself be a
   widening once F1–F3 are deployed. Per batch: `MAX_SCHEMA_MB` raised to its projection (~21 KiB
   a new ad; the first +130k batch past 323k projects ~9,740 MB against 10,000, the second needs
-  more — D907's disk); past 699,050 ads a cut the 16 GiB runner can hold (owed; the whole-scope
+  more — D907's disk); past 1,363,797 ads (E1011; 699,050 at E962's 12 kB) a cut the 16 GiB
+  runner can hold (owed; the whole-scope
   cut is ~2.2 h there, ~2.8 h at 872k, inside the 5 h job and lease); a live town replaced by its
   okres in a batch of its own (its groups wait for the okres's build). A build with a listed
   backlog ran 5–16k ads an hour (~8–26 h a 130k kraj). `recut=true` re-cuts the same scope

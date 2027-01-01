@@ -296,19 +296,32 @@ def test_the_seed_lists_a_block_over_the_page_whole_and_cuts_over_all_of_it(
     assert out["peak_rss_mb"] is None or out["peak_rss_mb"] > 0, "the process's own peak"
 
 
+def test_the_cut_bound_holds_the_one_measured_seed_and_admits_the_country() -> None:
+    """#2803. The receipt of run 52491932354 (2026-12-29, kraj 51 added): 666,744 adverts, the
+    process's real peak 2,991.9 MiB, on a runner whose half is 7,991 MiB. The bound must stay
+    over what was measured (it is a ceiling, not an estimate) and must not refuse the country
+    (~1.27 M adverts) on that runner, which 12 kB did from 681,899 adverts on."""
+    measured_mb, runner_half = 2991.9, 7991.0
+    report = lane.seed_memory(666_744, runner_half)
+    assert report["cut_peak_mb"] == 3906.7 and report["cut_peak_mb"] > measured_mb * 1.25
+    assert lane.seed_memory(1_272_179, runner_half)["cut_peak_mb"] == 7454.2
+    with pytest.raises(SystemExit, match="rt_seed refused: the calibration cut"):
+        lane.seed_memory(1_363_798, runner_half)
+
+
 def test_a_seed_whose_cut_would_pass_the_runners_memory_refuses_before_the_cut(
         tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    """The streamed cut holds ~12 kB an advert at its peak (E962: 4 kB on cohort 18's large
-    blocks, ~8-10 kB on a kraj of villages; the whole cut E940 bounded held ~56 kB): half the
-    16 GiB runner is 699,050 adverts, so the 323,128 of the Prague + kraj re-seed pass at
-    ~3.7 GiB where they would have peaked at ~17.3 GiB — an OOM kill that strands the lease for
-    five hours. A scope past the bound is refused right after the walk, inside the
+    """The streamed cut is bounded at 6 kB an advert at its peak (#2803: 4.7 kB measured over
+    666,744 adverts; E962 reasoned 12 kB; the whole cut E940 bounded held ~56 kB): half the
+    16 GiB runner is 1,398,101 adverts, so the 323,128 of the Prague + kraj re-seed pass at
+    ~1.8 GiB where the whole cut would have peaked at ~17.3 GiB — an OOM kill that strands the
+    lease for five hours. A scope past the bound is refused right after the walk, inside the
     transaction: nothing written, the cut never started."""
     public_runner_half = 8192.0  # a public runner's 16 GiB, halved
-    assert int(public_runner_half * 1_048_576 // lane.CUT_PEAK_BYTES_PER_LISTING) == 699_050
-    assert lane.seed_memory(323_128, public_runner_half)["cut_peak_mb"] == 3786.7
+    assert int(public_runner_half * 1_048_576 // lane.CUT_PEAK_BYTES_PER_LISTING) == 1_398_101
+    assert lane.seed_memory(323_128, public_runner_half)["cut_peak_mb"] == 1893.3
     with pytest.raises(SystemExit, match=r"SEED_MEMORY_MB 8,192 \(half the container's memory limit\)"):
-        lane.seed_memory(699_051, public_runner_half)
+        lane.seed_memory(1_398_102, public_runner_half)
     monkeypatch.setattr(lane, "CUT_PEAK_BYTES_PER_LISTING", 1 << 30)
     db = lane_world.world()
     with pytest.raises(SystemExit, match=r"\(streamed, E962\).* the 9 adverts the walk listed"):
